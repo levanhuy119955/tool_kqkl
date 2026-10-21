@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}PPC Web{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-csrf="{{ user.csrf_token if user else '' }}" data-is-admin="{{ 'true' if user and user.is_admin else 'false' }}"
+      data-user-id="{{ user.id if user else '' }}" data-user-acc="{{ user.acc if user else '' }}">
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></symbol>
+    <symbol id="icon-certificate" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h5"/><circle cx="15.5" cy="16" r="2.5"/><path d="m14.2 18.2-.5 2.3 1.8-1 1.8 1-.5-2.3"/></symbol>
+    <symbol id="icon-report" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z"/><path d="M14 3v5h5M8 12h8M8 16h8"/></symbol>
+    <symbol id="icon-ccs" viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-6"/><circle cx="7" cy="15" r="1"/><circle cx="11" cy="11" r="1"/><circle cx="14" cy="13" r="1"/><circle cx="19" cy="7" r="1"/></symbol>
+    <symbol id="icon-audio" viewBox="0 0 24 24"><path d="M3 10v4m4-7v10m4-14v18m4-14v10m4-7v4m3-2h-1"/></symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h2m4 0h2m-8 4h2"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></symbol>
+    <symbol id="icon-task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 4V3h6v1M8 10h8M8 14h8M8 18h5"/></symbol>
+    <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></symbol>
+    <symbol id="icon-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.2 1.8c-1.2 1.1-1.8 1.3-1.8 2.7M12 17h.01"/></symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="icon-admin-users" viewBox="0 0 24 24"><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"/><circle cx="9.5" cy="7" r="4"/><path d="M17 11a4 4 0 1 0-1-7.9M17 14.5h1a4 4 0 0 1 4 4V20"/></symbol>
+    <symbol id="icon-admin-groups" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 5a3.5 3.5 0 0 1 0 6.8M18 14a5 5 0 0 1 3.5 4.8V20"/></symbol>
+    <symbol id="icon-admin-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.2.9-1.5 2.6-1.4-.6a8 8 0 0 1-1.6.9l-.2 1.5h-3l-.3-1.5a8 8 0 0 1-1.6-.9l-1.4.6-1.5-2.6 1.2-.9a8 8 0 0 1 0-1.9l-1.2-.9 1.5-2.6 1.4.6a8 8 0 0 1 1.6-.9l.3-1.5h3l.2 1.5a8 8 0 0 1 1.6.9l1.4-.6 1.5 2.6-1.2.9a8 8 0 0 1-.1 1.8Z"/></symbol>
+    <symbol id="icon-admin-runs" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></symbol>
+    <symbol id="icon-admin-audit" viewBox="0 0 24 24"><path d="M5 4h14v17H5zM8 8h8M8 12h8M8 16h5"/><path d="M9 2h6"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></symbol>
+  </svg>
+  <div class="app-shell">
+    <div class="sidebar-backdrop" data-sidebar-close></div>
+    <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
+      <a class="sidebar-brand" href="/" title="Mở trang Tổng quan để xem lượt chạy và task của bạn.">
+        <span class="brand-mark"><svg class="icon"><use href="#icon-overview"></use></svg></span>
+        <span>PPC Web</span>
+      </a>
+      <nav class="sidebar-nav">
+        <a class="nav-item {% if request.url.path == '/' %}is-active{% endif %}" href="/" title="Mở Tổng quan để xem số liệu và các lượt của bạn.">
+          <svg class="icon"><use href="#icon-overview"></use></svg>
+          <span>Tổng quan</span>
+        </a>
+        {% if nav_tasks is defined and nav_tasks %}
+          <div class="nav-section">
+            {% for category in nav_tasks %}
+            {% set has_active = category.tasks | selectattr('id', 'equalto', request.url.path.split('/')[-1] if request.url.path.startswith('/tasks/') else '') | list | length > 0 %}
+            {% set running = category.tasks | selectattr('status', 'in', ['running', 'paused', 'waiting_input', 'queued']) | list | length %}
+            <details class="nav-category" data-nav-category="{{ category.name }}" {% if has_active %}open data-has-active{% endif %}>
+              <summary title="Bấm để mở / thu gọn nhóm {{ category.name }}. Ví dụ: mở 'Báo cáo' để thấy Báo cáo ngày, Thống kê lỗi…">
+                <svg class="icon nav-category-icon"><use href="{% if category.name == 'Chứng thư số' %}#icon-certificate{% elif category.name == 'Báo cáo' %}#icon-report{% elif category.name == 'CCS' %}#icon-ccs{% elif category.name == 'Chấm log' %}#icon-audio{% elif category.name == 'Lịch trực' %}#icon-calendar{% else %}#icon-chat{% endif %}"></use></svg>
+                <span class="nav-category-name">{{ category.name }}</span>
+                {% if running %}<span class="nav-category-running" title="{{ running }} task trong nhóm này đang có lượt chạy / chờ của bạn">{{ running }}</span>{% endif %}
+                <span class="nav-category-count" title="Số task trong nhóm">{{ category.tasks | length }}</span>
+                <svg class="icon nav-category-chevron"><use href="#icon-chevron"></use></svg>
+              </summary>
+              {% for task in category.tasks %}
+              <a class="nav-task {% if request.url.path == '/tasks/' ~ task.id %}is-active{% endif %}" href="/tasks/{{ task.id }}" title="{{ task.name }}{% if not task.available %} — {% if task.phase == 1 %}Sắp có{% else %}Đợt {{ task.phase }}{% endif %}{% else %} — Mở trang task để chạy hoặc xem lịch sử của bạn{% endif %}">
+                <svg class="icon"><use href="{% if category.name == 'Chứng thư số' %}#icon-certificate{% elif category.name == 'Báo cáo' %}#icon-report{% elif category.name == 'CCS' %}#icon-ccs{% elif category.name == 'Chấm log' %}#icon-audio{% elif category.name == 'Lịch trực' %}#icon-calendar{% else %}#icon-chat{% endif %}"></use></svg>
+                <span class="nav-task-name">{{ task.name }}</span>
+                {% if task.available %}
+                  <span class="status-light status-{{ task.status }}" title="Trạng thái task của bạn: {{ task.status }}. Chọn task để xem các lượt và thao tác."></span>
+                {% else %}
+                  <span class="nav-task-phase">{% if task.phase == 1 %}Sắp có{% else %}Đợt {{ task.phase }}{% endif %}</span>
+                {% endif %}
+              </a>
+              {% endfor %}
+            </details>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </nav>
+      {% if user.is_admin %}
+      <div class="sidebar-footer">
+        <a class="nav-item {% if request.url.path == '/admin' %}is-active{% endif %}" href="/admin" title="Mở Quản trị để quản lý tài khoản, nhóm, cấu hình và lượt chạy.">
+          <svg class="icon"><use href="#icon-task"></use></svg>
+          <span>Quản trị</span>
+          <span class="nav-pending-count" data-pending-user-count {% if not pending_user_count|default(0) %}hidden{% endif %}>{{ pending_user_count|default(0) }}</span>
+        </a>
+      </div>
+      {% endif %}
+    </aside>
+
+    <div class="app-main">
+      <header class="topbar">
+        <button class="icon-button mobile-menu-button" type="button" aria-label="Mở menu" aria-controls="sidebar" aria-expanded="false" data-sidebar-toggle title="Mở hoặc đóng menu điều hướng.">☰</button>
+        <div class="topbar-spacer"></div>
+        {% if user %}
+        <button class="icon-button notification-button" type="button" data-prompt-open data-notification-open data-help-key="prompt.open" title="Mở yêu cầu cần trả lời và các thông báo mới nhất dành riêng cho tài khoản của bạn." aria-label="Thông báo, 0 mục chưa đọc">
+          <svg class="icon"><use href="#icon-bell"></use></svg>
+          <span class="notification-count" data-prompt-count>0</span>
+        </button>
+        <details class="profile-menu">
+          <summary class="avatar-button" title="Mở menu tài khoản, hướng dẫn và tùy chọn giao diện.">
+            <span class="avatar">{{ user.acc | avatar_initials }}</span>
+            <svg class="icon avatar-chevron"><use href="#icon-chevron"></use></svg>
+          </summary>
+          <div class="profile-dropdown">
+            <div class="profile-summary">
+              <span class="avatar avatar-large">{{ user.acc | avatar_initials }}</span>
+              <span><strong>{{ user.acc }}</strong><small>{{ "Quản trị viên" if user.is_admin else "Tài khoản PPC Web" }}</small></span>
+            </div>
+            <a class="profile-menu-item is-disabled" href="#" aria-disabled="true" title="Trang tài khoản sẽ được bổ sung ở bước sau">Tài khoản của tôi <span>Sắp có</span></a>
+            <button class="profile-menu-item" type="button" data-help-open title="Mở hướng dẫn cho trang hiện tại.">
+              <svg class="icon"><use href="#icon-help"></use></svg><span>Hướng dẫn</span>
+            </button>
+            <button class="profile-menu-item theme-toggle" type="button" role="switch" aria-checked="false"
+                    data-theme-toggle title="Chuyển giao diện giữa chế độ sáng và tối; chỉ ảnh hưởng màn hình của bạn.">
+              <svg class="icon"><use href="#icon-sun"></use></svg><span>Chế độ tối</span><span class="theme-switch" aria-hidden="true"></span>
+            </button>
+            <form action="/logout" method="post" class="profile-logout">
+              <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}">
+              <button class="profile-menu-item" type="submit" title="Kết thúc phiên đăng nhập PPC Web trên trình duyệt này.">Đăng xuất</button>
+            </form>
+          </div>
+        </details>
+        {% endif %}
+      </header>
+      <main class="main-content">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+  <div class="toast-region" data-toast-region aria-live="off"></div>
+  <div class="custom-tooltip" data-custom-tooltip role="tooltip" hidden></div>
+  <dialog id="help">
+    <div class="dialog-heading">
+      <h2>Hướng dẫn</h2>
+      <button class="icon-button" type="button" aria-label="Đóng hướng dẫn" data-help-close>×</button>
+    </div>
+    <div data-help-content>
+      <p>{% block help %}PPC Web chạy nội bộ trên máy chủ Windows. Phiên đăng nhập hết hạn sau 12 giờ.{% endblock %}</p>
+    </div>
+  </dialog>
+  <dialog id="prompts-dialog" class="prompts-dialog">
+    <div class="dialog-heading">
+      <div><h2>Trung tâm thông báo</h2><p>Yêu cầu cần bạn trả lời và các cập nhật liên quan đến tài khoản của bạn.</p></div>
+      <button class="icon-button" type="button" aria-label="Đóng yêu cầu" data-prompts-close>×</button>
+    </div>
+    <section class="notification-section">
+      <h3>Cần bạn trả lời</h3>
+      <div class="prompt-list" data-prompt-list></div>
+    </section>
+    <section class="notification-section">
+      <div class="notification-section-heading"><h3>Thông báo</h3><button type="button" class="button-secondary small-button" data-notifications-read-all>Đánh dấu tất cả đã đọc</button></div>
+      <div class="notification-list" data-notification-list></div>
+    </section>
+    <a class="button-link secondary-link" href="/notifications" title="Mở danh sách đầy đủ, có lọc và phân trang.">Xem tất cả</a>
+  </dialog>
+  <script src="/static/help_texts.js" defer></script>
+  <script src="/static/app.js" defer></script>
+  <script src="/static/task7_editor.js" defer></script>
+  <script src="/static/tldu_editor.js" defer></script>
+  <script src="/static/vala_relay_log.js" defer></script>
+  <script src="/static/roster.js" defer></script>
+</body>
+</html>

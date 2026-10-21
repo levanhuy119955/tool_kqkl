@@ -1,0 +1,4100 @@
+"""Điểm vào máy chủ PPC Web."""
+
+import base64
+import binascii
+import copy
+import asyncio
+import io
+import json
+import logging
+import os
+import re
+import secrets
+import sys
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import keyring
+import uvicorn
+from fastapi import FastAPI, Form, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from uvicorn.config import LOGGING_CONFIG
+
+from web import auth, config_store, db, notifications, permissions, security, settings
+from web.runner.manager import ContinuousRunConflict, run_manager
+from web.tasks import task_catalog
+
+app = FastAPI(title="PPC Web", docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+def _event_loop_exception_handler(loop, context):
+    exception = context.get("exception")
+    message = str(context.get("message", ""))
+    if (
+        sys.platform == "win32"
+        and isinstance(exception, ConnectionResetError)
+        and getattr(exception, "winerror", None) == 10054
+        and "_ProactorBasePipeTransport._call_connection_lost" in message
+    ):
+        return
+    loop.default_exception_handler(context)
+
+
+def _avatar_initials(account):
+    account = str(account or "").strip()
+    if not account:
+        return ""
+    uppercase = [character for character in account[1:] if character.isupper()]
+    return (account[0] + "".join(uppercase[:1])).upper()
+
+
+def _format_vietnam_datetime(value):
+    if not value:
+        return "—"
+    try:
+        timestamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        logging.getLogger("ppc_web").warning("Bỏ qua giá trị thời gian không hợp lệ khi hiển thị.")
+        return "—"
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M")
+
+
+def _vietnam_date(value):
+    try:
+        timestamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone(timedelta(hours=7))).date().isoformat()
+
+
+templates.env.filters["avatar_initials"] = _avatar_initials
+templates.env.filters["vn_datetime"] = _format_vietnam_datetime
+
+ADMIN_NOTICES = {
+    "group_created": "Đã tạo nhóm mới. Quyền task của nhóm đang tắt theo mặc định.",
+    "membership_updated": "Đã cập nhật nhóm cho người dùng.",
+    "user_locked": "Đã khóa tài khoản người dùng.",
+    "user_unlocked": "Đã mở khóa tài khoản người dùng.",
+    "permissions_saved": "Đã lưu quyền task cho nhóm.",
+    "user_permissions_updated": "Đã lưu quyền riêng của người dùng.",
+    "admin_set": "Đã đặt người dùng làm quản trị.",
+    "admin_unset": "Đã bỏ quyền quản trị của người dùng.",
+    "user_reverify": "Đã đăng xuất người dùng; lần đăng nhập sau phải đúng mật khẩu CCS hiện tại.",
+}
+ADMIN_ERRORS = {
+    "conflict": "Tên nhóm đã tồn tại. Hãy chọn tên khác.",
+    "not_found": "Không tìm thấy người dùng hoặc nhóm cần cập nhật. Tải lại trang và thử lại.",
+    "invalid": "Dữ liệu không hợp lệ. Kiểm tra lại lựa chọn rồi thử lại.",
+    "csrf_expired": "Phiên biểu mẫu đã hết hạn. Tải lại trang rồi thử lại.",
+    "invalid_form": "Thiếu hoặc sai định dạng dữ liệu biểu mẫu. Kiểm tra lại rồi thử lại.",
+    "unexpected": "Không lưu được do lỗi máy chủ. Hãy xem nhật ký máy chủ hoặc liên hệ quản trị.",
+}
+
+SYSTEM_CONFIG_SCHEMA = (
+    {"key": "ai_model", "label": "AI ưu tiên", "type": "select", "default": "Google Gemini", "options": ["Google Gemini", "OpenAI"], "category": "AI"},
+    {"key": "gemini_api_key", "label": "Gemini API key", "type": "secret", "help": "Mật khẩu không bao giờ được gửi lại trình duyệt.", "category": "AI"},
+    {"key": "openai_api_key", "label": "OpenAI API key", "type": "secret", "help": "Mật khẩu không bao giờ được gửi lại trình duyệt.", "category": "AI"},
+    {"key": "gemini_model", "label": "Model Gemini", "type": "text", "default": "", "category": "AI"},
+    {"key": "openai_model", "label": "Model OpenAI", "type": "text", "default": "", "category": "AI"},
+    {"key": "available_gemini_models", "label": "Danh sách model Gemini", "type": "list", "default": [], "category": "AI"},
+    {"key": "available_openai_audio_models", "label": "Danh sách model OpenAI", "type": "list", "default": [], "category": "AI"},
+    {"key": "gemini_fallback_models", "label": "Model dự phòng Gemini", "type": "list", "default": [], "category": "AI"},
+    {"key": "mysql_host", "label": "Máy chủ MySQL", "type": "text", "default": "", "category": "MySQL"},
+    {"key": "mysql_port", "label": "Cổng MySQL", "type": "number", "default": 3306, "category": "MySQL"},
+    {"key": "mysql_user", "label": "Tài khoản MySQL", "type": "text", "default": "", "category": "MySQL"},
+    {"key": "mysql_pass", "label": "Mật khẩu MySQL", "type": "secret", "category": "MySQL"},
+    {"key": "google_service_account", "label": "Khóa dịch vụ Google", "type": "secret", "category": "Google Sheets"},
+    {"key": "max_concurrent_runs", "label": "Số lượt chạy đồng thời tối đa", "type": "number", "default": 6, "category": "Máy chủ"},
+    {"key": "run_hang_timeout_minutes", "label": "Số phút nghi treo", "type": "number", "default": 10, "category": "Máy chủ"},
+    {"key": "otp_timeout_seconds", "label": "Hạn chờ OTP (giây)", "type": "number", "default": 300, "category": "Máy chủ"},
+)
+_DESKTOP_IMPORT_PLANS = {}
+
+
+def _cleanup_desktop_import_plans():
+    now = time.monotonic()
+    for token, staged in list(_DESKTOP_IMPORT_PLANS.items()):
+        if staged.get("expires_at", 0) <= now:
+            _DESKTOP_IMPORT_PLANS.pop(token, None)
+_DESKTOP_GROUP_KEYS = {
+    "work59_config": ("_system", "work59_config"),
+    "work59_all_accs": ("_system", "work59_all_accs"),
+    "daily_night_accs": ("bao_cao_ngay", "daily_night_accs"),
+    "daily_day_accs": ("bao_cao_ngay", "daily_day_accs"),
+    "vala_relay": ("vala_relay", "vala_relay"),
+    "task7_config": ("ra_soat_log_nkxl", "task7_config"),
+    "task7_ext_map": ("ra_soat_log_nkxl", "task7_ext_map"),
+    "tldu_staff": ("kiem_tra_tldu", "tldu_staff"),
+    "tldu_shift_hours": ("kiem_tra_tldu", "tldu_shift_hours"),
+    "tldu_holidays": ("kiem_tra_tldu", "tldu_holidays"),
+    "tldu_params": ("kiem_tra_tldu", "tldu_params"),
+    "tldu_breaks": ("kiem_tra_tldu", "tldu_breaks"),
+    "tldu_unknown_smls": ("kiem_tra_tldu", "tldu_unknown_smls"),
+    "roster_cfg": ("xep_lich", "roster_cfg"),
+    "roster_leave": ("xep_lich", "roster_leave"),
+    "roster_swaps": ("xep_lich", "roster_swaps"),
+    "roster_done": ("xep_lich", "roster_done"),
+    "roster_sat_calls": ("xep_lich", "roster_sat_calls"),
+    "roster_holiday": ("xep_lich", "roster_holiday"),
+    "roster_holiday_stats": ("xep_lich", "roster_holiday_stats"),
+    "roster_holiday_queues": ("xep_lich", "roster_holiday_queues"),
+    "skip_no_nkxl": ("_system", "skip_no_nkxl"),
+    "hau_kiem_staff": ("hau_kiem_icd", "hau_kiem_staff"),
+    "daily_vala_recipients": ("bao_cao_ngay", "daily_vala_recipients"),
+}
+_DESKTOP_SYSTEM_KEYS = {
+    "ai_model",
+    "gemini_model",
+    "openai_model",
+    "available_gemini_models",
+    "available_openai_audio_models",
+    "gemini_fallback_models",
+    "mysql_host",
+    "mysql_port",
+    "mysql_user",
+}
+_DESKTOP_SECRET_TARGETS = {
+    "gemini_api_key": ("system", "0"),
+    "openai_api_key": ("system", "0"),
+    "mysql_pass": ("system", "0"),
+    "cert_password": ("group", ""),
+    "google_service_account": ("system", "0"),
+}
+
+
+@app.on_event("startup")
+def startup():
+    asyncio.get_running_loop().set_exception_handler(_event_loop_exception_handler)
+    security.initialize()
+    db.initialize()
+    notifications.cleanup_read_notifications()
+    _apply_system_config()
+    security.ensure_tls_certificate()
+    run_manager.start()
+    logging.getLogger("ppc_web").info("PPC Web is ready at https://<computer-name-or-IP>:%s", settings.PORT)
+    logging.getLogger("ppc_web").info(
+        "If approved by IT, open the firewall manually in elevated PowerShell: "
+        "New-NetFirewallRule -DisplayName 'PPC Web 8443' -Direction Inbound -Protocol TCP -LocalPort 8443 -Action Allow"
+    )
+
+
+def _apply_system_config():
+    values = config_store.system_config()
+    settings.MAX_CONCURRENT_RUNS = values["max_concurrent_runs"]
+    settings.RUN_HANG_TIMEOUT_MINUTES = values["run_hang_timeout_minutes"]
+
+
+@app.on_event("shutdown")
+def shutdown():
+    run_manager.shutdown()
+
+
+def _session(request):
+    signed = request.cookies.get(settings.COOKIE_NAME, "")
+    session_id = security.unsign_session(signed, settings.SESSION_MAX_AGE_SECONDS)
+    return auth.get_session(session_id)
+
+
+def _render(request, name, **context):
+    user_session = _session(request)
+    if user_session:
+        context["nav_tasks"] = permissions.task_menu(
+            user_session["id"],
+            bool(user_session["is_admin"]),
+            run_manager.task_statuses(user_session["id"]),
+        )
+        if user_session["is_admin"]:
+            with db.connect() as conn:
+                context["pending_user_count"] = conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE status = 'pending'"
+                ).fetchone()[0]
+    return templates.TemplateResponse(
+        request=request,
+        name=name,
+        context={
+            "request": request,
+            "user": user_session,
+            **context,
+        },
+    )
+
+
+def _require_login(request):
+    user = _session(request)
+    if not user:
+        raise HTTPException(status_code=303, headers={"Location": "/login"})
+    return user
+
+
+def _require_api_user(request):
+    user = _session(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập đã hết hạn.")
+    return user
+
+
+async def _require_api_csrf(request, user):
+    token = request.headers.get("X-CSRF-Token", "")
+    _require_csrf(user, token)
+
+
+def _allowed_task(user, task_id):
+    tasks = task_catalog()
+    task = tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task chưa được triển khai.")
+    if task.admin_only and not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Task chỉ dành cho quản trị.")
+    if user["is_admin"]:
+        return task
+    with db.connect() as conn:
+        granted = conn.execute(
+            """SELECT 1 FROM member_task_perms p
+               WHERE p.user_id = ? AND p.task_id = ? AND p.can_use = 1 LIMIT 1""",
+            (user["id"], task_id),
+        ).fetchone()
+    if not granted:
+        raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền sử dụng task này.")
+    return task
+
+
+def _task_json(task):
+    return {
+        "id": task.id,
+        "name": task.name,
+        "menu": task.menu,
+        "kind": task.kind,
+        "supports_pause": task.supports_pause,
+        "supports_screenshot": task.supports_screenshot,
+        "description": task.description,
+        "config_ui": task.config_ui,
+        "config_schema": [
+            {
+                "key": field.key,
+                "label": field.label,
+                "type": field.type,
+                "default": field.default,
+                "help": field.help,
+                "options": list(field.options),
+                "category": field.category,
+            }
+            for field in task.config_schema
+        ],
+        "params": [
+            {
+                "id": param.id,
+                "label": param.label,
+                "type": param.type,
+                "default": param.default,
+                "help": param.help,
+                "required": param.required,
+                "minimum": param.minimum,
+                "maximum": param.maximum,
+                "options": list(param.options),
+            }
+            for param in task.params
+        ],
+    }
+
+
+def _desktop_import_plan(group_id):
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        raise ValueError("Máy chủ chưa có biến APPDATA; không thể đọc cấu hình desktop.")
+    config_path = Path(appdata) / "PPC_Tool" / "config.json"
+    if not config_path.is_file():
+        raise FileNotFoundError("Không tìm thấy %APPDATA%\\PPC_Tool\\config.json trên máy chủ.")
+    try:
+        desktop_config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("Không đọc được config.json của tool desktop.") from exc
+    if not isinstance(desktop_config, dict):
+        raise ValueError("Cấu hình desktop không đúng định dạng object.")
+
+    values = []
+    secrets = []
+    skipped = []
+    for key in sorted(_DESKTOP_SYSTEM_KEYS):
+        if key in desktop_config:
+            try:
+                clean_value, _ = _validate_config_values(
+                    SYSTEM_CONFIG_SCHEMA, {key: desktop_config[key]}, {}
+                )
+            except HTTPException:
+                skipped.append(
+                    {
+                        "item": key,
+                        "reason": "Giá trị trong config.json không đúng kiểu cấu hình; không nhập.",
+                    }
+                )
+                continue
+            values.append(
+                {
+                    "scope": "system",
+                    "scope_id": "0",
+                    "task_id": "_system",
+                    "key": key,
+                    "value": clean_value[key],
+                    "source": f"config.json · {key}",
+                }
+            )
+    for key, (task_id, target_key) in _DESKTOP_GROUP_KEYS.items():
+        if key in desktop_config:
+            values.append(
+                {
+                    "scope": "group",
+                    "scope_id": str(group_id),
+                    "task_id": task_id,
+                    "key": target_key,
+                    "value": desktop_config[key],
+                    "source": f"config.json · {key}",
+                }
+            )
+    for key, (scope, scope_id) in _DESKTOP_SECRET_TARGETS.items():
+        value = desktop_config.get(key, "")
+        if not value:
+            try:
+                value = keyring.get_password("PPC_OPS_TOOL", key) or ""
+            except keyring.errors.KeyringError:
+                skipped.append(
+                    {
+                        "item": key,
+                        "reason": "Không đọc được mục này từ keyring trên máy chủ.",
+                    }
+                )
+                continue
+        if value:
+            secrets.append(
+                {
+                    "scope": scope,
+                    "scope_id": str(group_id) if scope == "group" else scope_id,
+                    "task_id": "_system",
+                    "key": key,
+                    "value": value,
+                    "source": f"keyring/config.json · {key}",
+                }
+            )
+        else:
+            skipped.append(
+                {
+                    "item": key,
+                    "reason": "Không có giá trị trong config.json hoặc keyring trên máy chủ.",
+                }
+            )
+    ignored_user_secrets = {"ccs_user", "ccs_pass"}
+    for key in sorted(ignored_user_secrets.intersection(desktop_config)):
+        skipped.append({"item": key, "reason": "Không nhập thông tin đăng nhập CCS của máy; người dùng tự xác minh tài khoản."})
+
+    profile_root = Path(appdata) / "PPC_Tool" / "cau_hinh_cham"
+    profiles_by_task = {"task7": [], "task71": []}
+    if profile_root.is_dir():
+        for path in sorted(profile_root.glob("*.json")):
+            try:
+                profile = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                skipped.append({"item": f"cau_hinh_cham/{path.name}", "reason": "Tệp hồ sơ không đọc được hoặc JSON lỗi."})
+                continue
+            if not isinstance(profile, dict):
+                skipped.append({"item": f"cau_hinh_cham/{path.name}", "reason": "Hồ sơ không phải object JSON."})
+                continue
+            owner = profile.get("task") if profile.get("task") in profiles_by_task else "task7"
+            profiles_by_task[owner].append(profile)
+    for task_key, task_id in (("task7", "ra_soat_log_nkxl"), ("task71", "ra_soat_log_nkxl_71")):
+        if profiles_by_task[task_key]:
+            values.append(
+                {
+                    "scope": "group",
+                    "scope_id": str(group_id),
+                    "task_id": task_id,
+                    "key": "cau_hinh_cham_profiles",
+                    "value": profiles_by_task[task_key],
+                    "source": f"cau_hinh_cham · kho {task_key} ({len(profiles_by_task[task_key])} hồ sơ)",
+                }
+            )
+        active_id = desktop_config.get(f"{task_key}_active_profile")
+        if active_id:
+            values.append(
+                {
+                    "scope": "group",
+                    "scope_id": str(group_id),
+                    "task_id": task_id,
+                    "key": "cau_hinh_cham_active_id",
+                    "value": active_id,
+                    "source": f"config.json · {task_key}_active_profile",
+                }
+            )
+
+    imported_keys = _DESKTOP_SYSTEM_KEYS | set(_DESKTOP_GROUP_KEYS) | set(_DESKTOP_SECRET_TARGETS) | ignored_user_secrets
+    imported_keys.update({"task7_active_profile", "task71_active_profile"})
+    desktop_only = {
+        "output_dir": "Thư mục lưu file của tool desktop; web lưu file kết quả theo từng lượt chạy.",
+        "chrome_hidden": "Tùy chọn ẩn / hiện Chrome của tool desktop; web luôn chạy trình duyệt ẩn.",
+        "ui_theme": "Giao diện sáng / tối của tool desktop; web có nút chế độ tối riêng.",
+        "ui_scale": "Cỡ chữ giao diện tool desktop.",
+        "task7_ai_state": "Trạng thái xoay vòng API key của lần chạy desktop gần nhất; web tự tạo lại.",
+        "cauhinh_staff_migrated": "Cờ chuyển đổi nội bộ của tool desktop.",
+        "cauhinh_tach_task": "Cờ chuyển đổi nội bộ của tool desktop.",
+        "cauhinh_tach_v2": "Cờ chuyển đổi nội bộ của tool desktop.",
+    }
+    for key in sorted(set(desktop_config) - imported_keys):
+        skipped.append({"item": key, "reason": desktop_only.get(key, "Mục này chưa có ánh xạ nhập an toàn.")})
+
+    # Lịch sử chấm Task 7 của desktop -> lịch sử chấm của nhóm trên web (để không chấm trùng các cuộc đã chấm trên desktop)
+    history = None
+    desktop_history = Path(appdata) / "PPC_Tool" / "lich_su_cham.db"
+    if desktop_history.is_file():
+        import sqlite3
+
+        target_history = settings.DATA_ROOT / "groups" / str(group_id) / "ra_soat_log_nkxl" / "lich_su_cham.db"
+        try:
+            with sqlite3.connect(f"file:{desktop_history}?mode=ro", uri=True, timeout=10) as source_conn:
+                source_runs = source_conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+                source_calls = source_conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0]
+        except sqlite3.Error:
+            source_runs = source_calls = 0
+        target_runs = 0
+        if target_history.is_file():
+            try:
+                with sqlite3.connect(target_history, timeout=10) as target_conn:
+                    target_runs = target_conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+            except sqlite3.Error:
+                target_runs = 0
+        if source_runs:
+            history = {"source": str(desktop_history), "target": str(target_history), "runs": source_runs,
+                       "calls": source_calls, "target_runs": target_runs}
+
+    items = []
+    for item in values:
+        existing = config_store._entry(item["scope"], item["scope_id"], item["task_id"])["data"]
+        items.append(
+            {
+                "item": item["key"],
+                "scope": {"system": "Hệ thống", "group": "Nhóm"}[item["scope"]],
+                "task_id": item["task_id"],
+                "source": item["source"],
+                "has_existing": item["key"] in existing,
+                "secret": False,
+            }
+        )
+    for item in secrets:
+        status = config_store.secret_status(item["scope"], item["scope_id"], item["key"])
+        items.append(
+            {
+                "item": item["key"],
+                "scope": {"system": "Hệ thống", "group": "Nhóm"}[item["scope"]],
+                "task_id": "_system",
+                "source": item["source"],
+                "has_existing": status["set"],
+                "secret": True,
+            }
+        )
+    # File dữ liệu của task (không phải cấu hình) chép nguyên sang thư mục dữ liệu lâu dài của nhóm, chỉ khi web chưa có
+    data_files = []
+    for name, task_id, label in (
+        ("vala_relay_log.csv", "vala_relay", "Nhật ký chuyển Task 8"),
+        ("vala_relay_state.json", "vala_relay", "Bộ nhớ tin đã xử lý Task 8"),
+    ):
+        source = Path(appdata) / "PPC_Tool" / name
+        if source.is_file():
+            target = settings.DATA_ROOT / "groups" / str(group_id) / task_id / name
+            data_files.append({"source": str(source), "target": str(target), "label": label, "exists": target.is_file()})
+            items.append({"item": f"{name} ({label})", "scope": "Nhóm", "task_id": task_id,
+                          "source": f"{name} · {source.stat().st_size // 1024} KB", "has_existing": target.is_file(), "secret": False})
+    if history:
+        items.append(
+            {
+                "item": "lich_su_cham (Lịch sử chấm Task 7 / 7.1)",
+                "scope": "Nhóm",
+                "task_id": "ra_soat_log_nkxl",
+                "source": f"lich_su_cham.db · {history['runs']} lần chạy, {history['calls']} cuộc gọi",
+                "has_existing": bool(history["target_runs"]),
+                "secret": False,
+            }
+        )
+    return {"values": values, "secrets": secrets, "items": items, "skipped": skipped, "history": history,
+            "data_files": data_files}
+
+
+def _config_schema(task_id):
+    if task_id == "_system":
+        schema = [dict(field) for field in SYSTEM_CONFIG_SCHEMA]
+        defaults = {
+            "max_concurrent_runs": settings.MAX_CONCURRENT_RUNS,
+            "run_hang_timeout_minutes": settings.RUN_HANG_TIMEOUT_MINUTES,
+        }
+        for field in schema:
+            if field["key"] in defaults:
+                field["default"] = defaults[field["key"]]
+        return schema
+    task = task_catalog().get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task chưa có cấu hình khai báo.")
+    schema = [
+        {
+            "key": field.key,
+            "label": field.label,
+            "type": field.type,
+            "default": field.default,
+            "help": field.help,
+            "options": list(field.options),
+            "category": field.category,
+        }
+        for field in task.config_schema
+    ]
+    if task_id in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71"):
+        system = config_store.get_effective_config(None, None, "_system")["config"]
+        models = []
+        for key in (
+            "gemini_model",
+            "openai_model",
+            "available_gemini_models",
+            "available_openai_audio_models",
+            "gemini_fallback_models",
+        ):
+            value = system.get(key)
+            candidates = value if isinstance(value, list) else [value]
+            for candidate in candidates:
+                if isinstance(candidate, str) and candidate.strip() and candidate not in models:
+                    models.append(candidate.strip())
+        default_model = (
+            system.get("openai_model")
+            if "openai" in str(system.get("ai_model", "")).lower()
+            else system.get("gemini_model")
+        )
+        for field in schema:
+            if field["key"] == "ai_model":
+                field["options"] = models or [""]
+                field["default"] = default_model if default_model in models else (models[0] if models else "")
+    return schema
+
+
+def _task7_profiles_for_write(scope, scope_id, values):
+    if "cau_hinh_cham_profiles" not in values:
+        return
+    if scope != "group":
+        raise HTTPException(status_code=400, detail="Hồ sơ chấm Task 7 chỉ được lưu ở phạm vi Nhóm.")
+    raw = values["cau_hinh_cham_profiles"]
+    if not isinstance(raw, list):
+        raise HTTPException(status_code=400, detail="Kho cấu hình chấm phải là danh sách.")
+    current = config_store._entry("group", scope_id, "ra_soat_log_nkxl")["data"].get(
+        "cau_hinh_cham_profiles", []
+    )
+    if not isinstance(current, list):
+        current = []
+    current_task7 = {
+        str(item["id"]): item
+        for item in current
+        if isinstance(item, dict)
+        and item.get("id")
+        and item.get("task") in (None, "", "task7")
+    }
+    submitted = {}
+    for profile in raw:
+        if not isinstance(profile, dict):
+            raise HTTPException(status_code=400, detail="Hồ sơ chấm không hợp lệ.")
+        profile_id = str(profile.get("id") or "")
+        if profile_id in submitted:
+            raise HTTPException(status_code=400, detail="Mã hồ sơ chấm bị trùng.")
+        if profile_id in current_task7:
+            submitted[profile_id] = profile
+    if set(submitted) != set(current_task7):
+        raise HTTPException(status_code=400, detail="Không thể thêm, xóa hoặc thay mã hồ sơ trong biểu mẫu này.")
+
+    replacements = {}
+    for profile_id, old_profile in current_task7.items():
+        candidate = submitted[profile_id]
+        staff = candidate.get("nhan_vien")
+        source = candidate.get("nguon")
+        if not isinstance(staff, list) or not isinstance(source, dict):
+            raise HTTPException(status_code=400, detail="Nhân viên hoặc nguồn log không hợp lệ.")
+        clean_staff = []
+        seen_accounts = set()
+        seen_extensions = set()
+        for row in staff:
+            if not isinstance(row, dict):
+                raise HTTPException(status_code=400, detail="Một dòng nhân viên không hợp lệ.")
+            account = str(row.get("acc") or "").strip()
+            extension = str(row.get("ext") or "").strip()
+            if not account or not re.fullmatch(r"[A-Za-z0-9_.-]+", account):
+                raise HTTPException(status_code=400, detail="Tài khoản CCS chỉ được có chữ, số, dấu gạch ngang, chấm hoặc gạch dưới.")
+            if account.casefold() in seen_accounts:
+                raise HTTPException(status_code=400, detail=f"Tài khoản {account} bị trùng.")
+            if extension and extension.casefold() in seen_extensions:
+                raise HTTPException(status_code=400, detail=f"Máy lẻ {extension} bị trùng.")
+            seen_accounts.add(account.casefold())
+            if extension:
+                seen_extensions.add(extension.casefold())
+            try:
+                count = int(row.get("so_log", 1))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"Số log của {account} không hợp lệ.") from exc
+            if count < 1 or count > 1000:
+                raise HTTPException(status_code=400, detail=f"Số log của {account} phải từ 1 đến 1000.")
+            clean_staff.append(
+                {
+                    "acc": account,
+                    "ext": extension,
+                    "bat": bool(row.get("bat", True)),
+                    "so_log": count,
+                    "sdt": str(row.get("sdt") or "").strip()[:40],
+                }
+            )
+        try:
+            min_kb = int(source.get("min_kb", 300))
+            max_kb = int(source.get("max_kb", 1000))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Dung lượng log phải là số nguyên.") from exc
+        direction = source.get("chieu", "ca_hai")
+        shift = str(source.get("ca") or "")
+        if min_kb < 0 or max_kb < min_kb or max_kb > 100000:
+            raise HTTPException(status_code=400, detail="Dung lượng tối đa phải lớn hơn hoặc bằng tối thiểu (tối đa 100000 KB).")
+        if direction not in {"ca_hai", "goi_vao", "goi_ra"}:
+            raise HTTPException(status_code=400, detail="Chiều gọi không hợp lệ.")
+        if shift not in {
+            "", "Cả ngày (07h30 - 18h00)", "Ca sáng (07h30 - 12h00)",
+            "Ca chiều (13h00 - 17h00)", "Ngoài giờ (Từ 17h00)",
+        }:
+            raise HTTPException(status_code=400, detail="Ca làm việc không hợp lệ.")
+        clean_profile = copy.deepcopy(old_profile)
+        clean_profile["task"] = "task7"
+        clean_profile["nhan_vien"] = clean_staff
+        clean_profile["nguon"] = {
+            "ca": shift,
+            "min_kb": min_kb,
+            "max_kb": max_kb,
+            "chieu": direction,
+        }
+        if clean_profile["nhan_vien"] != old_profile.get("nhan_vien", []) or clean_profile["nguon"] != old_profile.get("nguon", {}):
+            try:
+                old_version = int(old_profile.get("phien_ban") or 0)
+            except (TypeError, ValueError):
+                old_version = 0
+            clean_profile["phien_ban"] = old_version + 1
+        replacements[profile_id] = clean_profile
+    merged_profiles = []
+    for item in current:
+        if isinstance(item, dict) and str(item.get("id") or "") in replacements:
+            merged_profiles.append(replacements[str(item["id"])])
+        else:
+            merged_profiles.append(copy.deepcopy(item))
+    values["cau_hinh_cham_profiles"] = merged_profiles
+    if "cau_hinh_cham_active_id" in values:
+        active_id = str(values["cau_hinh_cham_active_id"] or "")
+        if active_id and active_id not in current_task7:
+            raise HTTPException(status_code=400, detail="Cấu hình mặc định phải là hồ sơ Task 7 của nhóm.")
+
+
+# Task 7 và Task 7.1 dùng chung trình sửa cấu hình chấm / lịch sử chấm, mỗi task 1 KHO cấu hình riêng (giống desktop)
+SCORING_KINDS = {
+    "task7": {"task_id": "ra_soat_log_nkxl", "owners": (None, "", "task7"), "label": "Task 7"},
+    "task71": {"task_id": "ra_soat_log_nkxl_71", "owners": ("task71",), "label": "Task 7.1"},
+}
+
+
+def _scoring(kind):
+    if kind not in SCORING_KINDS:
+        raise HTTPException(status_code=400, detail="Loại cấu hình chấm không hợp lệ.")
+    return SCORING_KINDS[kind]
+
+
+def _task7_group_access(user, group_id, edit=False, kind="task7"):
+    spec = _scoring(kind)
+    with db.connect() as conn:
+        group = conn.execute("SELECT id, name FROM groups WHERE id = ?", (group_id,)).fetchone()
+        if not group:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhóm.")
+        if user["is_admin"]:
+            return dict(group)
+        permission = conn.execute(
+            """SELECT p.can_use, p.can_edit_config FROM member_task_perms p
+               WHERE p.user_id = ? AND p.group_id = ? AND p.task_id = ?""",
+            (user["id"], group_id, spec["task_id"]),
+        ).fetchone()
+    if not permission or not permission["can_use"]:
+        raise HTTPException(status_code=403, detail=f"Bạn chưa được cấp quyền xem cấu hình {spec['label']} của nhóm.")
+    if edit and not permission["can_edit_config"]:
+        raise HTTPException(status_code=403, detail=f"Bạn chưa được cấp quyền sửa cấu hình {spec['label']} của nhóm.")
+    return dict(group)
+
+
+def _task7_group_profiles(group_id, kind="task7"):
+    spec = _scoring(kind)
+    entry = config_store._entry("group", str(group_id), spec["task_id"])
+    raw = entry["data"].get("cau_hinh_cham_profiles", [])
+    profiles = [
+        copy.deepcopy(profile) for profile in raw
+        if isinstance(profile, dict) and profile.get("task") in spec["owners"]
+    ] if isinstance(raw, list) else []
+    return entry, profiles
+
+
+def _task7_profile_id(name, profiles, group_id, kind="task7"):
+    from cau_hinh_cham import _slug
+
+    # Mã cấu hình 7.1 có hậu tố riêng: phiên bản lưu theo (nhóm, mã) nên không được trùng mã cấu hình Task 7
+    base = f"{_slug(name)}_{group_id}" + ("_71" if kind == "task71" else "")
+    existing = {str(profile.get("id")) for profile in profiles}
+    candidate = base
+    suffix = 2
+    while candidate in existing:
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _task7_store_profiles(group_id, actor_id, profiles, active_id, note, kind="task7"):
+    spec = _scoring(kind)
+    entry, _all_profiles = _task7_group_profiles(group_id, kind)
+    untouched_profiles = [
+        copy.deepcopy(profile) for profile in entry["data"].get("cau_hinh_cham_profiles", [])
+        if isinstance(profile, dict) and profile.get("task") not in spec["owners"]
+    ] if isinstance(entry["data"].get("cau_hinh_cham_profiles"), list) else []
+    merged = [*profiles, *untouched_profiles]
+    config_store.save_config(
+        "group", str(group_id), spec["task_id"], actor_id,
+        values={
+            "cau_hinh_cham_profiles": merged,
+            "cau_hinh_cham_active_id": active_id,
+        },
+        note_prefix=note,
+    )
+
+
+def _task7_record_profile_version(group_id, profile, actor_id, note):
+    changed_at = datetime.now(timezone.utc).isoformat()
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO scoring_profile_versions
+               (group_id, profile_id, version, config_json, changed_by, changed_at, note)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (group_id, str(profile["id"]), int(profile.get("phien_ban") or 0),
+             json.dumps(profile, ensure_ascii=False), actor_id, changed_at, note),
+        )
+
+
+def _task7_save_profile(group_id, actor_id, profiles, current, candidate, note_prefix="", kind="task7"):
+    import cau_hinh_cham as scoring
+
+    candidate = scoring.normalize(candidate)
+    candidate["id"] = str(current["id"])
+    candidate["task"] = kind
+    candidate["phien_ban"] = int(current.get("phien_ban") or 0)
+    names = [
+        str(profile.get("ten") or "") for profile in profiles
+        if str(profile.get("id")) != str(current["id"])
+    ]
+    errors = scoring.validate(candidate, names)
+    if errors:
+        raise HTTPException(status_code=400, detail={"message": "Cấu hình chưa hợp lệ.", "errors": errors})
+    old = scoring.normalize(current)
+    if not any(
+        version["phien_ban"] == int(old.get("phien_ban") or 0)
+        for version in _task7_profile_versions(group_id, str(current["id"]))
+    ):
+        _task7_record_profile_version(
+            group_id, old, actor_id, "Bản trước khi bật lịch sử phiên bản"
+        )
+    candidate["phien_ban"] = int(old.get("phien_ban") or 0) + 1
+    candidate["sua_luc"] = datetime.now(timezone.utc).isoformat()
+    with db.connect() as conn:
+        editor = conn.execute("SELECT acc FROM users WHERE id = ?", (actor_id,)).fetchone()
+    candidate["sua_boi"] = editor["acc"] if editor else ""
+    note = "; ".join(scoring.diff_summary(old, candidate))
+    if note_prefix:
+        note = f"{note_prefix}: {note}"
+    _task7_record_profile_version(group_id, candidate, actor_id, note)
+    for index, profile in enumerate(profiles):
+        if str(profile.get("id")) == str(current["id"]):
+            profiles[index] = candidate
+            break
+    entry, _ = _task7_group_profiles(group_id, kind)
+    active_id = str(entry["data"].get("cau_hinh_cham_active_id") or "")
+    _task7_store_profiles(group_id, actor_id, profiles, active_id, note, kind)
+    return candidate, note
+
+
+def _task7_profile_versions(group_id, profile_id):
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT v.version AS phien_ban, v.changed_at AS luu_luc,
+                      v.note AS ghi_chu, v.config_json, u.acc AS changed_by
+               FROM scoring_profile_versions v
+               LEFT JOIN users u ON u.id = v.changed_by
+               WHERE v.group_id = ? AND v.profile_id = ?
+               ORDER BY v.version DESC""",
+            (group_id, profile_id),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _validate_work59_config(scope, scope_id, group_id, values):
+    if scope == "group":
+        effective = config_store.get_effective_config(None, int(scope_id), "chuyen_viec_59")["config"]
+    elif scope == "user":
+        effective = config_store.get_effective_config(int(scope_id), group_id, "chuyen_viec_59")["config"]
+    else:
+        effective = config_store.get_effective_config(None, None, "chuyen_viec_59")["config"]
+    defaults = {
+        field.key: field.default for field in task_catalog()["chuyen_viec_59"].config_schema
+    }
+    defaults.update(effective)
+    all_accounts = values.get("work59_all_accs", defaults["work59_all_accs"])
+    config = values.get("work59_config", defaults["work59_config"])
+    if not isinstance(all_accounts, list) or any(not isinstance(account, str) for account in all_accounts):
+        raise HTTPException(status_code=400, detail="Danh sách tài khoản Work 59 phải là danh sách chữ.")
+    normalized_accounts = [account.strip() for account in all_accounts]
+    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+", account) for account in normalized_accounts):
+        raise HTTPException(status_code=400, detail="Tài khoản CCS chỉ được có chữ, số, dấu gạch ngang, chấm hoặc gạch dưới.")
+    if len({account.casefold() for account in normalized_accounts}) != len(normalized_accounts):
+        raise HTTPException(status_code=400, detail="Danh sách tài khoản Work 59 bị trùng.")
+    if not isinstance(config, dict):
+        raise HTTPException(status_code=400, detail="Cấu hình phân chia Work 59 phải là object.")
+    sources = config.get("source_users", [])
+    targets = config.get("target_users", [])
+    if (
+        not isinstance(sources, list) or not isinstance(targets, list)
+        or any(not isinstance(account, str) for account in [*sources, *targets])
+    ):
+        raise HTTPException(status_code=400, detail="Danh sách tài khoản nguồn/đích không hợp lệ.")
+    if not sources or not targets:
+        raise HTTPException(status_code=400, detail="Cần chọn ít nhất một tài khoản nguồn và một tài khoản đích.")
+    if len(set(sources)) != len(sources) or len(set(targets)) != len(targets):
+        raise HTTPException(status_code=400, detail="Danh sách tài khoản nguồn hoặc đích bị trùng.")
+    if set(sources) & set(targets):
+        raise HTTPException(status_code=400, detail="Một tài khoản không thể cùng là nguồn và đích.")
+    if not set(sources + targets).issubset(normalized_accounts):
+        raise HTTPException(status_code=400, detail="Mọi tài khoản nguồn/đích phải có trong danh sách Work 59.")
+    try:
+        interval = int(config.get("interval_seconds", 60))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Chu kỳ quét phải là số nguyên.") from exc
+    if interval < 10 or interval > 3600:
+        raise HTTPException(status_code=400, detail="Chu kỳ quét phải từ 10 đến 3600 giây.")
+
+
+def _validate_config_values(schema, values, secret_values):
+    if not isinstance(values, dict) or not isinstance(secret_values, dict):
+        raise HTTPException(status_code=400, detail="Dữ liệu cấu hình phải là object.")
+    fields = {field["key"]: field for field in schema}
+    if set(values) - set(fields) or set(secret_values) - set(fields):
+        raise HTTPException(status_code=400, detail="Có mục không thuộc cấu hình này.")
+    clean_values = {}
+    clean_secrets = {}
+    for key, value in values.items():
+        field = fields[key]
+        kind = field["type"]
+        if kind == "secret":
+            raise HTTPException(status_code=400, detail="Bí mật phải gửi riêng và không được trả về.")
+        if kind == "number":
+            if type(value) is not int or value < 0:
+                raise HTTPException(status_code=400, detail=f"{field['label']} phải là số nguyên không âm.")
+        elif kind == "bool":
+            if type(value) is not bool:
+                raise HTTPException(status_code=400, detail=f"{field['label']} phải là đúng/sai.")
+        elif kind == "select" and value not in field.get("options", []):
+            raise HTTPException(status_code=400, detail=f"Giá trị {field['label']} không hợp lệ.")
+        elif kind == "list" and (
+            not isinstance(value, list) or any(not isinstance(item, str) for item in value)
+        ):
+            raise HTTPException(status_code=400, detail=f"{field['label']} phải là danh sách chữ.")
+        elif kind == "json" and not isinstance(value, (dict, list)):
+            raise HTTPException(status_code=400, detail=f"{field['label']} phải là JSON dạng danh sách hoặc object.")
+        elif kind in {"text", "select"} and not isinstance(value, str):
+            raise HTTPException(status_code=400, detail=f"{field['label']} phải là chữ.")
+        clean_values[key] = value
+    for key, value in secret_values.items():
+        if fields[key]["type"] != "secret" or not isinstance(value, str) or len(value) > 60000:
+            raise HTTPException(status_code=400, detail=f"Bí mật {fields[key]['label']} không hợp lệ.")
+        if fields[key].get("options"):     # bí mật dạng file (vd .p12): phải là base64 hợp lệ
+            try:
+                base64.b64decode(value, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise HTTPException(status_code=400, detail=f"File {fields[key]['label']} không đọc được, hãy chọn lại.") from exc
+        clean_secrets[key] = value
+    return clean_values, clean_secrets
+
+UPLOAD_ROOT = settings.DATA_ROOT / "uploads" / "runs"
+
+
+def _upload_files_for(user_id, tokens):
+    """Mã file đã tải lên (của CHÍNH người dùng) -> đường dẫn file trên máy chủ"""
+    paths = []
+    for token in tokens:
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token):
+            raise HTTPException(status_code=400, detail="Mã file tải lên không hợp lệ.")
+        folder = UPLOAD_ROOT / f"u{int(user_id)}" / token
+        files = [path for path in folder.iterdir() if path.is_file()] if folder.is_dir() else []
+        if len(files) != 1:
+            raise HTTPException(status_code=400, detail="File tải lên đã hết hạn hoặc không tồn tại – hãy chọn lại file.")
+        paths.append(str(files[0]))
+    return paths
+
+
+@app.post("/api/uploads")
+async def api_upload_run_file(request: Request):
+    """Tải 1 file cho tham số kiểu 'files' của task (vd .p12, file ghi âm). Trả mã file để gửi kèm khi bấm Chạy."""
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    form = await request.form()
+    task = _allowed_task(user, str(form.get("task_id") or ""))
+    param = next((item for item in task.params if item.id == str(form.get("param_id") or "") and item.type == "files"), None)
+    if not param:
+        raise HTTPException(status_code=400, detail="Task này không nhận file cho tham số đã chọn.")
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read") or not getattr(upload, "filename", ""):
+        raise HTTPException(status_code=400, detail="Chưa chọn file.")
+    name = re.sub(r"[^\w.\- ()]", "_", Path(str(upload.filename)).name).strip()[:150] or "file"
+    allowed = [str(item).lower() for item in param.options]
+    if allowed and Path(name).suffix.lower() not in allowed:
+        raise HTTPException(status_code=400, detail=f"Chỉ nhận file {', '.join(allowed)}.")
+    limit = int(param.maximum or 100) * 1024 * 1024
+    user_root = UPLOAD_ROOT / f"u{int(user['id'])}"
+    user_root.mkdir(parents=True, exist_ok=True)
+    for old in user_root.iterdir():         # dọn file tải lên quá 2 ngày (lượt đã chạy xong / bỏ dở)
+        try:
+            if old.is_dir() and time.time() - old.stat().st_mtime > 2 * 86400:
+                import shutil
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+    token = uuid.uuid4().hex
+    folder = user_root / token
+    folder.mkdir()
+    target = folder / name
+    written = 0
+    try:
+        with target.open("wb") as stream:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > limit:
+                    raise HTTPException(status_code=413, detail=f"File '{name}' quá lớn (tối đa {param.maximum or 100} MB).")
+                stream.write(chunk)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        folder.rmdir()
+        raise
+    if written == 0:
+        target.unlink(missing_ok=True)
+        folder.rmdir()
+        raise HTTPException(status_code=400, detail=f"File '{name}' rỗng.")
+    return {"token": token, "name": name, "size": written}
+
+
+def _validate_run_params(task, payload, user=None):
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Tham số lượt chạy không hợp lệ.")
+    allowed = {param.id for param in task.params}
+    if set(payload) - allowed:
+        raise HTTPException(status_code=400, detail="Có tham số không thuộc task này.")
+    validated = {}
+    for param in task.params:
+        value = payload.get(param.id, param.default)
+        if param.type == "files":
+            tokens = value if isinstance(value, list) else []
+            if not tokens and param.required:
+                raise HTTPException(status_code=400, detail=f"Chưa chọn file: {param.label}.")
+            if len(tokens) > 500:
+                raise HTTPException(status_code=400, detail="Tối đa 500 file mỗi lượt.")
+            validated[param.id] = _upload_files_for(user["id"], tokens) if tokens and user else []
+            continue
+        if value is None and param.required:
+            raise HTTPException(status_code=400, detail=f"Thiếu tham số: {param.label}.")
+        if param.type == "number":
+            try:
+                value = int(value)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"{param.label} phải là số nguyên.") from exc
+            if param.minimum is not None and value < param.minimum:
+                raise HTTPException(status_code=400, detail=f"{param.label} nhỏ hơn giới hạn cho phép.")
+            if param.maximum is not None and value > param.maximum:
+                raise HTTPException(status_code=400, detail=f"{param.label} vượt giới hạn cho phép.")
+        elif param.type == "month_year":
+            if value == "last_month":
+                value = "last_month"
+            elif not isinstance(value, str):
+                raise HTTPException(status_code=400, detail=f"{param.label} không hợp lệ.")
+            else:
+                try:
+                    parsed = datetime.strptime(value, "%Y-%m")
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=f"{param.label} không hợp lệ.") from exc
+                if parsed.year < 2000 or parsed.year > datetime.now().year + 1:
+                    raise HTTPException(status_code=400, detail=f"{param.label} nằm ngoài phạm vi.")
+        elif isinstance(value, str):
+            value = value.strip()
+            if len(value) > (20000 if param.type == "textarea" else 500):
+                raise HTTPException(status_code=400, detail=f"{param.label} quá dài.")
+            if param.required and not value and param.type == "textarea":
+                raise HTTPException(status_code=400, detail=f"Chưa nhập: {param.label}.")
+        validated[param.id] = value
+    return validated
+
+
+def _group_scoring_profiles(group_id, kind="task7"):
+    if group_id is None:
+        return []
+    spec = SCORING_KINDS[kind]
+    group_config = config_store._entry("group", str(group_id), spec["task_id"])["data"]
+    raw_profiles = group_config.get("cau_hinh_cham_profiles", [])
+    if not isinstance(raw_profiles, list):
+        return []
+    return [
+        profile for profile in raw_profiles
+        if isinstance(profile, dict)
+        and profile.get("id")
+        and profile.get("task") in spec["owners"]
+    ]
+
+
+def _run_access(user, run_id):
+    run = run_manager.get_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lượt chạy.")
+    if run["user_id"] != user["id"] and not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xem lượt chạy này.")
+    return run
+
+
+def _run_json(run, queue_position=None):
+    tasks = task_catalog()
+    task = tasks.get(run["task_id"])
+    run["task_name"] = task.name if task else run["task_id"]
+    run["supports_pause"] = task.supports_pause if task else False
+    run["supports_screenshot"] = task.supports_screenshot if task else False
+    run["status_label"] = {
+        "queued": "Đang chờ",
+        "running": "Đang chạy",
+        "waiting_input": "Chờ nhập",
+        "paused": "Tạm dừng",
+        "stopping": "Đang dừng",
+        "completed": "Hoàn tất",
+        "failed": "Lỗi",
+        "stopped": "Đã dừng",
+    }.get(run["status"], run["status"])
+    if queue_position is not None:
+        run["queue_position"] = queue_position
+    run["params_summary"] = _params_summary(run.get("params", {}))
+    return run
+
+
+def _params_summary(params):
+    hidden_params = {"profile_json", "file_path", "nkxl"}      # tham số nội bộ / dài (chấm thử task 7) không hiện ra danh sách
+    shown = []
+    for key, value in (params or {}).items():
+        if key in hidden_params:
+            continue
+        if isinstance(value, list):         # file tải lên: chỉ hiện số file + tên, không lộ đường dẫn máy chủ
+            names = [Path(str(item)).name for item in value]
+            text = f"{len(names)} file" + (f" ({', '.join(names[:3])}{'…' if len(names) > 3 else ''})" if names else "")
+            shown.append(f"{key}: {text}")
+            continue
+        text = str(value)
+        shown.append(f"{key}: {text[:80]}{'…' if len(text) > 80 else ''}")
+    return ", ".join(shown) or "Không có tham số"
+
+
+def _require_csrf(user, token):
+    if not token or not secrets.compare_digest(user["csrf_token"], token):
+        raise HTTPException(status_code=403, detail="Phiên biểu mẫu hết hạn. Vui lòng tải lại trang.")
+
+
+def _admin_form_redirect(kind, section="users", group_id=None):
+    query = f"section={section}&{kind}"
+    if group_id is not None:
+        query += f"&group_id={group_id}"
+    return RedirectResponse(f"/admin?{query}", status_code=303)
+
+
+def _admin_error_redirect(request, error):
+    section = request.query_params.get("section", "users")
+    if section not in {"users", "groups", "settings", "runs", "audit"}:
+        section = "users"
+    try:
+        group_id = int(request.query_params.get("group_id", ""))
+    except ValueError:
+        group_id = None
+    return _admin_form_redirect(f"error={error}", section, group_id)
+
+
+@app.exception_handler(HTTPException)
+async def handle_http_error(request: Request, exc: HTTPException):
+    if request.method == "POST" and request.url.path.startswith("/admin/"):
+        current_user = _session(request)
+        if current_user and current_user["is_admin"]:
+            if exc.status_code == 409:
+                return _admin_error_redirect(request, "conflict")
+            if exc.status_code == 404:
+                return _admin_error_redirect(request, "not_found")
+            if exc.status_code == 400:
+                return _admin_error_redirect(request, "invalid")
+            if exc.status_code == 403:
+                return _admin_error_redirect(request, "csrf_expired")
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_invalid_form(request: Request, exc: RequestValidationError):
+    if request.method == "POST" and request.url.path.startswith("/admin/"):
+        current_user = _session(request)
+        if current_user and current_user["is_admin"]:
+            return _admin_error_redirect(request, "invalid_form")
+    return HTMLResponse("Dữ liệu yêu cầu không hợp lệ.", status_code=422)
+
+
+@app.exception_handler(Exception)
+async def handle_server_error(request: Request, exc: Exception):
+    logging.getLogger("ppc_web").exception("Lỗi máy chủ khi xử lý %s %s", request.method, request.url.path)
+    if request.method == "POST" and request.url.path.startswith("/admin/"):
+        current_user = _session(request)
+        if current_user and current_user["is_admin"]:
+            return _admin_error_redirect(request, "unexpected")
+    return HTMLResponse(
+        "Đã xảy ra lỗi máy chủ. Vui lòng thử lại hoặc liên hệ quản trị.",
+        status_code=500,
+    )
+
+
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    user = _session(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    if user["status"] == "pending":
+        return _render(request, "pending_access.html")
+    groups = permissions.user_groups(user["id"])
+    task_statuses = run_manager.task_statuses(user["id"])
+    tasks = permissions.task_menu(user["id"], bool(user["is_admin"]), task_statuses)
+    run_data = run_manager.list_runs(user_id=user["id"])
+    last_runs_by_task = {}
+    for item in run_data["runs"]:
+        previous = last_runs_by_task.get(item["task_id"])
+        if previous is None or item["created_at"] > previous["created_at"]:
+            last_runs_by_task[item["task_id"]] = item
+    for category in tasks:
+        for entry in category["tasks"]:
+            latest = last_runs_by_task.get(entry["id"])
+            entry["last_run"] = _format_vietnam_datetime(latest["created_at"]) if latest else "Chưa có lượt chạy"
+    current = [run for run in run_data["runs"]
+               if run["status"] in {"queued", "running", "paused", "stopping", "waiting_input"}]
+    today = datetime.now(timezone(timedelta(hours=7))).date()
+    completed_today = 0
+    errors_today = 0
+    done_runs, failed_runs = [], []         # danh sách để bấm ô "Xong / Lỗi hôm nay" xem chi tiết
+    for run in run_data["runs"]:
+        value = run.get("ended_at")
+        if value:
+            try:
+                ended = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(
+                    timezone(timedelta(hours=7))
+                ).date()
+            except ValueError:
+                continue
+            if ended == today and run["status"] == "completed":
+                completed_today += 1
+                done_runs.append(_run_json(dict(run)))
+            if ended == today and run["status"] == "failed":
+                errors_today += 1
+                failed_runs.append(_run_json(dict(run)))
+    for run in current:
+        task_specs = task_catalog()
+        run["task_name"] = task_specs[run["task_id"]].name if run["task_id"] in task_specs else run["task_id"]
+        run["supports_pause"] = task_specs[run["task_id"]].supports_pause if run["task_id"] in task_specs else False
+        run["status_label"] = {
+            "queued": f"Vị trí chờ {run['queue_position']}",
+            "running": "Đang chạy",
+            "paused": "Tạm dừng",
+            "stopping": "Đang dừng",
+            "waiting_input": "Chờ bạn nhập (🔔)",
+        }[run["status"]]
+        if run["suspected_hung"]:
+            run["status_label"] = "Nghi treo · cần kiểm tra"
+        run["params_summary"] = _params_summary(run["params"])
+        start = run.get("started_at") or run.get("created_at")
+        run["elapsed"] = "Đang tính"
+        if start:
+            try:
+                seconds = max(0, int((datetime.now(timezone.utc) - datetime.fromisoformat(start.replace("Z", "+00:00"))).total_seconds()))
+                run["elapsed"] = f"{seconds // 60} phút {seconds % 60} giây"
+            except ValueError:
+                pass
+    return _render(
+        request,
+        "home.html",
+        groups=groups,
+        tasks=tasks,
+        running_runs=current,
+        running_count=sum(run["status"] in {"running", "paused", "stopping"} for run in current),
+        waiting_count=sum(run["status"] == "waiting_input" for run in current),
+        queued_count=run_data["queued"],
+        completed_count=completed_today,
+        error_count=errors_today,
+        done_runs=done_runs,
+        failed_runs=failed_runs,
+    )
+
+
+@app.get("/notifications", response_class=HTMLResponse)
+def notifications_page(request: Request, kind: str = "", page: int = 1):
+    user = _require_login(request)
+    if kind and not re.fullmatch(r"[a-z_]{1,40}", kind):
+        raise HTTPException(status_code=400, detail="Bộ lọc thông báo không hợp lệ.")
+    page = max(1, page)
+    data = notifications.list_notifications(user["id"], kind=kind, page=page, page_size=30)
+    return _render(request, "notifications.html", **data, selected_kind=kind)
+
+
+@app.get("/tasks/{task_id}", response_class=HTMLResponse)
+def task_page(request: Request, task_id: str, tab: str = "run"):
+    user = _require_login(request)
+    tab = tab if tab in {"run", "history", "config", "scoring", "relaylog"} else "run"
+    if (tab == "scoring" and task_id not in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71")) \
+            or (tab == "relaylog" and task_id != "vala_relay"):
+        tab = "run"
+    entry = next(
+        (
+            task
+            for category in permissions.task_menu(
+                user["id"], bool(user["is_admin"]), run_manager.task_statuses(user["id"])
+            )
+            for task in category["tasks"]
+            if task["id"] == task_id
+        ),
+        None,
+    )
+    if not entry:
+        raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền xem task này.")
+    spec = task_catalog().get(task_id)
+    if tab == "config" and spec and not user["is_admin"]:
+        with db.connect() as conn:
+            can_edit = conn.execute(
+                """SELECT 1 FROM member_task_perms p
+                   WHERE p.user_id = ? AND p.task_id = ?
+                     AND (p.can_edit_config = 1 OR (? IN ('ra_soat_log_nkxl', 'ra_soat_log_nkxl_71') AND p.can_use = 1))
+                   LIMIT 1""",
+                (user["id"], task_id, task_id),
+            ).fetchone()
+        if not can_edit:
+            raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền cấu hình task này.")
+    groups = permissions.user_groups(user["id"])
+    if user["is_admin"] and not groups:
+        groups = [{"id": group["id"], "name": group["name"]} for group in permissions.list_groups()]
+    config_groups = groups
+    if task_id in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71") and tab == "config":
+        if user["is_admin"]:
+            # Chỉ cần mã + tên (list_groups có member_ids kiểu set, không đưa được vào JSON của trang)
+            config_groups = [{"id": group["id"], "name": group["name"]} for group in permissions.list_groups()]
+        else:
+            with db.connect() as conn:
+                editable_groups = conn.execute(
+                    """SELECT g.id, g.name FROM groups g
+                       JOIN member_task_perms p ON p.group_id = g.id
+                       WHERE p.user_id = ? AND p.task_id = ? AND p.can_use = 1
+                       ORDER BY g.name""",
+                    (user["id"], task_id),
+                ).fetchall()
+            config_groups = [dict(group) for group in editable_groups]
+    if spec and not user["is_admin"]:
+        with db.connect() as conn:
+            permitted_groups = conn.execute(
+                """SELECT g.id, g.name FROM groups g
+                   JOIN member_task_perms p ON p.group_id = g.id
+                   WHERE p.user_id = ? AND p.task_id = ? AND p.can_use = 1
+                   ORDER BY g.name""",
+                (user["id"], task_id),
+            ).fetchall()
+        groups = [dict(group) for group in permitted_groups]
+    run_data = run_manager.list_runs(user_id=user["id"])
+    task_runs = [_run_json(run) for run in run_data["runs"] if run["task_id"] == task_id]
+    for run in task_runs:
+        run["created_vn_date"] = _vietnam_date(run["created_at"])
+    files_by_run = {run["id"]: run_manager.files(run["id"]) for run in task_runs}
+    form_defaults = {}
+    if spec:
+        for param in spec.params:
+            if param.type == "month_year" and param.default == "last_month":
+                today = datetime.now()
+                first_day = today.replace(day=1)
+                previous_month = first_day - timedelta(days=1)
+                form_defaults[param.id] = previous_month.strftime("%Y-%m")
+            elif param.type == "date" and param.default in ("yesterday", "today"):
+                offset = 1 if param.default == "yesterday" else 0
+                form_defaults[param.id] = (datetime.now() - timedelta(days=offset)).strftime("%Y-%m-%d")
+            elif param.type == "date" and param.default == "last_saturday":
+                today = datetime.now()
+                form_defaults[param.id] = (today - timedelta(days=(today.weekday() - 5) % 7 or 7)).strftime("%Y-%m-%d")
+    profile_options = []
+    if task_id in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71") and groups:
+        profile_options = [
+            {"id": str(profile["id"]), "name": str(profile.get("ten") or profile["id"])}
+            for profile in _group_scoring_profiles(groups[0]["id"], "task71" if task_id.endswith("_71") else "task7")
+        ]
+        active_id = config_store._entry("group", str(groups[0]["id"]), task_id)["data"].get("cau_hinh_cham_active_id")
+        if active_id:
+            form_defaults["profile_id"] = str(active_id)
+    return _render(
+        request,
+        "task.html",
+        task=spec,
+        task_entry=entry,
+        groups=groups,
+        selected_tab=tab,
+        task_runs=task_runs,
+        files_by_run=files_by_run,
+        form_defaults=form_defaults,
+        profile_options=profile_options,
+        config_groups=config_groups,
+    )
+
+
+@app.get("/api/tasks")
+def api_tasks(request: Request):
+    user = _require_api_user(request)
+    statuses = run_manager.task_statuses(user["id"])
+    categories = permissions.task_menu(user["id"], bool(user["is_admin"]), statuses)
+    entries = [task for category in categories for task in category["tasks"]]
+    catalog = task_catalog()
+    run_counts = {}
+    for run in run_manager.list_runs(user_id=user["id"])["runs"]:
+        run_counts[run["task_id"]] = run_counts.get(run["task_id"], 0) + 1
+    return {
+        "tasks": [
+            {
+                **entry,
+                "run_count": run_counts.get(entry["id"], 0),
+                "kind": catalog[entry["id"]].kind if entry["id"] in catalog else None,
+                "description": catalog[entry["id"]].description if entry["id"] in catalog else "",
+            }
+            for entry in entries
+        ]
+    }
+
+
+@app.get("/api/tasks/{task_id}")
+def api_task(request: Request, task_id: str):
+    user = _require_api_user(request)
+    entry = next(
+        (
+            task
+            for category in permissions.task_menu(
+                user["id"], bool(user["is_admin"]), run_manager.task_statuses(user["id"])
+            )
+            for task in category["tasks"]
+            if task["id"] == task_id
+        ),
+        None,
+    )
+    if not entry:
+        raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền xem task này.")
+    spec = task_catalog().get(task_id)
+    return {"task": _task_json(spec) if spec else {**entry, "description": "Task chưa được triển khai ở đợt này.", "params": []}}
+
+
+def _authorize_config_scope(user, scope, scope_id, task_id, group_id, for_edit=False):
+    schema = _config_schema(task_id)
+    if not schema:
+        raise HTTPException(status_code=404, detail="Task này chưa khai báo mục cấu hình.")
+    if task_id == "_system":
+        permissions.require_admin(user)
+    if scope == "system":
+        if scope_id not in {"0", "global"}:
+            raise HTTPException(status_code=400, detail="Mã phạm vi Hệ thống không hợp lệ.")
+        normalized_id = "0"
+        permissions.require_admin(user)
+    elif scope == "group":
+        try:
+            normalized_id = str(int(scope_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Mã nhóm không hợp lệ.") from exc
+        if not user["is_admin"]:
+            if task_id not in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71"):
+                raise HTTPException(status_code=403, detail="Chỉ quản trị được sửa cấu hình Nhóm.")
+            with db.connect() as conn:
+                permitted = conn.execute(
+                    """SELECT 1 FROM member_task_perms p
+                       WHERE p.group_id = ? AND p.user_id = ? AND p.task_id = ?
+                         AND p.can_use = 1 AND (? = 0 OR p.can_edit_config = 1)""",
+                    (normalized_id, user["id"], task_id, int(for_edit)),
+                ).fetchone()
+            if not permitted:
+                raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền xem hoặc sửa cấu hình Task 7 của nhóm.")
+        with db.connect() as conn:
+            exists = conn.execute("SELECT 1 FROM groups WHERE id = ?", (normalized_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhóm.")
+    elif scope == "user":
+        try:
+            normalized_id = str(int(scope_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Mã người dùng không hợp lệ.") from exc
+        if not user["is_admin"] and normalized_id != str(user["id"]):
+            raise HTTPException(status_code=403, detail="Chỉ được xem cấu hình cá nhân của mình.")
+        with db.connect() as conn:
+            exists = conn.execute("SELECT 1 FROM users WHERE id = ?", (normalized_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+    else:
+        raise HTTPException(status_code=400, detail="Phạm vi cấu hình không hợp lệ.")
+    if group_id is not None and scope != "group":
+        if not user["is_admin"]:
+            with db.connect() as conn:
+                member = conn.execute(
+                    "SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?",
+                    (group_id, user["id"]),
+                ).fetchone()
+            if not member:
+                raise HTTPException(status_code=403, detail="Bạn không thuộc nhóm cấu hình này.")
+    return normalized_id, schema
+
+
+@app.get("/api/config/{scope}/{scope_id}/{task_id}")
+def api_get_config(request: Request, scope: str, scope_id: str, task_id: str, group_id: int | None = None):
+    user = _require_api_user(request)
+    normalized_id, schema = _authorize_config_scope(user, scope, scope_id, task_id, group_id)
+    data = config_store.get_scope_config(scope, normalized_id, task_id, schema, group_id)
+    if scope == "user":
+        effective_group = group_id
+        if effective_group is None:
+            memberships = permissions.user_groups(user["id"])
+            effective_group = memberships[0]["id"] if memberships else None
+        effective = config_store.get_effective_config(user["id"], effective_group, task_id)
+    elif scope == "group":
+        effective = config_store.get_effective_config(None, int(normalized_id), task_id)
+    else:
+        effective = config_store.get_effective_config(None, None, task_id)
+    if scope in {"user", "group", "system"}:
+        data["effective"] = effective["config"]
+        data["sources"] = {**effective["sources"], **effective["secret_sources"]}
+        data["effective_secrets"] = effective["secret_metadata"]
+        data["locked_keys"] = effective["locked"]
+    return data
+
+
+@app.put("/api/config/{scope}/{scope_id}/{task_id}")
+async def api_save_config(request: Request, scope: str, scope_id: str, task_id: str, group_id: int | None = None):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    normalized_id, schema = _authorize_config_scope(user, scope, scope_id, task_id, group_id, for_edit=True)
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu cấu hình không phải JSON hợp lệ.") from exc
+    values, secret_values = _validate_config_values(
+        schema,
+        payload.get("values", {}),
+        payload.get("secrets", {}),
+    )
+    if task_id == "ra_soat_log_nkxl":
+        if "cau_hinh_cham_active_id" in values:
+            if scope != "group":
+                raise HTTPException(status_code=400, detail="Cấu hình mặc định Task 7 chỉ được đặt ở phạm vi Nhóm.")
+            current_profiles = config_store._entry("group", normalized_id, task_id)["data"].get(
+                "cau_hinh_cham_profiles", []
+            )
+            allowed_ids = {
+                str(profile["id"])
+                for profile in current_profiles if isinstance(profile, dict) and profile.get("id")
+                and profile.get("task") in (None, "", "task7")
+            } if isinstance(current_profiles, list) else set()
+            active_id = str(values["cau_hinh_cham_active_id"] or "")
+            if active_id and active_id not in allowed_ids:
+                raise HTTPException(status_code=400, detail="Cấu hình mặc định phải là hồ sơ Task 7 của nhóm.")
+        _task7_profiles_for_write(scope, normalized_id, values)
+    elif task_id == "ra_soat_log_nkxl_71":
+        # Kho cấu hình 7.1 chỉ sửa qua tab "Cấu hình chấm" (có kiểm tra + lịch sử phiên bản); ở đây chỉ đổi mô hình AI
+        if "cau_hinh_cham_profiles" in values or "cau_hinh_cham_active_id" in values:
+            raise HTTPException(status_code=400, detail="Sửa cấu hình chấm Task 7.1 ở tab Cấu hình chấm.")
+    elif task_id == "chuyen_viec_59":
+        memberships = permissions.user_groups(user["id"])
+        context_group_id = group_id
+        if context_group_id is None and memberships:
+            context_group_id = memberships[0]["id"]
+        _validate_work59_config(scope, normalized_id, context_group_id, values)
+    elif task_id == "hau_kiem_icd" and "hau_kiem_staff" in values:
+        staff = [str(item).strip() for item in values["hau_kiem_staff"] if str(item).strip()]
+        if any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", item) for item in staff):
+            raise HTTPException(status_code=400, detail="Acc hậu kiểm chỉ gồm chữ, số, dấu . _ - (vd TuanTT).")
+        if len({item.casefold() for item in staff}) != len(staff):
+            raise HTTPException(status_code=400, detail="Danh sách NV hậu kiểm có acc bị trùng.")
+        if len(staff) < 6:
+            raise HTTPException(status_code=400, detail="Cần ít nhất 6 NV (mỗi lần chạy bốc ngẫu nhiên 6 người).")
+        values["hau_kiem_staff"] = staff
+    remove_keys = payload.get("remove_keys", [])
+    if not isinstance(remove_keys, list) or any(not isinstance(key, str) for key in remove_keys):
+        raise HTTPException(status_code=400, detail="Danh sách bỏ ghi đè/xóa bí mật không hợp lệ.")
+    known = {field["key"] for field in schema}
+    if not set(remove_keys).issubset(known):
+        raise HTTPException(status_code=400, detail="Có mục bỏ ghi đè không thuộc cấu hình này.")
+    locked_keys = payload.get("locked_keys")
+    if locked_keys is not None:
+        permissions.require_admin(user)
+        if not isinstance(locked_keys, list) or any(key not in known for key in locked_keys):
+            raise HTTPException(status_code=400, detail="Danh sách mục khóa không hợp lệ.")
+    try:
+        saved = config_store.save_config(
+            scope,
+            normalized_id,
+            task_id,
+            user["id"],
+            values=values,
+            secrets=secret_values,
+            remove_keys=remove_keys,
+            locked_keys=locked_keys,
+            group_id=group_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if task_id == "_system":
+        _apply_system_config()
+    applied_runs = run_manager.apply_live_task_config(task_id, scope, normalized_id)
+    notice = "Đã lưu cấu hình và tạo phiên bản mới."
+    if applied_runs:
+        notice += " Đã áp dụng cho lượt đang chạy " + ", ".join(f"#{run_id}" for run_id in applied_runs) + "."
+    return {"version": saved["version"], "notice": notice, "applied_runs": applied_runs}
+
+
+@app.get("/api/config/{scope}/{scope_id}/{task_id}/versions")
+def api_config_versions(request: Request, scope: str, scope_id: str, task_id: str, group_id: int | None = None):
+    user = _require_api_user(request)
+    normalized_id, _schema = _authorize_config_scope(user, scope, scope_id, task_id, group_id)
+    return {"versions": config_store.versions(scope, normalized_id, task_id)}
+
+
+@app.get("/api/config/{scope}/{scope_id}/{task_id}/compare")
+def api_compare_config_versions(
+    request: Request,
+    scope: str,
+    scope_id: str,
+    task_id: str,
+    first: int,
+    second: int,
+    group_id: int | None = None,
+):
+    user = _require_api_user(request)
+    normalized_id, _schema = _authorize_config_scope(user, scope, scope_id, task_id, group_id)
+    try:
+        changes = config_store.compare_versions(scope, normalized_id, task_id, first, second)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"changes": changes}
+
+
+@app.post("/api/config/{scope}/{scope_id}/{task_id}/restore/{version}")
+def api_restore_config_version(
+    request: Request,
+    scope: str,
+    scope_id: str,
+    task_id: str,
+    version: int,
+    group_id: int | None = None,
+):
+    user = _require_api_user(request)
+    _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
+    normalized_id, _schema = _authorize_config_scope(user, scope, scope_id, task_id, group_id)
+    try:
+        saved = config_store.restore_version(
+            scope, normalized_id, task_id, version, user["id"], group_id=group_id
+        )
+    except (KeyError, PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"version": saved["version"], "notice": "Đã khôi phục và tạo phiên bản mới."}
+
+
+@app.post("/api/admin/import-desktop-config/preview")
+async def api_preview_desktop_config(request: Request):
+    user = _require_api_user(request)
+    permissions.require_admin(user)
+    await _require_api_csrf(request, user)
+    _cleanup_desktop_import_plans()
+    with db.connect() as conn:
+        group = conn.execute("SELECT id FROM groups WHERE name = ?", (settings.DEFAULT_GROUP,)).fetchone()
+    if not group:
+        raise HTTPException(status_code=409, detail=f"Không tìm thấy nhóm “{settings.DEFAULT_GROUP}”.")
+    try:
+        plan = _desktop_import_plan(group["id"])
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = uuid.uuid4().hex
+    _DESKTOP_IMPORT_PLANS[token] = {
+        "user_id": user["id"],
+        "expires_at": time.monotonic() + 600,
+        "plan": plan,
+    }
+    return {
+        "token": token,
+        "items": plan["items"],
+        "skipped": plan["skipped"],
+        "overwrite_confirmation_required": any(item["has_existing"] for item in plan["items"]),
+    }
+
+
+@app.post("/api/admin/import-desktop-config/confirm")
+async def api_confirm_desktop_config(request: Request):
+    user = _require_api_user(request)
+    permissions.require_admin(user)
+    await _require_api_csrf(request, user)
+    _cleanup_desktop_import_plans()
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Yêu cầu xác nhận không hợp lệ.") from exc
+    token = payload.get("token")
+    overwrite = payload.get("overwrite_existing", False)
+    if not isinstance(token, str) or type(overwrite) is not bool:
+        raise HTTPException(status_code=400, detail="Lựa chọn nhập cấu hình không hợp lệ.")
+    staged = _DESKTOP_IMPORT_PLANS.get(token)
+    if not staged or staged["user_id"] != user["id"] or staged["expires_at"] < time.monotonic():
+        _DESKTOP_IMPORT_PLANS.pop(token, None)
+        raise HTTPException(status_code=410, detail="Bản xem trước đã hết hạn. Hãy tạo bản xem trước mới.")
+    plan = staged["plan"]
+    grouped_values = {}
+    grouped_secrets = {}
+    imported = 0
+    skipped_existing = []
+    for item in plan["values"]:
+        location = (item["scope"], item["scope_id"], item["task_id"])
+        grouped_values.setdefault(location, {})
+        current = config_store._entry(*location)
+        if item["key"] in current["data"] and not overwrite:
+            skipped_existing.append(item["key"])
+            continue
+        grouped_values[location][item["key"]] = item["value"]
+        imported += 1
+    for item in plan["secrets"]:
+        if config_store.secret_status(item["scope"], item["scope_id"], item["key"])["set"] and not overwrite:
+            skipped_existing.append(item["key"])
+            continue
+        location = (item["scope"], item["scope_id"], item["task_id"])
+        grouped_secrets.setdefault(location, {})
+        grouped_secrets[location][item["key"]] = item["value"]
+        imported += 1
+    try:
+        for (scope, scope_id, task_id), values in grouped_values.items():
+            config_store.save_config(
+                scope, scope_id, task_id, user["id"], values=values, note_prefix="Nhập cấu hình desktop"
+            )
+        for (scope, scope_id, task_id), secrets_to_store in grouped_secrets.items():
+            config_store.save_config(
+                scope,
+                scope_id,
+                task_id,
+                user["id"],
+                secrets=secrets_to_store,
+                note_prefix="Nhập bí mật desktop",
+            )
+    except Exception as exc:
+        logging.getLogger("ppc_web").exception("Lỗi lưu cấu hình nhập từ desktop.")
+        raise HTTPException(status_code=500, detail="Không lưu được một phần cấu hình nhập. Hãy kiểm tra lịch sử phiên bản.") from exc
+    history = plan.get("history")
+    history_note = ""
+    if history:
+        if history["target_runs"]:
+            # Nhóm đã có lịch sử chấm trên web: không ghi đè (tránh mất kết quả chấm trên web)
+            skipped_existing.append("lich_su_cham")
+            history_note = " Lịch sử chấm: nhóm đã có dữ liệu trên web nên giữ nguyên."
+        else:
+            import sqlite3
+
+            target = Path(history["target"])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with sqlite3.connect(f"file:{history['source']}?mode=ro", uri=True, timeout=15) as source_conn, \
+                        sqlite3.connect(target, timeout=15) as target_conn:
+                    source_conn.backup(target_conn)
+                imported += 1
+                history_note = f" Lịch sử chấm: đã chép {history['runs']} lần chạy, {history['calls']} cuộc gọi."
+            except sqlite3.Error:
+                logging.getLogger("ppc_web").exception("Không chép được lịch sử chấm desktop.")
+                history_note = " Lịch sử chấm: không chép được (xem server.log)."
+    import shutil
+
+    for data_file in plan.get("data_files") or []:
+        target = Path(data_file["target"])
+        if target.is_file() and not overwrite:
+            skipped_existing.append(target.name)
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(data_file["source"], target)
+            imported += 1
+            history_note += f" {data_file['label']}: đã chép."
+        except OSError:
+            logging.getLogger("ppc_web").exception("Không chép được %s", data_file["source"])
+            history_note += f" {data_file['label']}: không chép được (xem server.log)."
+    del _DESKTOP_IMPORT_PLANS[token]
+    _apply_system_config()
+    db.audit(
+        user["id"],
+        "desktop_config_imported",
+        "PPC_Tool",
+        f"Đã nhập {imported} mục; bỏ qua {len(plan['skipped']) + len(skipped_existing)} mục.",
+    )
+    return {
+        "notice": f"Đã nhập {imported} mục cấu hình.{history_note}",
+        "imported": imported,
+        "skipped": len(plan["skipped"]) + len(skipped_existing),
+    }
+
+
+@app.post("/api/tasks/{task_id}/runs")
+async def api_create_run(request: Request, task_id: str):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    task = _allowed_task(user, task_id)
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu lượt chạy không phải JSON hợp lệ.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Dữ liệu lượt chạy không hợp lệ.")
+    params = _validate_run_params(task, payload.get("params", {}), user)
+    group_id = payload.get("group_id")
+    memberships = permissions.user_groups(user["id"])
+    available_groups = memberships
+    if user["is_admin"]:
+        available_groups = permissions.list_groups()
+    if group_id is None:
+        if len(available_groups) == 1:
+            group_id = available_groups[0]["id"]
+        elif len(available_groups) > 1:
+            raise HTTPException(status_code=400, detail="Hãy chọn nhóm dùng cho lượt chạy.")
+    elif type(group_id) is not int or not any(group["id"] == group_id for group in available_groups):
+        raise HTTPException(status_code=400, detail="Nhóm không hợp lệ.")
+    if group_id is not None and not user["is_admin"]:
+        with db.connect() as conn:
+            permission = conn.execute(
+                """SELECT can_use FROM member_task_perms
+                   WHERE user_id = ? AND group_id = ? AND task_id = ?""",
+                (user["id"], group_id, task_id),
+            ).fetchone()
+        if not permission or not permission["can_use"]:
+            raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền dùng task này trong nhóm đã chọn.")
+    if task.kind == "continuous" and group_id is None:
+        raise HTTPException(status_code=400, detail="Task liên tục cần thuộc một nhóm.")
+    if task_id in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71"):
+        kind = "task71" if task_id.endswith("_71") else "task7"
+        label = SCORING_KINDS[kind]["label"]
+        if group_id is None:
+            raise HTTPException(status_code=400, detail=f"{label} cần chọn nhóm có cấu hình chấm.")
+        profiles = _group_scoring_profiles(group_id, kind)
+        if not any(str(profile["id"]) == str(params.get("profile_id")) for profile in profiles):
+            raise HTTPException(status_code=400, detail=f"Chọn cấu hình chấm {label} đang có trong kho của nhóm.")
+    # Tham số kiểu "password" (vd mật khẩu .p12 riêng của 1.2): KHÔNG lưu vào CSDL / danh sách lượt,
+    # chỉ đưa vào bí mật trong bộ nhớ của lượt (worker đọc bằng load_secret("param_<id>"))
+    run_secrets = {}
+    for param in task.params:
+        if param.type == "password":
+            value = params.pop(param.id, "") or ""
+            if value:
+                run_secrets[f"param_{param.id}"] = value
+    try:
+        run = run_manager.create_run(user, task, group_id, params, extra_secrets=run_secrets)
+    except ContinuousRunConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+
+@app.get("/api/tasks/{task_id}/profiles")
+def api_task_profiles(request: Request, task_id: str, group_id: int):
+    user = _require_api_user(request)
+    _allowed_task(user, task_id)
+    if task_id not in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71"):
+        raise HTTPException(status_code=404, detail="Task này không có danh sách cấu hình chấm.")
+    if user["is_admin"]:
+        groups = permissions.list_groups()
+    else:
+        groups = permissions.user_groups(user["id"])
+    if not any(group["id"] == group_id for group in groups):
+        raise HTTPException(status_code=403, detail="Bạn không thuộc nhóm đã chọn.")
+    with db.connect() as conn:
+        permission = conn.execute(
+            "SELECT can_use FROM member_task_perms WHERE user_id = ? AND group_id = ? AND task_id = ?",
+            (user["id"], group_id, task_id),
+        ).fetchone()
+    if not user["is_admin"] and (not permission or not permission["can_use"]):
+        raise HTTPException(status_code=403, detail="Nhóm chưa được cấp quyền dùng task này.")
+    profiles = _group_scoring_profiles(group_id, "task71" if task_id.endswith("_71") else "task7")
+    return {
+        "profiles": [{"id": str(profile["id"]), "name": str(profile.get("ten") or profile["id"])} for profile in profiles],
+        "active_id": config_store._entry("group", str(group_id), task_id)["data"].get("cau_hinh_cham_active_id", ""),
+    }
+
+
+@app.get("/api/task7/groups/{group_id}/profiles")
+def api_task7_profiles(request: Request, group_id: int, scoring: str = "task7"):
+    user = _require_api_user(request)
+    spec = _scoring(scoring)
+    group = _task7_group_access(user, group_id, kind=scoring)
+    entry, profiles = _task7_group_profiles(group_id, scoring)
+    with db.connect() as conn:
+        metadata = conn.execute(
+            """SELECT u.acc, e.updated_at FROM config_entries e
+               LEFT JOIN users u ON u.id = e.updated_by
+               WHERE e.scope = 'group' AND e.scope_id = ? AND e.task_id = ?""",
+            (str(group_id), spec["task_id"]),
+        ).fetchone()
+        can_edit = bool(user["is_admin"])
+        if not user["is_admin"]:
+            permission = conn.execute(
+                """SELECT can_edit_config FROM member_task_perms
+                   WHERE user_id = ? AND group_id = ? AND task_id = ?""",
+                (user["id"], group_id, spec["task_id"]),
+            ).fetchone()
+            can_edit = bool(permission and permission["can_edit_config"])
+    editor = metadata["acc"] if metadata else ""
+    active_id = str(entry["data"].get("cau_hinh_cham_active_id") or "")
+    return {
+        "group": group,
+        "active_id": active_id,
+        "can_edit": can_edit,
+        "profiles": [
+            {
+                **profile,
+                "enabled_columns": sum(bool(col.get("bat", True)) for col in profile.get("cot", [])),
+                "staff_count": len(profile.get("nhan_vien", [])),
+                "last_editor": profile.get("sua_boi") or editor,
+                "updated_at": profile.get("sua_luc") or (metadata["updated_at"] if metadata else entry.get("updated_at", "")),
+                "is_default": str(profile.get("id")) == active_id,
+            }
+            for profile in profiles
+        ],
+    }
+
+
+@app.post("/api/task7/groups/{group_id}/profiles")
+async def api_task7_profile_action(request: Request, group_id: int, scoring: str = "task7"):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    kind = scoring
+    label = _scoring(kind)["label"]
+    _task7_group_access(user, group_id, edit=True, kind=kind)
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu hồ sơ không phải JSON hợp lệ.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Thao tác hồ sơ không hợp lệ.")
+    action = payload.get("action")
+    entry, profiles = _task7_group_profiles(group_id, kind)
+    active_id = str(entry["data"].get("cau_hinh_cham_active_id") or "")
+    import cau_hinh_cham as scoring
+
+    if action == "default":
+        profile_id = str(payload.get("profile_id") or "")
+        if profile_id not in {str(item.get("id")) for item in profiles}:
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy hồ sơ {label} trong nhóm.")
+        _task7_store_profiles(group_id, user["id"], profiles, profile_id, f"Đổi cấu hình mặc định {label}", kind)
+        return {"notice": "Đã đặt hồ sơ làm mặc định của nhóm."}
+
+    if action in {"create", "clone", "import"}:
+        if action == "create":
+            profile = scoring.default_htkt_profile()
+        elif action == "clone":
+            source = next((item for item in profiles if str(item.get("id")) == str(payload.get("profile_id"))), None)
+            if not source:
+                raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ cần nhân bản.")
+            profile = copy.deepcopy(source)
+            profile["ten"] = f"{profile.get('ten', 'Cấu hình')} (Bản sao)"
+        else:
+            profile = payload.get("profile")
+            if not isinstance(profile, dict) or not isinstance(profile.get("cot"), list):
+                raise HTTPException(status_code=400, detail="JSON nhập vào không phải hồ sơ cấu hình chấm.")
+            profile = scoring.normalize(profile)
+        if action in {"create", "clone"}:
+            names = {str(item.get("ten") or "").strip().casefold() for item in profiles}
+            original = profile["ten"]
+            suffix = 2
+            while profile["ten"].strip().casefold() in names:
+                profile["ten"] = f"{original} ({suffix})"
+                suffix += 1
+        else:
+            names = {str(item.get("ten") or "").strip().casefold() for item in profiles}
+            if profile["ten"].strip().casefold() in names:
+                raise HTTPException(status_code=409, detail=f"Tên cấu hình “{profile['ten']}” đã có trong nhóm.")
+        profile["id"] = _task7_profile_id(profile["ten"], profiles, group_id, kind)
+        profile["task"] = kind
+        profile["phien_ban"] = 1
+        errors = scoring.validate(profile, [item["ten"] for item in profiles])
+        if errors:
+            raise HTTPException(status_code=400, detail={"message": "Cấu hình chưa hợp lệ.", "errors": errors})
+        profile["sua_luc"] = datetime.now(timezone.utc).isoformat()
+        profile["sua_boi"] = user["acc"]
+        profiles.append(profile)
+        new_active = profile["id"] if not active_id else active_id
+        note = {"create": f"Tạo cấu hình {label}", "clone": f"Nhân bản cấu hình {label}", "import": f"Nhập JSON {label}"}[action]
+        _task7_record_profile_version(group_id, profile, user["id"], note)
+        _task7_store_profiles(group_id, user["id"], profiles, new_active, note, kind)
+        return {"profile": profile, "notice": f"Đã {note[0].lower() + note[1:]} “{profile['ten']}”."}
+
+    profile_id = str(payload.get("profile_id") or "")
+    current = next((item for item in profiles if str(item.get("id")) == profile_id), None)
+    if not current:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy hồ sơ {label} trong nhóm.")
+    if action == "delete":
+        if profile_id == active_id:
+            raise HTTPException(status_code=409, detail="Không thể xóa cấu hình mặc định của nhóm.")
+        profiles.remove(current)
+        with db.connect() as conn:
+            conn.execute(
+                "DELETE FROM scoring_profile_versions WHERE group_id = ? AND profile_id = ?",
+                (group_id, profile_id),
+            )
+        _task7_store_profiles(group_id, user["id"], profiles, active_id, f"Xóa cấu hình {label}", kind)
+        return {"notice": f"Đã xóa cấu hình “{current.get('ten', '')}”."}
+    if action == "rename":
+        candidate = copy.deepcopy(current)
+        candidate["ten"] = str(payload.get("name") or "").strip()
+        if not candidate["ten"]:
+            raise HTTPException(status_code=400, detail="Tên cấu hình không được để trống.")
+        updated, note = _task7_save_profile(group_id, user["id"], profiles, current, candidate, "Đổi tên", kind)
+        return {"profile": updated, "notice": f"Đã đổi tên cấu hình. Phiên bản {updated['phien_ban']}."}
+    raise HTTPException(status_code=400, detail="Thao tác hồ sơ không được hỗ trợ.")
+
+
+@app.get("/api/task7/groups/{group_id}/profiles/{profile_id}/export")
+def api_task7_profile_export(request: Request, group_id: int, profile_id: str, scoring: str = "task7"):
+    user = _require_api_user(request)
+    _task7_group_access(user, group_id, kind=scoring)
+    _entry, profiles = _task7_group_profiles(group_id, scoring)
+    profile = next((item for item in profiles if str(item.get("id")) == profile_id), None)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ Task 7.")
+    import cau_hinh_cham as scoring
+
+    exported = scoring.normalize(profile)
+    exported["nhan_vien"] = []
+    return JSONResponse(exported, headers={"Content-Disposition": f'attachment; filename="{profile_id}.cauhinh.json"'})
+
+
+@app.put("/api/task7/groups/{group_id}/profiles/{profile_id}")
+async def api_task7_profile_save(request: Request, group_id: int, profile_id: str, scoring: str = "task7"):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task7_group_access(user, group_id, edit=True, kind=scoring)
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu hồ sơ không phải JSON hợp lệ.") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("profile"), dict):
+        raise HTTPException(status_code=400, detail="Thiếu dữ liệu hồ sơ.")
+    _entry, profiles = _task7_group_profiles(group_id, scoring)
+    current = next((item for item in profiles if str(item.get("id")) == profile_id), None)
+    if not current:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ cấu hình chấm.")
+    updated, note = _task7_save_profile(
+        group_id, user["id"], profiles, current, payload["profile"], kind=scoring
+    )
+    return {"profile": updated, "notice": f"Đã lưu phiên bản {updated['phien_ban']}. {note}"}
+
+
+@app.get("/api/task7/groups/{group_id}/profiles/{profile_id}/versions")
+def api_task7_profile_versions(request: Request, group_id: int, profile_id: str, scoring: str = "task7"):
+    user = _require_api_user(request)
+    _task7_group_access(user, group_id, kind=scoring)
+    _entry, profiles = _task7_group_profiles(group_id, scoring)
+    if not any(str(item.get("id")) == profile_id for item in profiles):
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ Task 7.")
+    versions = _task7_profile_versions(group_id, profile_id)
+    return {"versions": [{key: item[key] for key in ("phien_ban", "luu_luc", "ghi_chu", "changed_by")} for item in versions]}
+
+
+@app.get("/api/task7/groups/{group_id}/profiles/{profile_id}/versions/{version}")
+def api_task7_profile_version(request: Request, group_id: int, profile_id: str, version: int, scoring: str = "task7"):
+    user = _require_api_user(request)
+    _task7_group_access(user, group_id, kind=scoring)
+    with db.connect() as conn:
+        row = conn.execute(
+            """SELECT config_json FROM scoring_profile_versions
+               WHERE group_id = ? AND profile_id = ? AND version = ?""",
+            (group_id, profile_id, version),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản cấu hình.")
+    return {"profile": json.loads(row["config_json"])}
+
+
+@app.get("/api/task7/groups/{group_id}/profiles/{profile_id}/compare")
+def api_task7_profile_compare(request: Request, group_id: int, profile_id: str, first: int, second: int, scoring: str = "task7"):
+    user = _require_api_user(request)
+    _task7_group_access(user, group_id, kind=scoring)
+    versions = {
+        item["phien_ban"]: json.loads(item["config_json"])
+        for item in _task7_profile_versions(group_id, profile_id)
+    }
+    if first not in versions or second not in versions:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản cần so sánh.")
+    import cau_hinh_cham as scoring
+
+    return {"columns": scoring.compare_columns(versions[first], versions[second]),
+            "summary": scoring.diff_summary(versions[first], versions[second])}
+
+
+@app.post("/api/task7/groups/{group_id}/profiles/{profile_id}/versions/{version}/restore")
+async def api_task7_profile_restore(request: Request, group_id: int, profile_id: str, version: int, scoring: str = "task7"):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task7_group_access(user, group_id, edit=True, kind=scoring)
+    with db.connect() as conn:
+        row = conn.execute(
+            """SELECT config_json FROM scoring_profile_versions
+               WHERE group_id = ? AND profile_id = ? AND version = ?""",
+            (group_id, profile_id, version),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản cấu hình.")
+    entry, profiles = _task7_group_profiles(group_id, scoring)
+    current = next((item for item in profiles if str(item.get("id")) == profile_id), None)
+    if not current:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ cấu hình chấm.")
+    old = json.loads(row["config_json"])
+    restored = copy.deepcopy(old)
+    restored["nhan_vien"] = current.get("nhan_vien", [])
+    restored["nguon"] = current.get("nguon", {})
+    updated, note = _task7_save_profile(
+        group_id, user["id"], profiles, current, restored, f"Khôi phục từ v{version}", scoring
+    )
+    return {"profile": updated, "notice": f"Đã khôi phục thành phiên bản {updated['phien_ban']}. {note}"}
+
+
+@app.post("/api/task7/groups/{group_id}/profiles/{profile_id}/preview")
+async def api_task7_profile_preview(request: Request, group_id: int, profile_id: str, scoring: str = "task7"):
+    user = _require_api_user(request)
+    _task7_group_access(user, group_id, kind=scoring)
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu xem trước không hợp lệ.") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("profile"), dict):
+        raise HTTPException(status_code=400, detail="Thiếu cấu hình cần xem trước.")
+    import cau_hinh_cham as scoring
+
+    kind = request.query_params.get("scoring", "task7")
+    _scoring(kind)
+    profile = scoring.normalize(payload["profile"])
+    profile["id"] = profile_id
+    profile["task"] = kind
+    try:
+        return {
+            "prompt": scoring.build_prompt(profile, kind),
+            "schema": scoring.build_schema(profile, kind),
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Không tạo được prompt từ cấu hình: {exc}") from exc
+
+
+def _task_group_access(user, group_id, task_id, edit=False):
+    """Quyền xem / sửa cấu hình NHÓM của 1 task (quản trị: mọi nhóm; người khác: thành viên nhóm có quyền Dùng / Sửa cấu hình)."""
+    with db.connect() as conn:
+        group = conn.execute("SELECT id, name FROM groups WHERE id = ?", (group_id,)).fetchone()
+        if not group:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhóm.")
+        if user["is_admin"]:
+            return dict(group), True
+        permission = conn.execute(
+            """SELECT p.can_use, p.can_edit_config FROM member_task_perms p
+               WHERE p.user_id = ? AND p.group_id = ? AND p.task_id = ?""",
+            (user["id"], group_id, task_id),
+        ).fetchone()
+    if not permission or not permission["can_use"]:
+        raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền dùng task này trong nhóm.")
+    can_edit = bool(permission["can_edit_config"])
+    if edit and not can_edit:
+        raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền sửa cấu hình nhóm của task này.")
+    return dict(group), can_edit
+
+
+# ==================== Xếp lịch trực Phòng 1 (giống cửa sổ xếp lịch của tool desktop) ====================
+def _roster_base(value):
+    try:
+        day = datetime.strptime(str(value or ""), "%Y-%m-%d").date()
+    except ValueError:
+        day = datetime.now().date()
+    return day - timedelta(days=day.weekday())
+
+
+async def _roster_payload(request):
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu không phải JSON hợp lệ.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Dữ liệu không hợp lệ.")
+    return payload
+
+
+def _roster_checks(cfg, cells):
+    """Ô đỏ (trùng ca không được phép / acc lạ) + ô vàng (acc không có trong danh sách của ca) – giống _validate_cells desktop"""
+    import task_xep_lich as xl
+
+    known = {s["acc"].lower() for s in cfg["staff"]} | {x["acc"].lower() for x in cfg["leads"]}
+    shifts = {s["id"]: s for s in cfg["shifts"]}
+    conflicts = [{"acc": acc, "date": d_iso, "a": a, "b": b} for acc, d_iso, a, b in xl.find_conflicts(cfg, cells)]
+    unknown, offlist = [], []
+    for (d_iso, sid), accs in cells.items():
+        shift = shifts.get(sid)
+        listed = {a.lower() for a in (shift or {}).get("staff", [])}
+        for acc in accs:
+            key = f"{d_iso}|{sid}"
+            if acc.lower() not in known:
+                unknown.append({"cell": key, "acc": acc})
+            elif shift and listed and acc.lower() not in listed:
+                offlist.append({"cell": key, "acc": acc})
+    return {"conflicts": conflicts, "unknown": unknown, "offlist": offlist}
+
+
+def _roster_draft_and_work(payload, base):
+    from web import roster
+
+    draft = roster.draft_from_json(payload.get("draft"), base)
+    return draft, roster.work_from_json(payload.get("work"))
+
+
+@app.get("/api/roster/groups/{group_id}/state")
+def api_roster_state(request: Request, group_id: int, base: str = ""):
+    """Toàn bộ dữ liệu cho bảng xếp lịch của 1 tuần: cấu hình, nhóm Thứ 7, nghỉ phép, đổi lịch, lịch đã chốt"""
+    import task_kiem_tra_tldu as tl
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    _group, can_edit = _task_group_access(user, group_id, roster.TASK_ID)
+    monday = _roster_base(base)
+    with roster.runtime(user["id"], group_id, "Cập nhật danh sách ca từ CCS"):
+        fetched = roster.apply_fetched_options()
+        cfg = xl.load_cfg()
+        swaps = xl.load_swaps()
+        dates = xl.plan_dates(monday)
+        group, swap_notes = xl.sat_group(cfg, swaps, dates["sat"])
+        lead, lead_note = xl.sat_lead(cfg, swaps, dates["sat"])
+        finalized = xl.load_finalized(cfg, monday, swaps)
+        holidays = tl.load_holidays()
+        hol_days = [d.isoformat() for d in dates["all"] if tl.is_holiday(d, holidays)]
+        state = {
+            "can_edit": can_edit,
+            "base": monday.isoformat(),
+            "weeks": roster.week_options(),
+            "dates": roster.dates_to_json(dates),
+            "day_labels": {d.isoformat(): xl.fmt_day(d) for d in dates["all"]},
+            "holiday_dates": hol_days,
+            "cfg": cfg,
+            "labels": {"groups": xl.GROUPS, "days": xl.DAY_KINDS, "kinds": xl.KINDS, "parity": xl.PARITY_LABEL},
+            "sat_am_id": xl.SAT_AM_ID,
+            "info": {"parity": xl.parity_of(dates["sat"], cfg), "lead": lead, "lead_note": lead_note,
+                     "group": [a for a in group if a.lower() not in {x["acc"].lower() for x in cfg["leads"]}],
+                     "swap_notes": swap_notes, "week_key": xl.week_key(dates["sat"])},
+            "leave": xl.load_leave(),
+            "swaps": swaps,
+            "finalized": None,
+            "hours_mismatch": xl.hours_mismatch(cfg),
+            "fetched_options": fetched,
+        }
+        if finalized:
+            draft, work, at = finalized
+            state["finalized"] = {"draft": roster.draft_to_json(draft), "work": roster.work_to_json(work), "at": at}
+    history = roster.load_history(group_id)
+    state["history"] = ({k: history.get(k) for k in ("base", "weeks", "at", "by")} | {"days": len(history["history"])}
+                        if history else None)
+    suggest = roster.load_json_file(group_id, roster.SUGGEST_FILE)
+    state["suggest"] = suggest if suggest and suggest.get("sat") == state["dates"]["sat"] else None
+    return state
+
+
+@app.put("/api/roster/groups/{group_id}/cfg")
+async def api_roster_save_cfg(request: Request, group_id: int):
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID, edit=True)
+    payload = await _roster_payload(request)
+    raw = payload.get("cfg")
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=400, detail="Cấu hình không hợp lệ.")
+    accs = [str(s.get("acc", "")).strip().lower() for s in raw.get("staff") or [] if isinstance(s, dict)]
+    dup = sorted({a for a in accs if a and accs.count(a) > 1})
+    if dup:
+        raise HTTPException(status_code=400, detail="Trùng acc trong danh sách NV: " + ", ".join(dup))
+    with roster.runtime(user["id"], group_id, "Sửa cấu hình xếp lịch"):
+        xl.save_cfg(raw)
+        cfg = xl.load_cfg()
+        mismatch = xl.hours_mismatch(cfg)
+    return {"cfg": cfg, "hours_mismatch": mismatch, "notice": "Đã lưu cấu hình xếp lịch của nhóm."}
+
+
+@app.put("/api/roster/groups/{group_id}/leave")
+async def api_roster_save_leave(request: Request, group_id: int):
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    raw = payload.get("leave")
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=400, detail="Danh sách nghỉ phép không hợp lệ.")
+    leave = {}
+    for d_iso, accs in raw.items():
+        try:
+            datetime.strptime(str(d_iso), "%Y-%m-%d")
+        except ValueError:
+            continue
+        clean = sorted({str(a).strip() for a in (accs or []) if str(a).strip()}, key=str.lower)
+        if clean:
+            leave[str(d_iso)] = clean
+    with roster.runtime(user["id"], group_id, "Khai báo nghỉ phép"):
+        xl.save_leave(leave)
+        saved = xl.load_leave()
+    return {"leave": saved}
+
+
+@app.put("/api/roster/groups/{group_id}/swaps")
+async def api_roster_save_swaps(request: Request, group_id: int):
+    """Đổi lịch Thứ 7 của 1 tuần: [{kind: staff|lead, off: acc đến lượt nghỉ, on: acc tuần kia làm thay}]"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    week = str(payload.get("week") or "")
+    if not re.fullmatch(r"\d{4}-W\d{2}", week):
+        raise HTTPException(status_code=400, detail="Tuần không hợp lệ.")
+    with roster.runtime(user["id"], group_id, "Khai báo đổi lịch Thứ 7"):
+        cfg = xl.load_cfg()
+        sat = xl.sat_of_week(week)
+        lines = []
+        for item in payload.get("swaps") or []:
+            if not isinstance(item, dict):
+                continue
+            prefix = "PT: " if item.get("kind") == "lead" else ""
+            lines.append(f"{prefix}{str(item.get('off') or '').strip()} > {str(item.get('on') or '').strip()}")
+        swaps, errors = xl.parse_swaps("\n".join(lines), cfg, sat)
+        if errors:
+            raise HTTPException(status_code=400, detail={"message": "Đổi lịch chưa hợp lệ.", "errors": errors})
+        xl.save_week_swaps(week, swaps)
+        saved = xl.load_swaps()
+    return {"swaps": saved}
+
+
+@app.post("/api/roster/groups/{group_id}/schedule")
+async def api_roster_schedule(request: Request, group_id: int):
+    """🎲 Xếp tự động (giống do_schedule desktop) – dùng lịch CCS đã đọc (nếu có) để cân đối"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    counts = {}
+    for sid, value in (payload.get("counts") or {}).items():
+        try:
+            counts[str(sid)] = max(0, min(50, int(value)))
+        except (TypeError, ValueError):
+            continue
+    history_data = roster.load_history(group_id) if payload.get("use_history", True) else None
+    history = history_data["history"] if history_data else None
+    weeks = int(history_data.get("weeks") or 4) if history_data else 4
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        dates = xl.plan_dates(monday)
+        leave_raw = xl.load_leave()
+        leave = {d.isoformat(): {a.lower() for a in leave_raw.get(d.isoformat(), [])} for d in dates["all"]}
+        draft = xl.schedule(cfg, xl.load_swaps(), monday, leave, counts, history,
+                            done=xl.load_done(), weeks=weeks, boost=bool(payload.get("boost")))
+        # Đề xuất số người đã áp dụng: ca Thứ 7 đủ người có n người làm CHÍNH Chat / Mail {shift_id: {chat, mail}}
+        main = {}
+        for sid, want in (payload.get("main") or {}).items():
+            if isinstance(want, dict):
+                main[str(sid)] = {g: max(0, int(want.get(g) or 0)) for g in ("chat", "mail")}
+        work, extra_warn = xl.assign_extras(cfg, draft, draft["cells"], main=main or None)
+        checks = _roster_checks(cfg, draft["cells"])
+    notes = []
+    if history_data is None:
+        notes.append("Chưa đọc lịch CCS các tuần trước – xếp Chủ nhật từ đầu danh sách và chưa cân đối theo lịch cũ. "
+                     "Bấm '📥 Đọc lịch CCS' rồi xếp lại để cân đối.")
+    elif history_data.get("base") != monday.isoformat():
+        notes.append(f"Lịch CCS đã đọc là của tuần {history_data.get('base')} (lúc {history_data.get('at')}) – "
+                     "khác tuần đang xếp, nên đọc lại.")
+    return {"draft": roster.draft_to_json(draft), "work": roster.work_to_json(work),
+            "warnings": notes + draft["warnings"] + extra_warn, "checks": checks}
+
+
+@app.post("/api/roster/groups/{group_id}/check")
+async def api_roster_check(request: Request, group_id: int):
+    """Kiểm tra bản nháp sau khi sửa tay: trùng ca, acc lạ, người ngoài danh sách ca + NV Nghe / Gọi từng buổi Thứ 7"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    draft, work = _roster_draft_and_work(payload, monday)
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        checks = _roster_checks(cfg, draft["cells"])
+        checks["sessions"] = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
+    return checks
+
+
+@app.post("/api/roster/groups/{group_id}/work")
+async def api_roster_work(request: Request, group_id: int):
+    """Phân việc T7 / CN: keep=true giữ việc đã sửa, chỉ chọn lại người kiêm Chat / Mail; keep=false lấy lại theo cấu hình"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    draft, work = _roster_draft_and_work(payload, monday)
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        keep = {k: {"primary": v["primary"], "extras": []} for k, v in work.items()} if payload.get("keep") else {}
+        new_work, warnings = xl.assign_extras(cfg, draft, draft["cells"], keep=keep)
+    return {"work": roster.work_to_json(new_work), "warnings": warnings}
+
+
+@app.post("/api/roster/groups/{group_id}/finalize")
+async def api_roster_finalize(request: Request, group_id: int):
+    """✔ Chốt lịch: lưu bản nháp + phân việc (để cân đối lần sau, task Số liệu Thứ 7 đếm NV Nghe / Gọi)"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    draft, work = _roster_draft_and_work(payload, monday)
+    if not any(draft["cells"].values()):
+        raise HTTPException(status_code=400, detail="Bản nháp trống – xếp tự động hoặc điền tay trước khi chốt.")
+    with roster.runtime(user["id"], group_id, f"Chốt lịch tuần {monday:%d/%m/%Y}"):
+        cfg = xl.load_cfg()
+        conflicts = xl.find_conflicts(cfg, draft["cells"])
+        if conflicts and not payload.get("force"):
+            raise HTTPException(status_code=409, detail={"message": "Bản nháp còn người trùng ca.", "errors": [
+                f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts]})
+        boost = {draft["dates"]["sat"].isoformat()} if draft["boost"] else set()
+        xl.save_done(draft["cells"], work, boost_dates=boost)
+        sessions = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
+    db.audit(user["id"], "roster_finalize", str(group_id), f"Chốt lịch tuần {monday:%d/%m/%Y}")
+    return {"notice": f"Đã chốt lịch tuần {monday:%d/%m/%Y}.", "sessions": sessions}
+
+
+@app.post("/api/roster/groups/{group_id}/export/{kind}")
+async def api_roster_export(request: Request, group_id: int, kind: str):
+    """📄 Excel / 🖼 Ảnh Thứ 7 - CN của bản nháp đang xem (tải về)"""
+    import task_xep_lich as xl
+    from web import roster
+
+    if kind not in {"excel", "image"}:
+        raise HTTPException(status_code=404, detail="Không có kiểu xuất này.")
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    draft, work = _roster_draft_and_work(payload, monday)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    sat = draft["dates"]["sat"]
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        if kind == "excel":
+            path = str(roster.export_dir(group_id) / f"Lich_truc_{sat:%Y%m%d}_{stamp}.xlsx")
+            xl.export_excel(cfg, draft, draft["cells"], path)
+        else:
+            html = xl.build_image_html(cfg, draft, draft["cells"], work)
+    if kind == "image":
+        # Vẽ ảnh ngoài khóa (Chrome mất vài giây) – không dùng dữ liệu cấu hình nữa
+        path = str(roster.export_dir(group_id) / f"Lich_truc_T7_CN_{sat:%Y%m%d}_{stamp}.png")
+        await asyncio.to_thread(_roster_render_png, html, path)
+    for old in roster.export_dir(group_id).iterdir():        # dọn file xuất quá 2 ngày
+        try:
+            if old.is_file() and time.time() - old.stat().st_mtime > 2 * 86400:
+                old.unlink()
+        except OSError:
+            pass
+    media = "image/png" if kind == "image" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return FileResponse(path, filename=Path(path).name, media_type=media)
+
+
+def _roster_render_png(html, path, width=1040):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome", headless=True)
+        try:
+            page = browser.new_page(viewport={"width": int(width or 1040), "height": 900}, device_scale_factor=2)
+            page.set_content(html, wait_until="load")
+            Path(path).write_bytes(page.locator("#roster").screenshot())
+        finally:
+            browser.close()
+
+
+@app.post("/api/roster/groups/{group_id}/push-preview")
+async def api_roster_push_preview(request: Request, group_id: int):
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    draft, work = _roster_draft_and_work(payload, monday)
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        items, notes = xl.push_items(cfg, draft["cells"], work)
+        conflicts = xl.find_conflicts(cfg, draft["cells"])
+    preview = [{"date": it["date"].isoformat(), "day": xl.fmt_day(it["date"]), "row": it["row"], "dist": it["dist"],
+                "accs": it["accs"], "shift": it["shift"]} for it in sorted(items, key=lambda x: (x["date"], x["row"]))]
+    return {"items": preview, "notes": notes,
+            "conflicts": [f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts]}
+
+
+@app.post("/api/roster/groups/{group_id}/push")
+async def api_roster_push(request: Request, group_id: int):
+    """⬆ Nhập lên CCS: ghi danh sách ô cần nhập rồi tạo lượt chạy 'push' (Chrome ẩn, tài khoản của người bấm)"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    draft, work = _roster_draft_and_work(payload, monday)
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        items, _notes = xl.push_items(cfg, draft["cells"], work)
+    if not items:
+        raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS.")
+    plan = {"label": f"tuần {monday:%d/%m/%Y}", "by": user["acc"], "at": datetime.now().isoformat(),
+            "replace": bool(payload.get("replace")),
+            "items": [dict(it, date=it["date"].isoformat()) for it in items]}
+    (roster.data_dir(group_id) / roster.PUSH_PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+    task = task_catalog()[roster.TASK_ID]
+    try:
+        run = run_manager.create_run(user, task, group_id, {"action": "push", "base": monday.isoformat(), "weeks": 4})
+    except ContinuousRunConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+
+@app.post("/api/roster/groups/{group_id}/ccs/{action}")
+async def api_roster_ccs(request: Request, group_id: int, action: str):
+    """📥 Đọc lịch CCS các tuần trước / 🔄 Lấy danh sách ca từ CCS -> lượt chạy (tài khoản của người bấm)"""
+    from web import roster
+
+    if action not in {"read_history", "fetch_options", "suggest", "hol_stats"}:
+        raise HTTPException(status_code=404, detail="Không có thao tác này.")
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID, edit=(action == "fetch_options"))
+    payload = await _roster_payload(request)
+    monday = _roster_base(payload.get("base"))
+    try:
+        weeks = max(1, min(26, int(payload.get("weeks") or 4)))
+    except (TypeError, ValueError):
+        weeks = 4
+    extra = json.dumps(payload.get("extra") or {}, ensure_ascii=False)
+    if len(extra) > 20000:
+        raise HTTPException(status_code=400, detail="Dữ liệu kèm theo quá dài.")
+    task = task_catalog()[roster.TASK_ID]
+    run = run_manager.create_run(user, task, group_id, {"action": action, "base": monday.isoformat(), "weeks": weeks,
+                                                        "extra": extra})
+    return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+
+# ---------- Xếp lịch: Thống kê số lượt mỗi NV làm từng ca (từ lịch CCS đã đọc) ----------
+@app.get("/api/roster/groups/{group_id}/stats")
+def api_roster_stats(request: Request, group_id: int):
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    history = roster.load_history(group_id)
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        stats = dict(xl.history_stats(cfg, history["history"])) if history else {}
+    groups = []
+    for dk, label in (("sat", "Thứ 7"), ("sun", "Chủ nhật"), ("wd", "Thứ 2 - 6")):
+        shifts = [{"id": s["id"], "name": s["name"], "row": s["ccs_row"]} for s in cfg["shifts"] if s["days"] == dk and s["ccs_row"]]
+        if shifts:
+            groups.append({"label": label, "shifts": shifts})
+    seen, dup = {}, []
+    for s in cfg["shifts"]:
+        if s["ccs_row"]:
+            seen.setdefault((s["days"], xl.norm(s["ccs_row"])), []).append(s["name"])
+    for (dk, _row), names in seen.items():
+        if len(names) > 1:
+            dup.append(f"{xl.DAY_LABEL[dk]}: {len(names)} ca cùng dòng CCS ({' / '.join(names)}) – thống kê đếm trùng, "
+                       "xếp lịch và nhập CCS cũng coi là 2 ca. Xóa ca thừa ở tab Cấu hình nếu không cố ý.")
+    days = sorted(history["history"]) if history else []
+    return {"history": ({k: history.get(k) for k in ("base", "weeks", "at", "by")} if history else None),
+            "from": days[0] if days else "", "to": days[-1] if days else "",
+            "groups": groups, "staff": [s["acc"] for s in cfg["staff"]],
+            "rows": {acc: stats.get(acc, {}) for acc in (s["acc"] for s in cfg["staff"])}, "duplicates": dup}
+
+
+# ---------- Xếp lịch: Lịch trực Lễ (giống tab 'Lịch trực Lễ' desktop) ----------
+def _holiday_view(cfg, plan, finalized=None):
+    import task_xep_lich as xl
+    from web import roster
+
+    shifts = {s["id"]: s for s in cfg["shifts"]}
+    view = {
+        "plan": plan or None,
+        "rows": [{"id": xl.HOL_CA1_ID, "name": shifts.get(xl.HOL_CA1_ID, {}).get("name", "Ca 3")},
+                 {"id": xl.HOL_CA2_ID, "name": shifts.get(xl.HOL_CA2_ID, {}).get("name", "Ca 4")},
+                 {"id": xl.HOL_RESERVE_ID, "name": "Dự phòng (không nhập CCS)"}],
+        "day_labels": {x["date"]: xl.fmt_day(datetime.strptime(x["date"], "%Y-%m-%d").date())
+                       for x in (plan or {}).get("days", [])},
+        "finalized": None,
+    }
+    if finalized:
+        cells, at, work = finalized
+        view["finalized"] = {"cells": roster.cells_to_json(cells), "work": roster.work_to_json(work), "at": at}
+    return view
+
+
+@app.get("/api/roster/groups/{group_id}/holiday")
+def api_roster_holiday(request: Request, group_id: int):
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    with roster.runtime(user["id"], group_id):
+        cfg = xl.load_cfg()
+        plan = xl.load_holiday_plan()
+        finalized = xl.load_holiday_finalized(plan) if plan and plan.get("days") else None
+        view = _holiday_view(cfg, plan, finalized)
+        stats = xl.load_holiday_stats()
+        view["queues"] = xl.load_holiday_queues()
+    periods = []
+    for pid, period in sorted(stats.items(), reverse=True):
+        if not period.get("days"):
+            continue
+        rows = []
+        for rec in period["days"]:
+            t = xl._day_totals(rec)
+            n1, n2, x_ = xl.day_nghe(rec), len(rec.get("goi") or []), rec.get("xl")
+            rows.append({"date": rec["date"], "lunar": rec.get("lunar", ""), "total": t["total"], "cdu": t["cdu"],
+                         "nhay": t["nhay"], "du": t["du"], "rate": t["rate"], "nghe": n1, "goi": n2, "xl": x_,
+                         "nghe_list": rec.get("nghe") or [], "goi_list": rec.get("goi") or [],
+                         "note": xl.day_note(rec) if rec.get("p2") else ""})
+        periods.append({"id": pid, "title": period.get("title", pid), "run_at": period.get("run_at", ""),
+                        "staff_source": period.get("staff_source", ""), "days": rows})
+    view["periods"] = periods
+    return view
+
+
+@app.post("/api/roster/groups/{group_id}/holiday/import")
+async def api_roster_holiday_import(request: Request, group_id: int):
+    """📥 Import file kế hoạch trực lễ (.xlsx): trả các đợt đọc được để chọn"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or not getattr(upload, "filename", ""):
+        raise HTTPException(status_code=400, detail="Chưa chọn file.")
+    name = Path(str(upload.filename)).name
+    if Path(name).suffix.lower() not in {".xlsx", ".xlsm"}:
+        raise HTTPException(status_code=400, detail="Chỉ nhận file .xlsx / .xlsm (file .xls cũ: mở bằng Excel, Save As .xlsx).")
+    data = await upload.read()
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File quá lớn (tối đa 20 MB).")
+    target = roster.data_dir(group_id) / f"_holiday_import_{uuid.uuid4().hex}{Path(name).suffix.lower()}"
+    target.write_bytes(data)
+    try:
+        blocks = await asyncio.to_thread(xl.parse_holiday_file, str(target))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Không đọc được file: {(str(exc).splitlines() or ['?'])[0][:200]}") from exc
+    finally:
+        target.unlink(missing_ok=True)
+    if not blocks:
+        raise HTTPException(status_code=400, detail="Không thấy bảng kế hoạch nào (ô 'Phòng' + các cột ngày + dòng 'Phòng 1' / 'Ca 1').")
+    return {"source": name, "blocks": json.loads(json.dumps(blocks, ensure_ascii=False, default=str))}
+
+
+@app.post("/api/roster/groups/{group_id}/holiday/use")
+async def api_roster_holiday_use(request: Request, group_id: int):
+    """Chọn 1 đợt trong file vừa import làm kế hoạch trực lễ đang dùng (+ thêm các ngày vào danh sách ngày lễ)"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    block = payload.get("block")
+    if not isinstance(block, dict) or not isinstance(block.get("days"), list) or not block["days"]:
+        raise HTTPException(status_code=400, detail="Đợt lễ không hợp lệ.")
+    try:
+        dates = [datetime.strptime(str(x["date"]), "%Y-%m-%d").date() for x in block["days"]]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Ngày trong đợt lễ không hợp lệ.") from exc
+    plan = {"title": str(block.get("title") or ""), "source": str(payload.get("source") or "")[:200],
+            "days": block["days"], "mode": "assigned" if block.get("mode") == "assigned" else "count"}
+    with roster.runtime(user["id"], group_id, f"Import kế hoạch trực lễ {plan['title']}"):
+        xl.save_holiday_plan(plan)
+        added = xl.sync_holidays(dates)
+        cfg = xl.load_cfg()
+        plan = xl.load_holiday_plan()
+        view = _holiday_view(cfg, plan, xl.load_holiday_finalized(plan))
+    view["added_holidays"] = added
+    view["notes"] = [str(n) for n in block.get("notes") or []]
+    return view
+
+
+@app.post("/api/roster/groups/{group_id}/holiday/schedule")
+async def api_roster_holiday_schedule(request: Request, group_id: int):
+    """🎲 Xếp lịch lễ theo số người từng ngày (lưu số đã sửa vào kế hoạch)"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    counts = payload.get("counts") or {}
+    with roster.runtime(user["id"], group_id, "Xếp lịch trực lễ"):
+        cfg = xl.load_cfg()
+        plan = xl.load_holiday_plan()
+        if not plan or not plan.get("days"):
+            raise HTTPException(status_code=400, detail="Chưa có kế hoạch trực lễ – import file trước.")
+        if plan.get("mode") != "assigned":
+            for x in plan["days"]:
+                for key in ("ca1", "ca2"):
+                    raw = (counts.get(x["date"]) or {}).get(key)
+                    if raw is not None:
+                        try:
+                            x[key] = max(0, min(50, int(raw)))
+                        except (TypeError, ValueError):
+                            raise HTTPException(status_code=400, detail=f"Ngày {x['date']} – {key.upper()}: '{raw}' không phải số.")
+            xl.save_holiday_plan(plan)
+        leave = {k: {a.lower() for a in v} for k, v in xl.load_leave().items()}
+        draft = xl.schedule_holiday(cfg, plan, leave, done=xl.load_done())
+        days = {x["date"] for x in plan["days"]}
+        work, warns = xl.assign_extras(cfg, None, draft["cells"], {}, days=days)
+    return {"cells": roster.cells_to_json(draft["cells"]), "work": roster.work_to_json(work),
+            "warnings": list(draft["warnings"]) + list(warns), "plan": plan}
+
+
+def _holiday_cells_work(payload):
+    from web import roster
+
+    return roster.cells_from_json(payload.get("cells")), roster.work_from_json(payload.get("work"))
+
+
+def _holiday_dup(plan, cells):
+    import task_xep_lich as xl
+
+    dup = []
+    for x in plan.get("days", []):
+        a = {v.lower() for v in cells.get((x["date"], xl.HOL_CA1_ID), [])}
+        b = {v.lower() for v in cells.get((x["date"], xl.HOL_CA2_ID), [])}
+        ok = {v.lower() for v in ((x.get("names") or {}).get("both") or [])}
+        dup += [f"{x['date']}: {v}" for v in sorted((a & b) - ok)]
+    return dup
+
+
+@app.post("/api/roster/groups/{group_id}/holiday/{action}")
+async def api_roster_holiday_action(request: Request, group_id: int, action: str):
+    """Lịch lễ: work (chọn lại người kiêm) / check (trùng ca) / finalize (chốt) / suggest (đề xuất số người) /
+    push-preview / push (nhập CCS) / image (ảnh)"""
+    import task_xep_lich as xl
+    from web import roster
+
+    if action not in {"work", "check", "finalize", "suggest", "push-preview", "push", "image", "queues"}:
+        raise HTTPException(status_code=404, detail="Không có thao tác này.")
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    payload = await _roster_payload(request)
+    cells, work = _holiday_cells_work(payload)
+    with roster.runtime(user["id"], group_id, "Lịch trực lễ"):
+        cfg = xl.load_cfg()
+        plan = xl.load_holiday_plan()
+        if not plan or not plan.get("days"):
+            raise HTTPException(status_code=400, detail="Chưa có kế hoạch trực lễ – import file trước.")
+        days = {x["date"] for x in plan["days"]}
+        cells = {k: v for k, v in cells.items() if k[0] in days}
+        if action == "queues":
+            queues = [str(q).strip() for q in payload.get("queues") or [] if re.fullmatch(r"\d+", str(q).strip())]
+            xl.save_holiday_queues(queues)
+            return {"queues": xl.load_holiday_queues()}
+        if action == "suggest":
+            sug, lines = xl.suggest_holiday_counts(cfg, plan)
+            return {"suggest": sug, "lines": lines, "can_apply": bool(sug) and any(sug.values()) and plan.get("mode") != "assigned"}
+        if action == "work":
+            keep = {k: {"primary": v["primary"], "extras": []} for k, v in work.items()} if payload.get("keep") else {}
+            new_work, warns = xl.assign_extras(cfg, None, cells, keep, days=days)
+            return {"work": roster.work_to_json(new_work), "warnings": warns}
+        dup = _holiday_dup(plan, cells)
+        if action == "check":
+            return {"duplicates": dup}
+        if action == "finalize":
+            if dup and not payload.get("force"):
+                raise HTTPException(status_code=409, detail={"message": "Có người làm cả 2 ca lễ cùng ngày (trùng giờ 12h-17h).", "errors": dup})
+            xl.save_done(cells, work)
+            n = sum(len(v) for (d, s), v in cells.items() if s != xl.HOL_RESERVE_ID)
+            return {"notice": f"Đã chốt lịch trực lễ {plan.get('title', '')} ({n} lượt, kèm phân việc)."}
+        if action in {"push-preview", "push"}:
+            items, notes = xl.holiday_push_items(cfg, cells)
+        if action == "image":
+            html, width = xl.build_holiday_image_html(cfg, plan, cells, work)
+    if action == "push-preview":
+        return {"items": [{"date": it["date"].isoformat(), "day": xl.fmt_day(it["date"]), "row": it["row"], "dist": it["dist"],
+                           "accs": it["accs"], "shift": it["shift"]} for it in sorted(items, key=lambda x: (x["date"], x["row"]))],
+                "notes": notes, "conflicts": dup}
+    if action == "push":
+        if not items:
+            raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS.")
+        plan_file = {"label": f"lịch trực lễ {plan.get('title', '')}", "by": user["acc"], "at": datetime.now().isoformat(),
+                     "replace": bool(payload.get("replace")),
+                     "items": [dict(it, date=it["date"].isoformat()) for it in items]}
+        (roster.data_dir(group_id) / roster.PUSH_PLAN_FILE).write_text(json.dumps(plan_file, ensure_ascii=False), encoding="utf-8")
+        run = run_manager.create_run(user, task_catalog()[roster.TASK_ID], group_id,
+                                     {"action": "push", "base": "", "weeks": 4, "extra": "{}"})
+        return JSONResponse({"run": _run_json(run)}, status_code=202)
+    # image
+    d0 = plan["days"][0]["date"].replace("-", "")
+    path = str(roster.export_dir(group_id) / f"Lich_truc_Le_{d0}_{datetime.now():%H%M%S}.png")
+    await asyncio.to_thread(_roster_render_png, html, path, width)
+    return FileResponse(path, filename=Path(path).name, media_type="image/png")
+
+
+@app.get("/api/roster/groups/{group_id}/holiday/stats/{period_id}/excel")
+def api_roster_holiday_stats_excel(request: Request, group_id: int, period_id: str):
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    with roster.runtime(user["id"], group_id):
+        period = xl.load_holiday_stats().get(period_id)
+        if not period:
+            raise HTTPException(status_code=404, detail="Không tìm thấy số liệu đợt lễ này.")
+        path = str(roster.export_dir(group_id) / f"So_lieu_truc_le_{period_id.replace('-', '')}_{datetime.now():%H%M%S}.xlsx")
+        path = xl.export_holiday_report(period, path)
+    return FileResponse(path, filename=Path(path).name,
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.delete("/api/roster/groups/{group_id}/holiday/stats/{period_id}")
+async def api_roster_holiday_stats_delete(request: Request, group_id: int, period_id: str):
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, roster.TASK_ID)
+    with roster.runtime(user["id"], group_id, "Xóa số liệu đợt lễ"):
+        if period_id not in xl.load_holiday_stats():
+            raise HTTPException(status_code=404, detail="Không tìm thấy số liệu đợt lễ này.")
+        xl.delete_holiday_period(period_id)
+    return {"notice": "Đã xóa số liệu đợt lễ."}
+
+
+# ==================== Task 2.2 – Cài đặt (giống cửa sổ "⚙ Cài đặt 2.2" của tool desktop) ====================
+TLDU_TASK_ID = "kiem_tra_tldu"
+TLDU_ADVANCED_PARAMS = (
+    "threshold", "troi_sec", "break_tolerance_min", "hc_grace_min", "offline_alert_min",
+    "lookup_before_min", "lookup_after_min", "cluster_gap_min", "compare_days", "compare_weeks", "invoice_days",
+)
+
+
+def _tldu_settings(group_id):
+    import task_kiem_tra_tldu as tl
+
+    config = config_store.get_effective_config(None, int(group_id), TLDU_TASK_ID)["config"]
+    raw_staff = config.get(tl.STAFF_KEY)
+    staff = tl.clean_staff(raw_staff) if isinstance(raw_staff, list) else []
+    if not staff:
+        try:
+            staff = tl.default_staff()
+        except Exception:  # noqa: BLE001 - danh bạ mặc định lấy từ dữ liệu desktop; lỗi thì để trống
+            staff = []
+    saved_hours = config.get(tl.SHIFT_HOURS_KEY) if isinstance(config.get(tl.SHIFT_HOURS_KEY), dict) else {}
+    hours = {}
+    for key, _name, start, end in tl.SHIFT_DEFS:
+        value = saved_hours.get(key)
+        valid = isinstance(value, list) and len(value) == 2 and value != tl._OLD_DEFAULT_HOURS.get(key)
+        hours[key] = [value[0], value[1]] if valid else [start, end]
+    raw_holidays = config.get(tl.HOLIDAYS_KEY)
+    holidays = [str(item).strip() for item in raw_holidays if str(item).strip()] if isinstance(raw_holidays, list) \
+        else list(tl.DEFAULT_HOLIDAYS)
+    params = dict(tl.DEFAULT_PARAMS)
+    if isinstance(config.get(tl.PARAMS_KEY), dict):
+        params.update({key: value for key, value in config[tl.PARAMS_KEY].items() if key in tl.DEFAULT_PARAMS})
+    raw_breaks = config.get(tl.BREAKS_KEY)
+    breaks = tl.clean_breaks(raw_breaks) if isinstance(raw_breaks, dict) else tl.default_breaks()
+    raw_unknown = config.get(tl.UNKNOWN_SML_KEY)
+    unknown = [item for item in raw_unknown if isinstance(item, dict) and str(item.get("sml", "")).strip().isdigit()] \
+        if isinstance(raw_unknown, list) else []
+    return {
+        "staff": staff, "hours": hours, "holidays": holidays, "params": params, "breaks": breaks, "unknown_smls": unknown,
+        "queues": list(tl.QUEUES), "hc_key": tl.HC_KEY, "tapdoan_col": tl.TAPDOAN_COL,
+        "shift_defs": [{"key": key, "name": name, "start": start, "end": end} for key, name, start, end in tl.SHIFT_DEFS],
+    }
+
+
+@app.get("/api/tldu/groups/{group_id}/settings")
+def api_tldu_settings(request: Request, group_id: int):
+    user = _require_api_user(request)
+    group, can_edit = _task_group_access(user, group_id, TLDU_TASK_ID)
+    entry = config_store._entry("group", str(group_id), TLDU_TASK_ID)
+    return {**_tldu_settings(group_id), "group": group, "can_edit": can_edit, "version": entry["version"]}
+
+
+@app.put("/api/tldu/groups/{group_id}/settings")
+async def api_tldu_save_settings(request: Request, group_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, TLDU_TASK_ID, edit=True)
+    import task_kiem_tra_tldu as tl
+
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu cài đặt không phải JSON hợp lệ.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Dữ liệu cài đặt không hợp lệ.")
+    errors = []
+    # Danh bạ SML
+    raw_staff = payload.get("staff") if isinstance(payload.get("staff"), list) else []
+    seen = set()
+    for person in raw_staff:
+        if not isinstance(person, dict):
+            continue
+        acc = str(person.get("acc") or "").strip()
+        if not acc:
+            continue
+        if acc.lower() in seen:
+            errors.append(f"Acc '{acc}' bị khai 2 lần trong danh bạ.")
+        seen.add(acc.lower())
+        sml = str(person.get("sml") or "").strip()
+        if sml and not sml.isdigit():
+            errors.append(f"SML của '{acc}' phải là số (vd 7601).")
+    staff = tl.clean_staff(raw_staff)
+    # Giờ ca & SQL
+    current = _tldu_settings(group_id)
+    hours, params = {}, dict(current["params"])
+    raw_hours = payload.get("hours") if isinstance(payload.get("hours"), dict) else {}
+    for key, name, start, end in tl.SHIFT_DEFS:
+        pair = raw_hours.get(key) if isinstance(raw_hours.get(key), list) and len(raw_hours.get(key)) == 2 else [start, end]
+        try:
+            tl.parse_hhmm(pair[0])
+            tl.parse_hhmm(pair[1])
+            hours[key] = [str(pair[0]).strip(), str(pair[1]).strip()]
+        except ValueError as exc:
+            errors.append(f"Giờ ca '{name}': {exc}")
+    raw_params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    for key, label in (("sql_wd", "Thứ 2-6"), ("sql_sat", "Thứ 7"), ("sql_sun", "Chủ nhật"), ("sql_hol", "Ngày lễ")):
+        pair = raw_params.get(key)
+        if not (isinstance(pair, list) and len(pair) == 2):
+            errors.append(f"Giờ SQL {label}: cần đủ giờ bắt đầu và kết thúc.")
+            continue
+        try:
+            tl.parse_hhmm(pair[0])
+            tl.parse_hhmm(pair[1])
+            params[key] = [str(pair[0]).strip(), str(pair[1]).strip()]
+        except ValueError as exc:
+            errors.append(f"Giờ SQL {label}: {exc}")
+    try:
+        tl.parse_hhmm(raw_params.get("sql_wd_ca3_end"))
+        params["sql_wd_ca3_end"] = str(raw_params.get("sql_wd_ca3_end")).strip()
+    except ValueError as exc:
+        errors.append(f"Có trực tối – SQL tới: {exc}")
+    for key in TLDU_ADVANCED_PARAMS:
+        try:
+            value = float(str(raw_params.get(key, params[key])).strip().replace(",", "."))
+            if value < 0:
+                raise ValueError("không được âm")
+            params[key] = value if key == "threshold" else int(value)
+        except (TypeError, ValueError) as exc:
+            errors.append(f"Nâng cao – '{key}': {exc if str(exc) == 'không được âm' else 'phải là số'}")
+    # Ngày lễ
+    holidays = [str(item).strip() for item in (payload.get("holidays") or []) if str(item).strip()]
+    bad = [item for item in holidays if not re.match(r"^\d{1,2}/\d{1,2}(/\d{4})?$", item)]
+    if bad:
+        errors.append("Ngày lễ sai dạng (đúng: dd/mm hoặc dd/mm/yyyy): " + ", ".join(bad[:10]))
+    # Giải lao
+    raw_breaks = payload.get("breaks") if isinstance(payload.get("breaks"), dict) else {}
+    keep = {person["acc"].lower() for person in staff}
+    breaks = tl.clean_breaks({
+        "columns": raw_breaks.get("columns") or [],
+        "staff": {acc: cells for acc, cells in (raw_breaks.get("staff") or {}).items() if str(acc).strip().lower() in keep},
+    })
+    names = {column["id"]: column["name"] for column in breaks["columns"]}
+    display = {person["acc"].lower(): person["acc"] for person in staff}
+    for column in breaks["columns"]:
+        try:
+            tl.parse_break_times(column["default"])
+        except ValueError as exc:
+            errors.append(f"Giờ mặc định cột '{column['name']}': {exc}")
+    for acc, cells in breaks["staff"].items():
+        for column_id, text in cells.items():
+            if not text.strip():
+                errors.append(f"{display.get(acc, acc)} – '{names.get(column_id, column_id)}': đã tick nhưng chưa nhập giờ")
+                continue
+            try:
+                tl.parse_break_times(text)
+            except ValueError as exc:
+                errors.append(f"{display.get(acc, acc)} – '{names.get(column_id, column_id)}': {exc}")
+    if errors:
+        raise HTTPException(status_code=400, detail={"message": "Cài đặt chưa hợp lệ – sửa các mục sau rồi Lưu lại.",
+                                                     "errors": errors[:40]})
+    saved = config_store.save_config(
+        "group", str(group_id), TLDU_TASK_ID, user["id"],
+        values={tl.STAFF_KEY: staff, tl.SHIFT_HOURS_KEY: hours, tl.HOLIDAYS_KEY: holidays,
+                tl.PARAMS_KEY: params, tl.BREAKS_KEY: breaks},
+        note_prefix="Cài đặt 2.2",
+    )
+    no_sml = sum(1 for person in staff if not person["sml"])
+    return {"version": saved["version"],
+            "notice": f"Đã lưu cài đặt 2.2: {len(staff)} người trong danh bạ" + (f" ({no_sml} người chưa có SML)." if no_sml else ".")}
+
+
+# ==================== Task 8 – Nhật ký chuyển & Thống kê (giống tab của cửa sổ Task 8 trên desktop) ====================
+def _vala_relay_dir(group_id):
+    directory = settings.DATA_ROOT / "groups" / str(group_id) / "vala_relay"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def _vala_relay_rows(group_id):
+    import csv
+
+    path = _vala_relay_dir(group_id) / "vala_relay_log.csv"
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as stream:
+            return [dict(row) for row in csv.DictReader(stream)]
+    except OSError:
+        return []
+
+
+def _vala_relay_days(date_from, date_to):
+    def parse(value):
+        value = (value or "").strip()
+        if not value:
+            return None
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Ngày lọc phải đúng dạng YYYY-MM-DD.") from exc
+    return parse(date_from), parse(date_to)
+
+
+@app.get("/api/vala-relay/groups/{group_id}/log")
+def api_vala_relay_log(request: Request, group_id: int, date_from: str = "", date_to: str = "", result: str = "", hide_dry: bool = False):
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, "vala_relay")
+    import task_vala_relay as relay
+
+    start, end = _vala_relay_days(date_from, date_to)
+    rows = []
+    for row in reversed(_vala_relay_rows(group_id)):        # mới nhất lên đầu
+        if len(rows) >= 2000:
+            break
+        outcome = row.get("Kết quả", "")
+        if outcome == relay._R_LIKE_ONLY_OLD:
+            outcome = relay.R_LIKE_ONLY
+            row["Kết quả"] = outcome
+        if result and outcome != result:
+            continue
+        if hide_dry and outcome == relay.R_DRY:
+            continue
+        if start or end:
+            moment = relay.parse_dt(row.get("Thời gian", ""))
+            if not moment or (start and moment.date() < start) or (end and moment.date() > end):
+                continue
+        rows.append({column: row.get(column, "") for column in relay.LOG_COLS})
+    return {"columns": relay.LOG_COLS, "rows": rows,
+            "results": [relay.R_FORWARD, relay.R_LIKE_ONLY, relay.R_ERROR, relay.R_DRY]}
+
+
+@app.get("/api/vala-relay/groups/{group_id}/stats")
+def api_vala_relay_stats(request: Request, group_id: int, date_from: str = "", date_to: str = ""):
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, "vala_relay")
+    import task_vala_relay as relay
+
+    start, end = _vala_relay_days(date_from, date_to)
+    stats = relay.compute_stats(_vala_relay_rows(group_id), start, end)
+    by_day = sorted(stats["by_day"].items(), key=lambda item: datetime.strptime(item[0], "%d/%m/%Y"), reverse=True)
+    return {
+        "total": {"forward": stats["total"][relay.R_FORWARD], "like": stats["total"][relay.R_LIKE_ONLY], "error": stats["total"][relay.R_ERROR]},
+        "by_day": [{"day": day, "forward": value[relay.R_FORWARD], "like": value[relay.R_LIKE_ONLY], "error": value[relay.R_ERROR]}
+                   for day, value in by_day],
+        "by_acc": [{"acc": acc, "count": count} for acc, count in sorted(stats["by_acc"].items(), key=lambda item: -item[1])],
+    }
+
+
+@app.get("/api/vala-relay/groups/{group_id}/log.csv")
+def api_vala_relay_csv(request: Request, group_id: int):
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, "vala_relay")
+    path = _vala_relay_dir(group_id) / "vala_relay_log.csv"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có nhật ký nào.")
+    return FileResponse(path, media_type="text/csv", filename=f"Nhat_ky_Task8_nhom_{group_id}.csv")
+
+
+@app.post("/api/vala-relay/groups/{group_id}/forget")
+async def api_vala_relay_forget(request: Request, group_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, "vala_relay", edit=True)
+    with db.connect() as conn:
+        running = conn.execute(
+            """SELECT id FROM runs WHERE task_id = 'vala_relay' AND group_id = ?
+               AND status IN ('queued','running','paused','stopping')""",
+            (group_id,),
+        ).fetchone()
+    if running:
+        # Lượt đang chạy giữ bộ nhớ trong RAM và sẽ ghi đè lại file -> phải dừng trước
+        raise HTTPException(status_code=409, detail=f"Task 8 đang chạy (lượt #{running['id']}) – Dừng hẳn lượt đó rồi mới quên các tin đã xử lý.")
+    state = _vala_relay_dir(group_id) / "vala_relay_state.json"
+    state.unlink(missing_ok=True)
+    db.audit(user["id"], "vala_relay_forget", str(group_id), "Quên các tin đã xử lý (Task 8)")
+    return {"notice": "Đã xóa bộ nhớ 'tin nào đã xử lý'. Lần chạy thật sau sẽ coi các box như mới."}
+
+
+TASK7_TEST_AUDIO_EXT = {".wav", ".mp3", ".aac", ".ogg", ".flac"}
+TASK7_TEST_MAX_BYTES = 100 * 1024 * 1024
+
+
+@app.post("/api/task7/groups/{group_id}/test-run")
+async def api_task7_test_run(request: Request, group_id: int):
+    """🧪 Chấm thử 1 file ghi âm theo cấu hình ĐANG SỬA (chưa cần lưu) — tạo 1 lượt ẩn 'cham_thu_task7'."""
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    kind = request.query_params.get("scoring", "task7")
+    _task7_group_access(user, group_id, kind=kind)
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read") or not getattr(upload, "filename", ""):
+        raise HTTPException(status_code=400, detail="Chọn 1 file ghi âm để chấm thử.")
+    original_name = Path(str(upload.filename)).name[:200]
+    extension = Path(original_name).suffix.lower()
+    if extension not in TASK7_TEST_AUDIO_EXT:
+        raise HTTPException(status_code=400, detail="Chỉ nhận file .wav, .mp3, .aac, .ogg, .flac (OpenAI chỉ đọc .wav / .mp3).")
+    try:
+        profile = json.loads(str(form.get("profile") or ""))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Thiếu cấu hình chấm cần thử.") from exc
+    if not isinstance(profile, dict):
+        raise HTTPException(status_code=400, detail="Cấu hình chấm không hợp lệ.")
+    import cau_hinh_cham as scoring
+
+    profile = scoring.normalize(profile)
+    profile["task"] = kind
+    errors = scoring.validate(profile, [])
+    if errors:
+        raise HTTPException(status_code=400, detail={"message": "Cấu hình chưa hợp lệ – sửa rồi chấm thử lại.", "errors": errors})
+    call_time = str(form.get("call_time") or "").strip()[:20]
+    if call_time:
+        parsed = None
+        for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y"):
+            try:
+                parsed = datetime.strptime(call_time, fmt)
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            raise HTTPException(status_code=400, detail="Ngày giờ gọi phải có dạng dd/mm/yyyy hh:mm (hoặc để trống).")
+    upload_dir = settings.DATA_ROOT / "uploads" / "task7_test"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    # Dọn file chấm thử bị bỏ lại quá 1 ngày (lượt bị ngắt cứng trước khi kịp xóa)
+    for old_file in upload_dir.iterdir():
+        try:
+            if old_file.is_file() and time.time() - old_file.stat().st_mtime > 86400:
+                old_file.unlink()
+        except OSError:
+            pass
+    target = upload_dir / f"{uuid.uuid4().hex}{extension}"
+    written = 0
+    try:
+        with target.open("wb") as stream:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > TASK7_TEST_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="File ghi âm quá lớn (tối đa 100 MB).")
+                stream.write(chunk)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    if written == 0:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="File ghi âm rỗng.")
+    params = {
+        "file_path": str(target),
+        "file_name": original_name,
+        "profile_json": json.dumps(profile, ensure_ascii=False),
+        "acc": str(form.get("acc") or "").strip()[:80],
+        "phone": str(form.get("phone") or "").strip()[:40],
+        "call_time": call_time,
+        "nkxl": str(form.get("nkxl") or "").strip()[:20000],
+    }
+    try:
+        run = run_manager.create_run(user, task_catalog()["cham_thu_task7"], group_id, params)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+
+def _task7_history_db_file(group_id):
+    directory = settings.DATA_ROOT / "groups" / str(group_id) / "ra_soat_log_nkxl"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / "lich_su_cham.db"
+
+
+def _task7_history_access(user, group_id, edit=False, kind="task7"):
+    """Lịch sử chấm Task 7 và 7.1 dùng CHUNG 1 file CSDL của nhóm (như desktop, mỗi lần chạy ghi rõ task), lọc theo task"""
+    _task7_group_access(user, group_id, edit=edit, kind=kind)
+    return _task7_history_db_file(group_id)
+
+
+def _history_kind(request):
+    kind = request.query_params.get("scoring", "task7")
+    _scoring(kind)
+    return kind
+
+
+def _history_dates(date_from, date_to):
+    from datetime import date
+
+    try:
+        start = date.fromisoformat(date_from) if date_from else None
+        end = date.fromisoformat(date_to) if date_to else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Ngày lọc phải đúng dạng YYYY-MM-DD.") from exc
+    if start and end and start > end:
+        raise HTTPException(status_code=400, detail="Ngày bắt đầu không được sau ngày kết thúc.")
+    return start, end
+
+
+@app.get("/api/task7/groups/{group_id}/history")
+def api_task7_history(
+    request: Request,
+    group_id: int,
+    tab: str = "runs",
+    date_from: str = "",
+    date_to: str = "",
+    by: str = "eval",
+    acc: str = "",
+    phone: str = "",
+    page: int = 1,
+    page_size: int = 25,
+    sort: str = "",
+    order: str = "desc",
+):
+    user = _require_api_user(request)
+    kind = _history_kind(request)
+    history_db = _task7_history_access(user, group_id, kind=kind)
+    if tab not in {"runs", "calls"} or by not in {"eval", "call"} or order not in {"asc", "desc"}:
+        raise HTTPException(status_code=400, detail="Bộ lọc lịch sử không hợp lệ.")
+    start, end = _history_dates(date_from, date_to)
+    page = max(1, page)
+    page_size = min(100, max(1, page_size))
+    import lich_su_cham as history
+
+    if tab == "runs":
+        rows = history.list_runs(start, end, task=kind, acc=acc or None,
+                                 phone=phone or None, limit=20000, db_file=history_db)
+        sort_keys = {
+            "started_at": "started_at", "period": "period", "profile_name": "profile_name",
+            "profile_version": "profile_version", "model": "model", "n_logs": "n_logs",
+            "n_fail": "n_fail", "cost_vnd": "cost_vnd", "finished_at": "finished_at",
+        }
+        key = sort_keys.get(sort, "started_at")
+    else:
+        rows = history.list_calls(start, end, by=by, task=kind, acc=acc or None,
+                                  phone=phone or None, limit=20000, db_file=history_db)
+        sort_keys = {
+            "acc": "acc", "phone": "phone", "call_time": "call_time",
+            "evaluated_at": "evaluated_at", "score": "score", "grade": "grade", "status": "status",
+        }
+        key = sort_keys.get(sort, "evaluated_at")
+    rows.sort(key=lambda item: (item.get(key) is None, item.get(key) or ""), reverse=order == "desc")
+    total = len(rows)
+    begin = (page - 1) * page_size
+    return {
+        "rows": rows[begin:begin + page_size],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "db_size_bytes": history.db_size_bytes(history_db),
+        "keep_months": history.KEEP_MONTHS,
+        "can_delete_old": bool(user["is_admin"]),
+    }
+
+
+@app.get("/api/task7/groups/{group_id}/history/runs/{run_id}")
+def api_task7_history_run(request: Request, group_id: int, run_id: int):
+    user = _require_api_user(request)
+    kind = _history_kind(request)
+    history_db = _task7_history_access(user, group_id, kind=kind)
+    import lich_su_cham as history
+
+    try:
+        run, profile, rows = history.get_run(run_id, db_file=history_db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lần chạy lịch sử.") from exc
+    if run["task"] != kind:
+        raise HTTPException(status_code=404, detail="Lần chạy này không thuộc task đang xem.")
+    return {"run": run, "profile": profile, "rows": rows}
+
+
+@app.get("/api/task7/groups/{group_id}/history/calls/{call_id}")
+def api_task7_history_call(request: Request, group_id: int, call_id: int):
+    user = _require_api_user(request)
+    kind = _history_kind(request)
+    history_db = _task7_history_access(user, group_id, kind=kind)
+    import lich_su_cham as history
+
+    result = history.get_calls([call_id], db_file=history_db)
+    if not result or result[0][1] != kind:
+        raise HTTPException(status_code=404, detail="Không tìm thấy cuộc gọi trong lịch sử của task đang xem.")
+    row, task, profile, version = result[0]
+    import cau_hinh_cham as scoring
+
+    # Nội dung chi tiết giống cửa sổ "Xem" của Lịch sử chấm trên desktop (cau_hinh_ui._view_call)
+    snapshot = scoring.normalize(scoring.snapshot_for_task(profile, task))
+    sections = []
+    if row.get("status") == "AI_FAIL":
+        sections.append({"title": "⚠ AI lỗi - chưa đánh giá", "text": str(row.get("reason") or ""), "kind": "error"})
+    if row.get("score") is not None or row.get("grade"):
+        sections.append({"title": "Điểm & xếp loại",
+                         "text": f"Điểm: {row.get('score', '')}    Xếp loại: {row.get('grade', '')}\n{scoring.errors_text(row)}".strip(),
+                         "kind": "score"})
+    for column in scoring.task_columns(snapshot, task):
+        item = (row.get("cols") or {}).get(column["id"])
+        if item:
+            sections.append({"title": column["ten"], "text": str(item.get("text") or ""), "kind": "column"})
+    if row.get("ket_luan"):
+        sections.append({"title": "Kết luận chung", "text": str(row["ket_luan"]), "kind": "column"})
+    if row.get("nkxl"):
+        sections.append({"title": "NKXL (CCS)", "text": str(row["nkxl"]), "kind": "nkxl"})
+    sections.append({"title": "Bóc băng hội thoại", "text": str(row.get("transcript") or ""), "kind": "transcript"})
+    return {
+        "call": row, "task": task, "profile_version": version,
+        "profile_name": snapshot.get("ten", ""), "profile_phien_ban": snapshot.get("phien_ban", ""),
+        "sections": sections,
+    }
+
+
+@app.get("/api/task7/groups/{group_id}/history/runs/{run_id}/export")
+def api_task7_history_export_run(request: Request, group_id: int, run_id: int):
+    user = _require_api_user(request)
+    kind = _history_kind(request)
+    history_db = _task7_history_access(user, group_id, kind=kind)
+    import cau_hinh_excel
+    import cau_hinh_cham as scoring
+    import lich_su_cham as history
+
+    try:
+        run, profile, rows = history.get_run(run_id, db_file=history_db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lần chạy lịch sử.") from exc
+    if run["task"] != kind:
+        raise HTTPException(status_code=404, detail="Lần chạy này không thuộc task đang xem.")
+    meta = {
+        "started_at": run.get("started_at", ""),
+        "period": run.get("period") or "",
+        "model": run.get("model") or "",
+        "cost_vnd": run.get("cost_vnd"),
+    }
+    workbook = cau_hinh_excel.build_workbook(
+        scoring.normalize(scoring.snapshot_for_task(profile, kind)), kind, rows, meta
+    )
+    output = io.BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    prefix = "Task7_1" if kind == "task71" else "Task7"
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{prefix}_run_{run_id}.xlsx"'},
+    )
+
+
+@app.post("/api/task7/groups/{group_id}/history/runs/{run_id}/delete")
+async def api_task7_history_delete_run(request: Request, group_id: int, run_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    kind = _history_kind(request)
+    history_db = _task7_history_access(user, group_id, edit=user["is_admin"], kind=kind)
+    if not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Chỉ quản trị được xóa lịch sử chấm.")
+    import lich_su_cham as history
+
+    try:
+        run, _profile, _rows = history.get_run(run_id, db_file=history_db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lần chạy lịch sử.") from exc
+    if run["task"] != kind:
+        raise HTTPException(status_code=404, detail="Lần chạy này không thuộc task đang xem.")
+    history.delete_runs([run_id], db_file=history_db)
+    return {"notice": f"Đã xóa lần chạy lịch sử #{run_id}."}
+
+
+@app.post("/api/task7/groups/{group_id}/history/export-calls")
+async def api_task7_history_export_calls(request: Request, group_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    kind = _history_kind(request)
+    history_db = _task7_history_access(user, group_id, kind=kind)
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Danh sách cuộc gọi không hợp lệ.") from exc
+    ids = payload.get("call_ids") if isinstance(payload, dict) else None
+    if not isinstance(ids, list) or not ids or len(ids) > 1000 or any(type(item) is not int for item in ids):
+        raise HTTPException(status_code=400, detail="Chọn từ 1 đến 1000 cuộc gọi để xuất.")
+    import cau_hinh_cham as scoring
+    import cau_hinh_excel
+    import lich_su_cham as history
+
+    items = history.get_calls(ids, db_file=history_db)
+    if len(items) != len(set(ids)) or any(task != kind for _row, task, _profile, _version in items):
+        raise HTTPException(status_code=400, detail="Có cuộc gọi không thuộc lịch sử của task đang xem.")
+    cols_key = lambda profile: json.dumps(
+        {
+            "cot": [(col["id"], col["ten"], col["kieu"], col.get("bat", True))
+                    for col in scoring.normalize(scoring.snapshot_for_task(profile, kind))["cot"]],
+            "sys": scoring.normalize(profile)["cot_he_thong"],
+            "thang": scoring.normalize(profile)["thang"],
+        },
+        sort_keys=True, ensure_ascii=False,
+    )
+    if len({cols_key(profile) for _row, _task, profile, _version in items}) > 1:
+        raise HTTPException(status_code=400, detail="Chọn các cuộc cùng bộ cột chấm để xuất chung.")
+    profile = items[0][2]
+    workbook = cau_hinh_excel.build_workbook(
+        scoring.normalize(scoring.snapshot_for_task(profile, kind)), kind,
+        [row for row, _task, _profile, _version in items],
+        {"started_at": datetime.now(timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M"),
+         "period": f"{len(items)} cuộc chọn từ Lịch sử chấm", "model": ""},
+    )
+    output = io.BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Task7_cuoc_da_chon.xlsx"'},
+    )
+
+
+@app.post("/api/task7/groups/{group_id}/history/prune")
+async def api_task7_history_prune(request: Request, group_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    permissions.require_admin(user)
+    history_db = _task7_history_access(user, group_id, edit=True, kind=_history_kind(request))
+    try:
+        payload = await request.json()
+        months = int(payload.get("months", 12))
+    except (ValueError, TypeError, json.JSONDecodeError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail="Số tháng cần xóa không hợp lệ.") from exc
+    if months < 1 or months > 120:
+        raise HTTPException(status_code=400, detail="Chọn từ 1 đến 120 tháng.")
+    import lich_su_cham as history
+
+    deleted = history.delete_older_than(months, db_file=history_db)
+    return {"deleted": deleted, "notice": f"Đã xóa {deleted} lần chạy cũ hơn {months} tháng."}
+
+
+@app.get("/api/runs")
+def api_runs(request: Request):
+    user = _require_api_user(request)
+    run_data = run_manager.list_runs(user_id=user["id"])
+    runs = [_run_json(run) for run in run_data["runs"]]
+    return {"runs": runs, "active": run_data["active"], "maximum": run_data["maximum"], "queued": run_data["queued"]}
+
+
+@app.get("/api/runs/{run_id}")
+def api_run(request: Request, run_id: int):
+    user = _require_api_user(request)
+    run = _run_access(user, run_id)
+    return {"run": _run_json(run), "files": run_manager.files(run_id)}
+
+
+@app.get("/api/runs/{run_id}/log")
+def api_run_log(request: Request, run_id: int, tail: int = settings.RUN_LOG_TAIL):
+    user = _require_api_user(request)
+    _run_access(user, run_id)
+    return {"lines": run_manager.log_tail(run_id, tail)}
+
+
+@app.get("/api/runs/{run_id}/files")
+def api_run_files(request: Request, run_id: int):
+    user = _require_api_user(request)
+    _run_access(user, run_id)
+    return {"files": run_manager.files(run_id)}
+
+
+@app.get("/api/runs/{run_id}/shots")
+def api_run_shots(request: Request, run_id: int):
+    user = _require_api_user(request)
+    _run_access(user, run_id)
+    return {"shots": run_manager.shots(run_id)}
+
+
+@app.get("/api/runs/{run_id}/shots/{shot_id}")
+def api_run_shot(request: Request, run_id: int, shot_id: str):
+    user = _require_api_user(request)
+    _run_access(user, run_id)
+    path = run_manager.shot_path(run_id, shot_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh chụp.")
+    return FileResponse(path, filename=path.name, media_type="image/png")
+
+
+@app.post("/api/runs/{run_id}/screenshot")
+def api_request_run_screenshot(request: Request, run_id: int):
+    user = _require_api_user(request)
+    _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
+    run = _run_access(user, run_id)
+    task = task_catalog().get(run["task_id"])
+    if not task or not task.supports_screenshot:
+        raise HTTPException(status_code=400, detail="Task này chưa hỗ trợ chụp ảnh màn hình.")
+    try:
+        run_manager.request_screenshot(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"notice": "Đã yêu cầu chụp ảnh ở điểm an toàn tiếp theo."}
+
+
+@app.get("/api/prompts")
+def api_prompts(request: Request, open: bool = False):
+    user = _require_api_user(request)
+    if not open:
+        return {"prompts": []}
+    return {"prompts": run_manager.open_prompts(None if user["is_admin"] else user["id"])}
+
+
+@app.get("/api/notifications")
+def api_notifications(
+    request: Request, unread: int = 0, kind: str = "", page: int = 1
+):
+    user = _require_api_user(request)
+    if unread not in (0, 1) or page < 1 or kind and not re.fullmatch(r"[a-z_]{1,40}", kind):
+        raise HTTPException(status_code=400, detail="Bộ lọc thông báo không hợp lệ.")
+    result = notifications.list_notifications(user["id"], bool(unread), kind, page)
+    if user["is_admin"]:
+        with db.connect() as conn:
+            result["pending_users"] = conn.execute(
+                "SELECT COUNT(*) FROM users WHERE status = 'pending'"
+            ).fetchone()[0]
+    else:
+        result["pending_users"] = 0
+    return result
+
+
+@app.post("/api/notifications/{notification_id}/read")
+async def api_notification_read(request: Request, notification_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    with db.connect() as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM notifications WHERE id = ? AND user_id = ?",
+            (notification_id, user["id"]),
+        ).fetchone()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thông báo.")
+    notifications.mark_read(user["id"], notification_id)
+    return {"notice": "Đã đánh dấu thông báo đã đọc."}
+
+
+@app.post("/api/notifications/read-all")
+async def api_notifications_read_all(request: Request):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    count = notifications.mark_all_read(user["id"])
+    return {"notice": "Đã đánh dấu tất cả thông báo đã đọc.", "updated": count}
+
+
+@app.post("/api/prompts/{prompt_id}/answer")
+async def api_answer_prompt(request: Request, prompt_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    try:
+        payload = await request.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Câu trả lời không hợp lệ.") from exc
+    if not isinstance(payload, dict) or "answer" not in payload:
+        raise HTTPException(status_code=400, detail="Thiếu câu trả lời.")
+    try:
+        run_manager.answer_prompt(prompt_id, user["id"], payload["answer"])
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"notice": "Đã gửi câu trả lời."}
+
+
+@app.get("/api/runs/{run_id}/files/{file_id}")
+def api_download_run_file(request: Request, run_id: int, file_id: str, inline: int = 0):
+    user = _require_api_user(request)
+    _run_access(user, run_id)
+    path = run_manager.file_path(run_id, file_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy file kết quả.")
+    if inline and path.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+        # Ảnh (vd ảnh chụp lỗi Anh_loi_….png): xem ngay trên trình duyệt / trong thông báo, không bắt tải về
+        return FileResponse(path, media_type="image/jpeg" if path.suffix.lower() != ".png" else "image/png",
+                            headers={"Cache-Control": "private, max-age=3600"})
+    return FileResponse(path, filename=path.name, media_type="application/octet-stream")
+
+
+@app.delete("/api/runs/{run_id}")
+def api_delete_run(request: Request, run_id: int):
+    """Xóa 1 lượt đã kết thúc của chính mình (quản trị xóa được lượt của mọi người): log, file kết quả, ảnh chụp"""
+    user = _require_api_user(request)
+    _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
+    run = _run_access(user, run_id)
+    if run["status"] not in {"completed", "failed", "stopped"}:
+        raise HTTPException(status_code=409, detail="Lượt đang chạy / xếp hàng – Dừng hẳn trước rồi mới xóa.")
+    deleted = run_manager.delete_runs([run_id])
+    db.audit(user["id"], "delete_runs", run["task_id"], f"Lượt #{run_id}")
+    return {"deleted": deleted, "notice": f"Đã xóa lượt #{run_id}."}
+
+
+@app.post("/api/tasks/{task_id}/runs/clear")
+def api_clear_task_runs(request: Request, task_id: str):
+    """Xóa TOÀN BỘ lượt đã kết thúc của chính người dùng trong 1 task (lượt đang chạy / xếp hàng được giữ lại)"""
+    user = _require_api_user(request)
+    _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
+    if task_id not in task_catalog():
+        raise HTTPException(status_code=404, detail="Không tìm thấy task.")
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT id FROM runs WHERE user_id = ? AND task_id = ?
+               AND status IN ('completed','failed','stopped')""",
+            (user["id"], task_id),
+        ).fetchall()
+    deleted = run_manager.delete_runs([row["id"] for row in rows])
+    db.audit(user["id"], "delete_runs", task_id, f"Xóa toàn bộ {len(deleted)} lượt")
+    return {"deleted": deleted, "notice": f"Đã xóa {len(deleted)} lượt đã kết thúc." if deleted else "Không có lượt đã kết thúc nào để xóa."}
+
+
+@app.post("/api/runs/{run_id}/{action}")
+def api_control_run(request: Request, run_id: int, action: str):
+    user = _require_api_user(request)
+    _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
+    run = _run_access(user, run_id)
+    if action not in {"pause", "resume", "stop", "kill"}:
+        raise HTTPException(status_code=404, detail="Thao tác không tồn tại.")
+    spec = task_catalog().get(run["task_id"])
+    if action == "pause" and spec and not spec.supports_pause:
+        raise HTTPException(status_code=400, detail="Task này không hỗ trợ tạm dừng.")
+    if action == "kill" and not user["is_admin"] and not run["suspected_hung"]:
+        raise HTTPException(status_code=403, detail="Chỉ quản trị hoặc lượt nghi treo mới được ngắt cứng.")
+    try:
+        changed = run_manager.control(run_id, action)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"run": _run_json(changed)}
+
+
+@app.get("/api/admin/runs")
+def api_admin_runs(
+    request: Request,
+    status: str = "",
+    task_id: str = "",
+    user_query: str = "",
+):
+    user = _require_api_user(request)
+    permissions.require_admin(user)
+    if status and status not in {"queued", "running", "waiting_input", "paused", "stopping", "completed", "failed", "stopped"}:
+        raise HTTPException(status_code=400, detail="Trạng thái lọc không hợp lệ.")
+    if task_id and task_id not in task_catalog():
+        raise HTTPException(status_code=400, detail="Task lọc không hợp lệ.")
+    data = run_manager.list_runs(status=status, task_id=task_id, user_query=user_query.strip()[:100])
+    data["runs"] = [_run_json(run) for run in data["runs"]]
+    return data
+
+
+@app.post("/api/admin/runs/{run_id}/{action}")
+def api_admin_control_run(request: Request, run_id: int, action: str):
+    user = _require_api_user(request)
+    permissions.require_admin(user)
+    _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
+    target_run = _run_access(user, run_id)
+    if action not in {"pause", "resume", "stop", "kill"}:
+        raise HTTPException(status_code=404, detail="Thao tác không tồn tại.")
+    try:
+        run = run_manager.control(run_id, action)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if action in {"stop", "kill"} and target_run["user_id"] != user["id"]:
+        notifications.notify(
+            [target_run["user_id"]], "admin_stopped_run",
+            f"Quản trị {user['acc']} đã dừng lượt #{run_id}",
+            "Quản trị đã yêu cầu dừng lượt chạy của bạn.",
+            f"/tasks/{target_run['task_id']}?run={run_id}", ("run", run_id),
+        )
+    return {"run": _run_json(run)}
+
+
+@app.websocket("/ws")
+async def websocket_run(websocket: WebSocket, run_id: int):
+    user = _session(websocket)
+    run = run_manager.get_run(run_id)
+    if not user or not run or (run["user_id"] != user["id"] and not user["is_admin"]):
+        await websocket.close(code=4403)
+        return
+    await websocket.accept()
+    subscriber_queue = asyncio.Queue(maxsize=250)
+    loop = asyncio.get_running_loop()
+    run_manager.subscribe(run_id, loop, subscriber_queue)
+    try:
+        await websocket.send_json({"type": "connected", "run_id": run_id})
+        while True:
+            try:
+                message = await asyncio.wait_for(subscriber_queue.get(), timeout=20)
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "heartbeat"})
+            else:
+                await websocket.send_json({"run_id": run_id, **message})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        run_manager.unsubscribe(run_id, subscriber_queue)
+
+
+@app.websocket("/ws/updates")
+async def websocket_updates(websocket: WebSocket):
+    user = _session(websocket)
+    if not user:
+        await websocket.close(code=4403)
+        return
+    await websocket.accept()
+    subscriber_queue = asyncio.Queue(maxsize=250)
+    run_manager.subscribe_user(user["id"], asyncio.get_running_loop(), subscriber_queue)
+    try:
+        await websocket.send_json({"type": "connected"})
+        while True:
+            try:
+                message = await asyncio.wait_for(subscriber_queue.get(), timeout=20)
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "heartbeat"})
+            else:
+                await websocket.send_json(message)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        run_manager.unsubscribe_user(user["id"], subscriber_queue)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_form(request: Request):
+    if _session(request):
+        return RedirectResponse("/", status_code=303)
+    return _render(request, "login.html", login_csrf=auth.login_page_token(), error="")
+
+
+@app.post("/login", response_class=HTMLResponse)
+def login(
+    request: Request,
+    acc: str = Form(...),
+    password: str = Form(...),
+    login_csrf: str = Form(...),
+):
+    if not auth.valid_login_page_token(login_csrf):
+        return _render(
+            request,
+            "login.html",
+            login_csrf=auth.login_page_token(),
+            error="Biểu mẫu đăng nhập đã hết hạn. Hãy thử lại.",
+        )
+    ip = request.client.host if request.client else "unknown"
+    user, error = auth.authenticate(acc, password, ip)
+    if error:
+        return _render(
+            request,
+            "login.html",
+            login_csrf=auth.login_page_token(),
+            error=error,
+        )
+
+    session_id, _csrf = auth.create_session(user["id"])
+    response = RedirectResponse("/", status_code=303)
+    response.set_cookie(
+        settings.COOKIE_NAME,
+        security.sign_session(session_id),
+        max_age=settings.SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@app.post("/logout")
+def logout(request: Request, csrf_token: str = Form(...)):
+    user = _require_login(request)
+    _require_csrf(user, csrf_token)
+    auth.delete_session(user["session_id"])
+    db.audit(user["id"], "logout", user["acc"])
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(settings.COOKIE_NAME, path="/", secure=True, httponly=True, samesite="lax")
+    return response
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(
+    request: Request,
+    notice: str = "",
+    error: str = "",
+    section: str = "users",
+    group_id: int | None = None,
+):
+    user = _require_login(request)
+    permissions.require_admin(user)
+    sections = {"users", "groups", "settings", "runs", "audit"}
+    section = section if section in sections else "users"
+    groups = permissions.list_groups()
+    selected_group = next(
+        (group for group in groups if group["id"] == group_id),
+        groups[0] if groups else None,
+    )
+    run_data = run_manager.list_runs()
+    admin_runs = [_run_json(run) for run in run_data["runs"]]
+    return _render(
+        request,
+        "admin.html",
+        csrf_token=user["csrf_token"],
+        bootstrap_admin=settings.BOOTSTRAP_ADMIN,
+        is_root_admin=user["acc"].casefold() == settings.BOOTSTRAP_ADMIN.casefold(),
+        users=permissions.list_users(),
+        groups=groups,
+        tasks=settings.TASK_CATALOG,
+        task_phases=settings.TASK_PHASES,
+        section=section,
+        selected_group=selected_group,
+        selected_group_id=selected_group["id"] if selected_group else None,
+        run_data=run_data,
+        admin_runs=admin_runs,
+        run_tasks=sorted(
+            {task_id: name for task_id, name, _menu in settings.TASK_CATALOG}.items()
+        ),
+        runtime_config={
+            "max_concurrent": config_store.system_config()["max_concurrent_runs"],
+            "hang_timeout_minutes": config_store.system_config()["run_hang_timeout_minutes"],
+        },
+        notice=ADMIN_NOTICES.get(notice, ""),
+        error=ADMIN_ERRORS.get(error, ""),
+    )
+
+
+@app.post("/admin/groups")
+def create_group(
+    request: Request,
+    name: str = Form(...),
+    description: str = Form(""),
+    csrf_token: str = Form(...),
+):
+    user = _require_login(request)
+    permissions.require_admin(user)
+    _require_csrf(user, csrf_token)
+    name = name.strip()
+    if not name or len(name) > 100 or len(description) > 500:
+        raise HTTPException(status_code=400, detail="Tên nhóm hoặc mô tả không hợp lệ.")
+    try:
+        with db.connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO groups(name, description, created_at) VALUES (?, ?, ?)",
+                (name, description.strip(), datetime.now(timezone.utc).isoformat()),
+            )
+            group_id = cursor.lastrowid
+            conn.executemany(
+                """INSERT INTO group_task_perms(group_id, task_id, can_use, can_edit_config)
+                   VALUES (?, ?, 0, 0)""",
+                ((group_id, task_id) for task_id, _, _ in settings.TASK_CATALOG),
+            )
+    except Exception as exc:
+        if "UNIQUE constraint failed" in str(exc):
+            raise HTTPException(status_code=409, detail="Tên nhóm đã tồn tại.") from exc
+        raise
+    db.audit(user["id"], "create_group", name)
+    return _admin_form_redirect("notice=group_created", section="groups", group_id=group_id)
+
+
+@app.post("/admin/users/{user_id}/groups")
+def update_membership(
+    request: Request,
+    user_id: int,
+    group_ids: list[int] = Form([]),
+    csrf_token: str = Form(...),
+):
+    admin = _require_login(request)
+    permissions.require_admin(admin)
+    _require_csrf(admin, csrf_token)
+    with db.connect() as conn:
+        target = conn.execute("SELECT id, acc, status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+        valid_groups = {
+            row["id"] for row in conn.execute("SELECT id FROM groups").fetchall()
+        }
+        requested = set(group_ids)
+        if not requested.issubset(valid_groups):
+            raise HTTPException(status_code=400, detail="Nhóm được chọn không hợp lệ.")
+        conn.execute("DELETE FROM group_members WHERE user_id = ?", (user_id,))
+        conn.executemany(
+            "INSERT INTO group_members(group_id, user_id) VALUES (?, ?)",
+            ((group_id, user_id) for group_id in requested),
+        )
+        group_names = [
+            row["name"] for row in conn.execute(
+                f"SELECT name FROM groups WHERE id IN ({','.join('?' for _ in requested)}) ORDER BY name",
+                tuple(requested),
+            ).fetchall()
+        ] if requested else []
+        if requested and target["status"] == "pending":
+            conn.execute("UPDATE users SET status = 'active' WHERE id = ?", (user_id,))
+    db.audit(admin["id"], "update_membership", target["acc"], f"Số nhóm: {len(set(group_ids))}")
+    if requested:
+        notifications.notify(
+            [user_id], "user_approved", "Bạn đã được cấp quyền PPC Web",
+            "Bạn đã được thêm vào nhóm " + ", ".join(group_names) + ".",
+            "/", ("user", user_id),
+        )
+    return _admin_form_redirect("notice=membership_updated")
+
+
+@app.post("/admin/users/{user_id}/status")
+def update_user_status(
+    request: Request,
+    user_id: int,
+    status: str = Form(...),
+    csrf_token: str = Form(...),
+):
+    admin = _require_login(request)
+    permissions.require_admin(admin)
+    _require_csrf(admin, csrf_token)
+    if status not in {"active", "locked"}:
+        raise HTTPException(status_code=400, detail="Trạng thái người dùng không hợp lệ.")
+    with db.connect() as conn:
+        target = conn.execute("SELECT id, acc, is_admin, status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+        if target["is_admin"] and status == "locked":
+            raise HTTPException(status_code=400, detail="Không thể khóa tài khoản quản trị.")
+        conn.execute("UPDATE users SET status = ? WHERE id = ?", (status, user_id))
+    db.audit(admin["id"], "update_user_status", target["acc"], status)
+    if target["status"] != status:
+        kind = "user_locked" if status == "locked" else "user_unlocked"
+        notifications.notify(
+            [user_id], kind,
+            "Tài khoản bị khóa" if status == "locked" else "Tài khoản đã được mở khóa",
+            "Liên hệ quản trị nếu bạn cần hỗ trợ.",
+            "/login" if status == "locked" else "/",
+            ("user", user_id),
+        )
+    return _admin_form_redirect("notice=user_locked" if status == "locked" else "notice=user_unlocked")
+
+
+@app.post("/admin/users/{user_id}/permissions")
+async def update_user_permissions(request: Request, user_id: int):
+    """Quyền RIÊNG của 1 người theo từng task: mỗi task 2 ô 'Dùng' / 'Sửa cấu hình' = group (theo nhóm) | 1 (cho) | 0 (chặn)"""
+    admin = _require_login(request)
+    permissions.require_admin(admin)
+    form = await request.form()
+    _require_csrf(admin, str(form.get("csrf_token") or ""))
+    with db.connect() as conn:
+        target = conn.execute("SELECT id, acc FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+        rows, changed = [], 0
+        for task_id, _name, _menu in settings.TASK_CATALOG:
+            values = []
+            for field in ("use", "edit"):
+                raw = str(form.get(f"{field}_{task_id}") or "group")
+                values.append(None if raw not in {"1", "0"} else int(raw))
+            if values == [None, None]:
+                continue
+            rows.append((user_id, task_id, values[0], values[1]))
+        before = conn.execute("SELECT COUNT(*) AS n FROM user_task_perms WHERE user_id = ?", (user_id,)).fetchone()["n"]
+        conn.execute("DELETE FROM user_task_perms WHERE user_id = ?", (user_id,))
+        conn.executemany(
+            "INSERT INTO user_task_perms(user_id, task_id, can_use, can_edit_config) VALUES (?, ?, ?, ?)", rows)
+        changed = len(rows)
+    db.audit(admin["id"], "update_user_permissions", target["acc"], f"{changed} task có quyền riêng (trước {before})")
+    notifications.notify(
+        [user_id], "permissions_changed", "Quyền task của bạn đã được cập nhật",
+        "Quản trị vừa đổi quyền riêng của bạn. Tải lại trang để thấy menu mới.", "/", ("user", user_id),
+    )
+    return _admin_form_redirect("notice=user_permissions_updated")
+
+
+@app.post("/admin/users/{user_id}/admin")
+def update_user_admin(request: Request, user_id: int, make_admin: str = Form(...), csrf_token: str = Form(...)):
+    """Đặt / bỏ quyền quản trị (quản trị: xem mọi task, mọi lượt chạy, sửa cấu hình hệ thống / mọi nhóm, cấp quyền)"""
+    admin = _require_login(request)
+    permissions.require_admin(admin)
+    _require_csrf(admin, csrf_token)
+    if admin["acc"].casefold() != settings.BOOTSTRAP_ADMIN.casefold():
+        # Chỉ quản trị gốc được đặt / bỏ quản trị; quản trị khác làm mọi việc quản trị còn lại
+        raise HTTPException(status_code=403, detail=f"Chỉ quản trị gốc ({settings.BOOTSTRAP_ADMIN}) được đặt / bỏ quản trị.")
+    want = make_admin == "1"
+    with db.connect() as conn:
+        target = conn.execute("SELECT id, acc, is_admin, status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+        if not want:
+            if target["id"] == admin["id"]:
+                raise HTTPException(status_code=400, detail="Không tự bỏ quyền quản trị của chính mình.")
+            if target["acc"].casefold() == settings.BOOTSTRAP_ADMIN.casefold():
+                raise HTTPException(status_code=400, detail=f"{target['acc']} là quản trị gốc của hệ thống, không bỏ được.")
+        if want and target["status"] != "active":
+            raise HTTPException(status_code=400, detail="Chỉ đặt quản trị cho tài khoản đang hoạt động.")
+        conn.execute("UPDATE users SET is_admin = ? WHERE id = ?", (int(want), user_id))
+    db.audit(admin["id"], "set_admin", target["acc"], "Đặt quản trị" if want else "Bỏ quản trị")
+    with db.connect() as conn:
+        root = conn.execute("SELECT id FROM users WHERE acc = ?", (settings.BOOTSTRAP_ADMIN,)).fetchone()
+    if root:
+        notifications.notify(
+            [root["id"]], "role_changed_audit",
+            f"{target['acc']} {'được đặt làm' if want else 'bị bỏ'} quản trị",
+            f"Thao tác bởi {admin['acc']}.", "/admin?section=users", ("user", user_id),
+        )
+    notifications.notify(
+        [user_id], "role_changed", "Bạn đã được đặt làm quản trị PPC Web" if want else "Bạn không còn là quản trị PPC Web",
+        "Tải lại trang để thấy thay đổi.", "/", ("user", user_id),
+    )
+    return _admin_form_redirect("notice=admin_set" if want else "notice=admin_unset")
+
+
+@app.post("/admin/users/{user_id}/reverify")
+def force_user_reverify(request: Request, user_id: int, csrf_token: str = Form(...)):
+    """Bắt xác minh lại CCS: đăng xuất người đó khỏi mọi trình duyệt; lần đăng nhập sau phải đúng mật khẩu CCS hiện tại
+    (dùng khi người đó đổi mật khẩu CCS, nghi lộ mật khẩu, hoặc các task CCS / Vala báo sai mật khẩu)"""
+    admin = _require_login(request)
+    permissions.require_admin(admin)
+    _require_csrf(admin, csrf_token)
+    with db.connect() as conn:
+        target = conn.execute("SELECT id, acc FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+        conn.execute("UPDATE users SET need_pwd_update = 1 WHERE id = ?", (user_id,))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    db.audit(admin["id"], "force_reverify", target["acc"], "Đăng xuất + bắt đăng nhập lại bằng mật khẩu CCS")
+    if user_id == admin["id"]:
+        return RedirectResponse("/login", status_code=303)
+    return _admin_form_redirect("notice=user_reverify")
+
+
+@app.post("/admin/groups/{group_id}/permissions")
+def update_group_permissions(
+    request: Request,
+    group_id: int,
+    use_task: list[str] = Form([]),
+    edit_task: list[str] = Form([]),
+    csrf_token: str = Form(...),
+):
+    admin = _require_login(request)
+    permissions.require_admin(admin)
+    _require_csrf(admin, csrf_token)
+    allowed = {task_id for task_id, _, _ in settings.TASK_CATALOG}
+    use_ids, edit_ids = set(use_task), set(edit_task)
+    if not use_ids.issubset(allowed) or not edit_ids.issubset(allowed):
+        raise HTTPException(status_code=400, detail="Quyền task không hợp lệ.")
+    with db.connect() as conn:
+        group = conn.execute("SELECT name FROM groups WHERE id = ?", (group_id,)).fetchone()
+        if not group:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhóm.")
+        for task_id, _, _ in settings.TASK_CATALOG:
+            conn.execute(
+                """UPDATE group_task_perms SET can_use = ?, can_edit_config = ?
+                   WHERE group_id = ? AND task_id = ?""",
+                (int(task_id in use_ids), int(task_id in use_ids and task_id in edit_ids), group_id, task_id),
+            )
+    db.audit(admin["id"], "update_group_permissions", group["name"], f"Số task được dùng: {len(use_ids)}")
+    return _admin_form_redirect("notice=permissions_saved", section="groups", group_id=group_id)
+
+
+def main():
+    settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        filename=settings.SERVER_LOG_PATH,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        encoding="utf-8",
+    )
+    db.initialize()
+    security.initialize()
+    security.ensure_tls_certificate()
+    log_config = copy.deepcopy(LOGGING_CONFIG)
+    log_config["handlers"]["file"] = {
+        "class": "logging.FileHandler",
+        "formatter": "default",
+        "filename": str(settings.SERVER_LOG_PATH),
+        "encoding": "utf-8",
+    }
+    log_config["loggers"]["uvicorn"]["handlers"] = ["file"]
+    log_config["loggers"]["uvicorn"]["propagate"] = False
+    log_config["loggers"]["uvicorn.error"]["handlers"] = []
+    log_config["loggers"]["uvicorn.error"]["propagate"] = True
+    log_config["loggers"]["uvicorn.access"]["handlers"] = ["file"]
+    log_config["loggers"]["uvicorn.access"]["propagate"] = False
+    uvicorn.run(
+        app,
+        host=settings.HOST,
+        port=settings.PORT,
+        ssl_certfile=str(settings.CERT_PATH),
+        ssl_keyfile=str(settings.KEY_PATH),
+        access_log=False,
+        log_config=log_config,
+    )
+
+
+if __name__ == "__main__":
+    main()

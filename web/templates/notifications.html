@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Thông báo · PPC Web{% endblock %}
+{% block content %}
+<section class="admin-panel notifications-page">
+  <div class="admin-panel-heading">
+    <div><h1>Thông báo</h1><p>{{ total }} mục · {{ unread }} chưa đọc</p></div>
+    <a class="button-link secondary-link" href="/">← Tổng quan</a>
+  </div>
+  <form class="notification-filter" method="get">
+    <label>Loại thông báo
+      <select name="kind">
+        <option value="">Tất cả</option>
+        {% for value, label in [
+          ('user_pending', 'Tài khoản chờ cấp quyền'), ('user_approved', 'Được cấp quyền'),
+          ('user_locked', 'Tài khoản bị khóa'), ('user_unlocked', 'Tài khoản được mở khóa'),
+          ('run_finished', 'Lượt hoàn tất'), ('run_failed', 'Lượt lỗi'), ('run_stopped', 'Lượt đã dừng'),
+          ('run_hung', 'Lượt nghi treo'), ('admin_stopped_run', 'Quản trị dừng lượt'),
+          ('config_changed_live', 'Cấu hình áp dụng trực tiếp')
+        ] %}
+        <option value="{{ value }}" {% if selected_kind == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="button-primary" type="submit">Lọc</button>
+  </form>
+  <div class="notification-list notification-full-list">
+    {% for item in notifications %}
+    <a class="notification-row{% if not item.read_at %} is-unread{% endif %}" href="{{ item.link or '/notifications' }}"
+       data-notification-read="{{ item.id }}">
+      <span class="notification-row-icon" aria-hidden="true">●</span>
+      <span class="notification-row-copy"><strong>{{ item.title }}</strong><span>{{ item.body }}</span><time>{{ item.created_at | vn_datetime }}</time></span>
+      {% if not item.read_at %}<span class="notification-unread-dot" aria-label="Chưa đọc">●</span>{% endif %}
+    </a>
+    {% else %}<p class="empty-state">Chưa có thông báo phù hợp.</p>{% endfor %}
+  </div>
+  <nav class="notification-pagination" aria-label="Phân trang thông báo">
+    {% if page > 1 %}<a class="button-link secondary-link" href="?kind={{ selected_kind }}&amp;page={{ page - 1 }}">← Mới hơn</a>{% endif %}
+    <span>Trang {{ page }} · {{ total }} thông báo</span>
+    {% if page * page_size < total %}<a class="button-link secondary-link" href="?kind={{ selected_kind }}&amp;page={{ page + 1 }}">Cũ hơn →</a>{% endif %}
+  </nav>
+</section>
+{% endblock %}

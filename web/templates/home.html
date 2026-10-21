@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}Tổng quan · PPC Web{% endblock %}
+{% block content %}
+{% if not tasks %}
+<section class="no-access-card">
+  <span class="no-access-icon"><svg class="icon"><use href="#icon-task"></use></svg></span>
+  <div>
+    <h1>Tài khoản chưa được cấp quyền</h1>
+    <p>Liên hệ quản trị để được thêm vào nhóm và cấp quyền sử dụng task.</p>
+  </div>
+  {% if user.is_admin %}<a class="button-primary" href="/admin">Mở Quản trị</a>{% endif %}
+</section>
+{% else %}
+<div class="dashboard-heading">
+  <div>
+    <p class="eyebrow">TỔNG QUAN</p>
+    <h1>Chào {{ user.display_name }}</h1>
+    <p class="dashboard-subtitle">
+      {{ groups | map(attribute='name') | join(', ') if groups else 'Chưa thuộc nhóm' }}
+      <span class="meta-separator">·</span>
+      <time data-today>Hôm nay</time>
+    </p>
+  </div>
+  <svg class="heading-decoration icon" aria-hidden="true"><use href="#icon-overview"></use></svg>
+</div>
+
+<section class="metric-grid" aria-label="Tình hình lượt chạy">
+  <a class="metric-card metric-link" href="#running-runs" data-metric-target="running-runs" title="Bấm để xem các lượt của bạn đang chạy / tạm dừng / xếp hàng (ngay bên dưới).">
+    <span class="metric-icon metric-blue"><svg class="icon"><use href="#icon-play"></use></svg></span>
+    <div><span class="metric-label">Đang chạy</span><strong class="metric-value" data-metric-running>{{ running_count }}</strong></div>
+  </a>
+  <button type="button" class="metric-card metric-link" data-metric-prompts title="Bấm để mở 🔔 và trả lời yêu cầu (vd nhập mã OTP Vala).">
+    <span class="metric-icon metric-amber"><svg class="icon"><use href="#icon-bell"></use></svg></span>
+    <div><span class="metric-label">Chờ bạn nhập</span><strong class="metric-value {% if waiting_count %}text-danger{% endif %}">{{ waiting_count|default(0) }}</strong></div>
+  </button>
+  <a class="metric-card metric-link" href="#done-today" data-metric-target="done-today" title="Bấm để xem danh sách lượt hoàn tất hôm nay, mở log / tải file.">
+    <span class="metric-icon metric-green"><svg class="icon"><use href="#icon-task"></use></svg></span>
+    <div><span class="metric-label">Xong hôm nay</span><strong class="metric-value">{{ completed_count }}</strong></div>
+  </a>
+  <a class="metric-card metric-link" href="#failed-today" data-metric-target="failed-today" title="Bấm để xem các lượt lỗi hôm nay và lý do lỗi.">
+    <span class="metric-icon metric-red"><svg class="icon"><use href="#icon-task"></use></svg></span>
+    <div><span class="metric-label">Lỗi hôm nay</span><strong class="metric-value {% if error_count|default(0) > 0 %}text-danger{% endif %}">{{ error_count|default(0) }}</strong></div>
+  </a>
+</section>
+
+{% for box_id, box_title, box_runs, box_empty in [
+     ("done-today", "Lượt hoàn tất hôm nay", done_runs|default([]), "Hôm nay chưa có lượt nào hoàn tất."),
+     ("failed-today", "Lượt lỗi hôm nay", failed_runs|default([]), "Hôm nay không có lượt nào lỗi.")] %}
+<details class="dashboard-section metric-details" id="{{ box_id }}">
+  <summary title="Bấm để mở / thu gọn">{{ box_title }} ({{ box_runs|length }})</summary>
+  {% if box_runs %}
+  <div class="run-list">
+    {% for run in box_runs %}
+    <article class="run-row">
+      <span class="status-light status-{{ run.status }}" title="{{ run.status_label }}"></span>
+      <div class="run-main">
+        <strong><a href="/tasks/{{ run.task_id }}?tab=history&amp;run={{ run.id }}" title="Mở lượt này để xem log và tải file kết quả.">#{{ run.id }} · {{ run.task_name }}</a></strong>
+        <span>{{ run.error or run.summary or run.params_summary }}</span>
+      </div>
+      <div class="run-progress"><span>{{ run.ended_at|vn_datetime if run.ended_at else "" }}</span></div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}<p class="muted-help">{{ box_empty }}</p>{% endif %}
+</details>
+{% endfor %}
+
+{% if pending_prompts|default([]) %}
+<section class="prompt-list" aria-label="Yêu cầu cần bạn xử lý">
+  {% for prompt in pending_prompts %}
+  <article class="prompt-card">
+    <span class="prompt-icon"><svg class="icon"><use href="#icon-bell"></use></svg></span>
+    <div class="prompt-copy">
+      <strong>{{ prompt.task_name }} cần {{ "mã OTP" if prompt.kind == "otp" else "chứng thư số" }}</strong>
+      <span>{{ prompt.message }} · Còn <time data-countdown="{{ prompt.expires_at }}">{{ prompt.remaining_text }}</time></span>
+    </div>
+    <a class="button-primary" href="#prompt-{{ prompt.id }}">{{ "Nhập mã" if prompt.kind == "otp" else "Tải lên" }}</a>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section class="dashboard-section" id="running-runs">
+  <div class="section-heading">
+    <div>
+      <h2>Lượt đang chạy</h2>
+      <p>Các lượt chạy và trạng thái của bạn</p>
+    </div>
+    <button type="button" class="help-button" data-help-topic="overview" title="Giải thích số liệu và thao tác trên Tổng quan">?</button>
+  </div>
+  {% if running_runs|default([]) %}
+  <div class="run-list">
+    {% for run in running_runs %}
+      <article class="run-row" data-live-run data-run-id="{{ run.id }}" data-run-status="{{ run.status }}">
+      <span class="status-light status-{{ 'suspected_hung' if run.suspected_hung else run.status }}" title="Trạng thái lượt này: {{ run.status_label }}{% if run.suspected_hung %}; có thể đã bị treo{% endif %}."></span>
+      <div class="run-main">
+          <strong><a href="/tasks/{{ run.task_id }}?run={{ run.id }}" title="Mở task và xem log trực tiếp của lượt này.">{{ run.task_name }}</a></strong>
+        <span>{{ run.params_summary }}</span>
+      </div>
+      <div class="run-progress">
+          <span>{{ run.status_label }}</span>
+          <span class="run-duration"><svg class="icon"><use href="#icon-clock"></use></svg><time data-run-started="{{ run.started_at or run.created_at }}" data-run-ended="{{ run.ended_at or '' }}">{{ run.elapsed }}</time></span>
+      </div>
+      <div class="run-actions">
+          {% if run.supports_pause and run.status in ['running', 'paused'] %}
+          <button class="icon-button" type="button" data-run-action="{{ 'resume' if run.status == 'paused' else 'pause' }}" data-run-id="{{ run.id }}" data-help-key="{{ 'run.resume' if run.status == 'paused' else 'run.pause' }}" title="{{ 'Tiếp tục lượt đang tạm dừng.' if run.status == 'paused' else 'Yêu cầu lượt tạm dừng tại điểm an toàn.' }}" aria-label="{{ 'Tiếp tục' if run.status == 'paused' else 'Tạm dừng' }}">
+            <svg class="icon"><use href="{{ '#icon-play' if run.status == 'paused' else '#icon-pause' }}"></use></svg>
+          </button>
+          {% endif %}
+          {% if run.status in ['queued', 'running', 'paused'] %}
+          <button class="icon-button action-stop" type="button" data-run-action="stop" data-run-id="{{ run.id }}" data-help-key="run.stop" title="Yêu cầu dừng lượt tại điểm an toàn." aria-label="Dừng hẳn">
+            <svg class="icon"><use href="#icon-stop"></use></svg>
+          </button>
+          {% endif %}
+        </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <span class="empty-icon"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+    <p>Chưa có lượt nào đang chạy</p>
+    <span>Các lượt chạy task sẽ xuất hiện tại đây.</span>
+  </div>
+  {% endif %}
+</section>
+
+<section class="dashboard-section quick-section">
+  <div class="section-heading">
+    <div>
+      <h2>Truy cập nhanh</h2>
+      <p>Các task được cấp quyền cho bạn</p>
+    </div>
+    <button type="button" class="help-button" data-help-topic="task" title="Cách mở task, chạy lượt và xem lịch sử">?</button>
+  </div>
+  <div class="quick-grid">
+    {% for category in tasks %}
+      {% for task in category.tasks %}
+      <a class="quick-card" id="quick-{{ task.id }}" href="/tasks/{{ task.id }}" title="Mở {{ task.name }} để nhập tham số, chạy hoặc xem lịch sử.">
+        <span class="quick-icon">
+          <svg class="icon"><use href="{% if category.name == 'Chứng thư số' %}#icon-certificate{% elif category.name == 'Báo cáo' %}#icon-report{% elif category.name == 'CCS' %}#icon-ccs{% elif category.name == 'Chấm log' %}#icon-audio{% elif category.name == 'Lịch trực' %}#icon-calendar{% else %}#icon-chat{% endif %}"></use></svg>
+        </span>
+        <div class="quick-card-copy">
+          <strong>{{ task.name }}</strong>
+          <span><svg class="icon"><use href="#icon-clock"></use></svg> {{ task.last_run }}</span>
+        </div>
+        {% if task.available %}<span class="status-light status-{{ task.status }}" title="Trạng thái task: {{ task.status }}."{% else %}<span class="phase-badge" title="Task này sẽ được triển khai ở đợt sau.">{% if task.phase == 1 %}Sắp có{% else %}Đợt {{ task.phase }}{% endif %}{% endif %}</span>
+      </a>
+      {% endfor %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block help %}Trang Tổng quan hiển thị lượt chạy, số lượt hoàn tất/lỗi hôm nay và các task đã được cấp. Chọn task ở menu trái hoặc lưới Truy cập nhanh để mở form và lịch sử.{% endblock %}

@@ -1,0 +1,1192 @@
+import os
+import re
+import sys
+import json
+import time
+import shutil
+import random
+import datetime
+import tempfile
+import base64
+import urllib.parse
+import requests
+from openpyxl import load_workbook, Workbook
+from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+from playwright.sync_api import sync_playwright
+
+def get_app_dir():
+    if getattr(sys, 'frozen', False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+CONFIG_FILE = os.path.join(get_app_dir(), "config.json")
+
+# Bảng giá ước tính theo biểu phí Google Gemini 3.5 / 1.5 Flash (USD / 1 triệu token)
+COST_INPUT_PER_M = 0.10     # $0.10 / 1M token input (bao gồm cả audio tokens)
+COST_OUTPUT_PER_M = 0.40    # $0.40 / 1M token output
+
+EXT_MAP = {
+    "AnhBTVd": "3028", "ThanhTTb": "7038", "GiangNTLb": "3018", "ThuyTRT": "3950",
+    "TuanTT": "3297", "VuNTe": "7123", "LongLQc": "3991", "DungNGTp": "3293",
+    "DiepLTd": "4160", "TaoDV": "3945", "AnhLVb": "7601", "PhuLV": "3953",
+    "HungNHH": "4263", "AnhNHv": "3785"
+}
+
+REV_EXT_MAP = {v: k for k, v in EXT_MAP.items()}
+
+# ==================== ĐỌC CẤU HÌNH ĐỘNG ====================
+def read_live_configs():
+    cfg_data = {}
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                cfg_data = json.load(f)
+        except Exception:
+            pass
+    return cfg_data
+
+# ==================== CƠ CHẾ NGẮT TIẾN TRÌNH / TẠM DỪNG HOÀN TOÀN ====================
+def interruptible_sleep(seconds: float, stop_event=None, pause_event=None):
+    """Nghỉ an toàn: Đang Pause mà nhận lệnh Stop thì ngắt ngay lập tức"""
+    end_time = time.time() + seconds
+    while time.time() < end_time:
+        if stop_event and stop_event.is_set():
+            raise InterruptedError("Tiến trình đã được yêu cầu dừng hẳn.")
+        while pause_event and not pause_event.is_set():
+            if stop_event and stop_event.is_set():
+                raise InterruptedError("Tiến trình đã được yêu cầu dừng hẳn.")
+            time.sleep(0.05)
+        time.sleep(0.05)
+
+def check_stop_signal(stop_event, pause_event=None, browser=None, context=None):
+    """Kiểm tra tín hiệu: Không bị treo khi đang Pause mà bấm Stop"""
+    while pause_event and not pause_event.is_set():
+        if stop_event and stop_event.is_set():
+            break
+        time.sleep(0.05)
+
+    if stop_event and stop_event.is_set():
+        if context:
+            try: context.close()
+            except Exception: pass
+        if browser:
+            try: browser.close()
+            except Exception: pass
+        raise InterruptedError("Tiến trình đã được yêu cầu dừng hẳn.")
+
+def normalize_phone_number(raw_phone: str) -> str:
+    unquoted = urllib.parse.unquote(raw_phone)
+    clean_p = unquoted.split("-")[0].strip()
+    clean_p = clean_p.replace("+84", "0").replace("%2B84", "0")
+    digits = re.sub(r"[^\d]", "", clean_p)
+
+    m = re.search(r"(0[235789]\d{8,9})", digits)
+    if m:
+        return m.group(1)
+
+    if digits.startswith("84") and len(digits) >= 11:
+        digits = "0" + digits[2:]
+
+    if len(digits) == 12 and (digits.startswith("010") or digits.startswith("980")):
+        digits = "0" + digits[3:]
+
+    return digits
+
+def parse_filename_info(filename: str):
+    base_name = os.path.splitext(filename)[0]
+    base_clean = base_name.split("-")[0]
+    parts = base_clean.split("_")
+
+    if len(parts) < 3:
+        return "Manual_Upload", "Không rõ", None
+
+    time_part = parts[0] + "_" + parts[1]
+    dt = None
+    try:
+        dt = datetime.datetime.strptime(time_part, "%Y%m%d_%H%M%S")
+    except Exception:
+        pass
+
+    part_a = parts[2]
+    part_b = parts[3] if len(parts) >= 4 else ""
+
+    acc = "Manual_Upload"
+    ext = ""
+    phone = "Không rõ"
+
+    if part_a in REV_EXT_MAP or (len(part_a) <= 4 and part_a.isdigit() and len(part_b) > 4):
+        ext = part_a
+        raw_phone = part_b
+    else:
+        raw_phone = part_a
+        ext = part_b
+
+    if ext in REV_EXT_MAP:
+        acc = REV_EXT_MAP[ext]
+    elif ext:
+        acc = f"Ext_{ext}"
+
+    if raw_phone:
+        phone = normalize_phone_number(raw_phone)
+
+    return acc, phone, dt
+
+def parse_keys_list(raw_keys_str: str) -> list:
+    if not raw_keys_str:
+        return []
+    parts = re.split(r"[,\n\r]+", raw_keys_str)
+    return [p.strip() for p in parts if p.strip()]
+
+def get_hours_for_shift(shift_name: str) -> list:
+    # Đã fix lỗi 5: Không quét thừa giờ 18 cho ca cả ngày
+    if "sáng" in shift_name.lower():
+        return [f"{h:02d}" for h in range(7, 12)]
+    elif "chiều" in shift_name.lower():
+        return [f"{h:02d}" for h in range(13, 17)]
+    elif "ngoài giờ" in shift_name.lower():
+        return [f"{h:02d}" for h in range(17, 23)]
+    return [f"{h:02d}" for h in range(7, 18)]
+
+def is_within_shift_time(dt: datetime.datetime, shift_name: str) -> bool:
+    if "sáng" in shift_name.lower():
+        if dt.hour < 7 or dt.hour >= 12:
+            return False
+        if dt.hour == 7 and dt.minute < 30:
+            return False
+        return True
+    elif "chiều" in shift_name.lower():
+        return 13 <= dt.hour < 17
+    elif "ngoài giờ" in shift_name.lower():
+        return dt.hour >= 17
+    else:
+        if dt.hour < 7 or dt.hour >= 18:
+            return False
+        if dt.hour == 7 and dt.minute < 30:
+            return False
+        return True
+
+def get_gemini_model_code(preferred_model: str) -> str:
+    pref = preferred_model.lower()
+    if "3.5 flash" in pref:
+        return "gemini-3.5-flash"
+    elif "1.5 pro" in pref:
+        return "gemini-1.5-pro-latest"
+    elif "1.5 flash" in pref:
+        return "gemini-1.5-flash-latest"
+    return "gemini-3.5-flash"
+
+def scan_voip_fast(context, target_year, target_month, target_day, shift, user_targets, stop_event, pause_event, log_cb):
+    year_str = f"{target_year:04d}"
+    month_str = f"{target_month:02d}"
+    hours_to_scan = get_hours_for_shift(shift)
+
+    target_phones_map = {}
+    for nv, data in user_targets.items():
+        raw_ph = data.get("phone", "").strip()
+        if raw_ph:
+            target_phones_map[nv] = normalize_phone_number(raw_ph)
+
+    if target_day is not None:
+        days_to_check = [target_day]
+    else:
+        month_url = f"https://voiprecord.bkav.com/{year_str}/{month_str}/"
+        try:
+            resp_m = context.request.get(month_url, timeout=10000)
+            html_m = resp_m.text()
+            found_days = []
+            for clean_l in re.findall(r'href="(\d{2})/"', html_m):
+                found_days.append(int(clean_l))
+            days_to_check = sorted(found_days) if found_days else list(range(1, 29))
+        except Exception:
+            days_to_check = list(range(1, 29))
+        random.shuffle(days_to_check)
+
+    matched = []
+    log_cb(f"[*] Bắt đầu quét nhanh danh sách cuộc gọi Tháng {month_str}/{year_str}...")
+
+    counts_by_acc = {nv: 0 for nv in user_targets}
+
+    for d in days_to_check:
+        check_stop_signal(stop_event, pause_event)
+        day_str = f"{d:02d}"
+
+        for hh in hours_to_scan:
+            check_stop_signal(stop_event, pause_event)
+            dir_url = f"https://voiprecord.bkav.com/{year_str}/{month_str}/{day_str}/{hh}/"
+            try:
+                resp_dir = context.request.get(dir_url, timeout=6000)
+                if resp_dir.status != 200:
+                    continue
+
+                html_dir = resp_dir.text()
+                wav_links = re.findall(r'href="([^"]+\.wav)"', html_dir)
+                for wav_rel in wav_links:
+                    filename = wav_rel.split("/")[-1]
+                    acc, phone, dt = parse_filename_info(filename)
+                    if acc in user_targets:
+                        if acc in target_phones_map:
+                            if phone != target_phones_map[acc]:
+                                continue
+
+                        if not dt:
+                            dt = datetime.datetime(target_year, target_month, d, int(hh), 0)
+                        if not is_within_shift_time(dt, shift):
+                            continue
+
+                        if counts_by_acc[acc] < 15:
+                            matched.append({
+                                "acc": acc, "phone": phone, "url": dir_url + filename, "call_time": dt, "filename": filename
+                            })
+                            counts_by_acc[acc] += 1
+            except Exception:
+                continue
+
+        # FIX LỖI 1: Điều kiện dừng quét chuẩn xác khi đã gom đủ chỉ tiêu
+        all_satisfied = True
+        for nv in user_targets:
+            req_cnt = user_targets[nv].get("count", 1)
+            min_needed = req_cnt if nv in target_phones_map else req_cnt * 3
+            if counts_by_acc[nv] < min_needed:
+                all_satisfied = False
+                break
+
+        if all_satisfied and len(matched) >= sum(user_targets[nv].get("count", 1) for nv in user_targets):
+            log_cb(f"[+] Đã gom đủ log thỏa mãn tiêu chí, dừng quét sớm ({len(matched)} logs).")
+            break
+
+    return matched
+
+def get_nkxl_from_ccs(page, phone: str, acc: str, call_time: datetime.datetime | None,
+                      log_cb=print, stop_event=None, pause_event=None) -> str:
+    if not phone or phone == "Không rõ" or len(phone) < 7:
+        return ""
+
+    check_stop_signal(stop_event, pause_event)
+    log_cb(f"[*] Tra cứu CCS cho SĐT: {phone} (Acc: {acc})...")
+    try:
+        page.get_by_role("link", name="Tìm kiếm", exact=True).click()
+        interruptible_sleep(0.6, stop_event, pause_event)
+
+        frame = page.frame_locator('iframe[name="pnlcontent"]')
+        btn_find_kh = frame.get_by_role("link", name="Tìm HSKH theo thông tin KH")
+        btn_find_kh.wait_for(timeout=5000)
+        btn_find_kh.click()
+        interruptible_sleep(0.4, stop_event, pause_event)
+
+        frame.get_by_role("radio", name="SĐT").check()
+        input_search = frame.get_by_role("textbox", name="Nhập thông tin cần tìm")
+        input_search.fill(phone)
+
+        frame.get_by_role("button", name="Tìm kiếm", exact=True).click()
+        interruptible_sleep(1.5, stop_event, pause_event)
+
+        tbl_result = frame.locator("table").filter(has_text="Họ tên").filter(has_text="Chức năng").last
+        if tbl_result.count() == 0:
+            log_cb(f"  [!] SĐT {phone} không có hồ sơ khách hàng nào trên CCS.")
+            return ""
+
+        data_rows = tbl_result.locator("tr").filter(has=frame.locator("td")).all()
+        total_profiles = len(data_rows)
+
+        if total_profiles == 0:
+            log_cb(f"  [!] Không tìm thấy hồ sơ nào cho SĐT {phone}.")
+            return ""
+
+        log_cb(f"  [+] Tìm thấy chính xác {total_profiles} hồ sơ khách hàng cho SĐT {phone}. Bắt đầu kiểm tra...")
+
+        # FIX LỖI 3: Cho phép khớp cả ngày gọi và ngày hôm sau (+1 ngày), hỗ trợ định dạng D/M/YYYY
+        valid_date_patterns = []
+        if call_time:
+            d1 = call_time.strftime("%d/%m/%Y")
+            d1_short = f"{call_time.day}/{call_time.month}/{call_time.year}"
+            next_day = call_time + datetime.timedelta(days=1)
+            d2 = next_day.strftime("%d/%m/%Y")
+            d2_short = f"{next_day.day}/{next_day.month}/{next_day.year}"
+            valid_date_patterns = [d1, d1_short, d2, d2_short]
+
+        matched_nkxl = ""
+
+        for idx in range(total_profiles):
+            check_stop_signal(stop_event, pause_event)
+
+            current_rows = tbl_result.locator("tr").filter(has=frame.locator("td")).all()
+            if idx >= len(current_rows):
+                break
+
+            row = current_rows[idx]
+            cols = row.locator("td").all()
+            if len(cols) < 8:
+                continue
+
+            customer_name = cols[0].inner_text().strip().replace("\n", " ")
+
+            btn_view = row.locator('img[src*="view.png"], img[alt*="Xem chi tiết HSKH"], [data-content*="Xem chi tiết HSKH"]').first
+            if btn_view.count() == 0:
+                btn_view = cols[7].locator("a").first
+            if btn_view.count() == 0:
+                continue
+
+            page_detail = None
+            try:
+                with page.expect_popup(timeout=8000) as popup_info:
+                    btn_view.click()
+                page_detail = popup_info.value
+                page_detail.wait_for_load_state("domcontentloaded")
+                interruptible_sleep(1.0, stop_event, pause_event)
+
+                page_detail.wait_for_selector("table", timeout=4000)
+                history_rows = page_detail.locator("table tr").all()
+
+                for hr in history_rows:
+                    h_cols = hr.locator("td").all()
+                    if len(h_cols) >= 4:
+                        u_name = h_cols[1].inner_text().strip()
+                        u_time = h_cols[2].inner_text().strip()
+                        u_content = h_cols[3].inner_text().strip()
+
+                        # FIX LỖI 4: Task 7.1 (Manual) kiểm tra chặt chẽ, không tự gán True bừa bãi
+                        user_matched = False
+                        if acc and not acc.startswith("Manual") and not acc.startswith("Ext_"):
+                            user_matched = (acc.lower() in u_name.lower()) or (acc.lower() in u_content.lower())
+                        else:
+                            # Nếu là file ngoài, ưu tiên dòng có nội dung xử lý thực tế
+                            user_matched = len(u_content) > 10
+
+                        time_matched = False
+                        if valid_date_patterns:
+                            time_matched = any(dp in u_time for dp in valid_date_patterns)
+                        else:
+                            time_matched = True
+
+                        if user_matched and time_matched:
+                            matched_nkxl = u_content
+                            log_cb(f"  [✔] Khớp đúng NKXL tại hồ sơ: {customer_name} (Thời gian ghi log: {u_time})")
+                            break
+            except Exception as e_pop:
+                log_cb(f"  [!] Kiểm tra popup [{customer_name}]: {e_pop}")
+            finally:
+                if page_detail:
+                    try: page_detail.close()
+                    except Exception: pass
+
+            if matched_nkxl:
+                break
+
+        if matched_nkxl:
+            log_cb(f"  [+] ĐÃ LẤY ĐƯỢC ĐÚNG NKXL TRÊN CCS ({len(matched_nkxl)} ký tự):")
+            log_cb("  ┌" + "─" * 68)
+            for line in matched_nkxl.strip().splitlines():
+                log_cb(f"  │ {line}")
+            log_cb("  └" + "─" * 68)
+        else:
+            log_cb(f"  [!] Đã duyệt cả {total_profiles} hồ sơ nhưng KHÔNG CÓ NKXL phù hợp trên CCS.")
+
+        return matched_nkxl
+
+    except InterruptedError:
+        raise
+    except Exception as e:
+        log_cb(f"  [-] Lỗi tra cứu SĐT {phone} trên CCS: {e}")
+        return ""
+
+def build_advanced_system_prompt(nkxl_content: str) -> str:
+    return f"""
+Bạn là Chuyên gia Kiểm soát Chất lượng Dịch vụ (Senior QA Auditor) tại Trung tâm Chăm sóc & Hỗ trợ Kỹ thuật Khách hàng Bkav.
+Dưới đây là file ghi âm cuộc gọi (audio) đính kèm và văn bản Nhật ký xử lý (NKXL) nhân viên nhập trên hệ thống CCS:
+
+NỘI DUNG NKXL NHÂN VIÊN GHI TRÊN CCS:
+\"\"\"
+{nkxl_content if nkxl_content else "[Trống / Không tìm thấy NKXL trên CCS]"}
+\"\"\"
+
+HÃY NGHE FILE ÂM THANH VÀ ĐÁNH GIÁ ĐẶC BIỆT CHI TIẾT THEO 5 KHỐI DƯỚI ĐÂY:
+
+---PHẦN 0: BÓC BĂNG HỘI THOẠI (TRANSCRIPT CHI TIẾT)---
+• NV: [Câu nói của nhân viên]
+• KH: [Câu nói của khách hàng]
+• NV: ...
+
+---PHẦN 1: ĐÁNH GIÁ THÁI ĐỘ, TÂM LÝ & CẢM XÚC PHỤC VỤ (SENTIMENT & ATTITUDE AUDIT)---
+- Mức độ nhiệt tình & Năng lượng giọng nói: [NHIỆT TÌNH / BÌNH THƯỜNG / UỂ OẢI, THỜ Ơ]
+- Sự kiên nhẫn & Kiềm chế cảm xúc: [TỐT / TRUNG BÌNH / CÁU GẮT, THIẾU KIÊN NHẪN]
+- Hiện tượng bỏ rơi khách hàng (Dead Air): [KHÔNG CÓ / CÓ]
+- Kỹ năng đồng cảm & Xoa dịu (De-escalation): [TỐT / CHƯA TỐT / KHÔNG PHÁT SINH]
+- CẢNH BÁO VI PHẠM THÁI ĐỘ: [KHÔNG VI PHẠM hoặc PHÁT HIỆN VI PHẠM] (Nếu có, trích dẫn rõ câu nói hoặc đoạn âm thanh làm bằng chứng)
+
+---PHẦN 2: QUY CHUẨN GIAO TIẾP TỔNG ĐÀI---
+- Lời chào/Kết thúc: [ĐẠT hoặc KHÔNG ĐẠT]
+- Kịch bản remote bảo mật dữ liệu: [ĐẠT hoặc KHÔNG ĐẠT hoặc KHÔNG PHÁT SINH]
+- Chốt vấn đề & Cung cấp dịch vụ: [ĐẠT hoặc KHÔNG ĐẠT]
+
+---PHẦN 3: ĐÁNH GIÁ NĂNG LỰC CHUYÊN MÔN DỊCH VỤ SỐ BKAV---
+• Dịch vụ phát sinh: [CKS / IVAN / TVAN / Hóa đơn điện tử (eHoadon) / Hợp đồng điện tử (eContract) / Khác]
+• Đánh giá kỹ thuật chuyên sâu: (Chẩn đoán lỗi Token, driver, cổng thuế/BHXH, hóa đơn sai sót, eContract)
+• Tính chuẩn xác của PAXL: [XUẤT SẮC / ĐẠT / CẦN CẢI THIỆN]
+
+---PHẦN 4: ĐỐI SOÁT NHẬP NHẬT KÝ XỬ LÝ (NKXL) TRÊN CCS---
+- Độ đầy đủ thông tin: [ĐẠT hoặc KHÔNG ĐẠT]
+- Tính trung thực so với thực tế cuộc gọi: [Đúng 100% / Ghi thiếu chi tiết / Khác hoàn toàn cuộc gọi / Không có NKXL]
+
+---PHẦN 5: ĐIỂM SỐ & KẾT LUẬN TỔNG THỂ---
+- Điểm đánh giá: [X/100 điểm]
+- Xếp loại: [XUẤT SẮC / ĐẠT / CẦN CẢI THIỆN / KHÔNG ĐẠT - VI PHẠM THÁI ĐỘ]
+- Kết luận chung: [Tóm lược ngắn gọn 1-2 câu]
+"""
+
+def call_single_gemini(api_key: str, model_code: str, audio_b64: str, prompt: str) -> tuple[str, dict]:
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_code}:generateContent"
+    headers = {"Content-Type": "application/json", "X-goog-api-key": api_key.strip()}
+    payload = {
+        "contents": [{"parts": [{"inlineData": {"mimeType": "audio/wav", "data": audio_b64}}, {"text": prompt}]}]
+    }
+    resp = requests.post(endpoint, headers=headers, json=payload, timeout=65)
+    if resp.status_code == 200:
+        data = resp.json()
+        text_res = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        usage_meta = data.get("usageMetadata", {})
+        return text_res, usage_meta
+    raise RuntimeError(f"HTTP_{resp.status_code}: {resp.text[:140]}")
+
+def call_single_openai(api_key: str, audio_b64: str, prompt: str) -> tuple[str, dict]:
+    headers = {"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"}
+    payload = {
+        "model": "gpt-4o-audio-preview", "modalities": ["text"],
+        "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "input_audio", "input_audio": {"data": audio_b64, "format": "wav"}}]}]
+    }
+    resp = requests.post("https://api.openai.com/v1/chat/completions", headers=headers, json=payload, timeout=65)
+    if resp.status_code == 200:
+        data = resp.json()
+        text_res = data["choices"][0]["message"]["content"].strip()
+        usage = data.get("usage", {})
+        usage_meta = {
+            "promptTokenCount": usage.get("prompt_tokens", 0),
+            "candidatesTokenCount": usage.get("completion_tokens", 0),
+            "totalTokenCount": usage.get("total_tokens", 0)
+        }
+        return text_res, usage_meta
+    raise RuntimeError(f"HTTP_{resp.status_code}: {resp.text[:140]}")
+
+def ai_evaluate_call_and_nkxl(raw_gemini_keys: str, raw_openai_keys: str, preferred_model: str,
+                              wav_path: str, nkxl_content: str, log_cb=print, stop_event=None, pause_event=None):
+    check_stop_signal(stop_event, pause_event)
+
+    file_size_kb = os.path.getsize(wav_path) / 1024
+    log_cb(f"[*] Đang nạp audio ({file_size_kb:.1f} KB) vào hệ thống AI phân tích...")
+
+    with open(wav_path, "rb") as f:
+        audio_b64 = base64.b64encode(f.read()).decode("utf-8")
+
+    prompt = build_advanced_system_prompt(nkxl_content)
+    gemini_keys = parse_keys_list(raw_gemini_keys)
+    openai_keys = parse_keys_list(raw_openai_keys)
+
+    if not gemini_keys and not openai_keys:
+        raise ValueError("Chưa cấu hình bất kỳ API Key nào trong Cài Đặt Chung!")
+
+    is_openai_preferred = "gpt-4o" in preferred_model.lower() or "openai" in preferred_model.lower()
+    gemini_model_code = get_gemini_model_code(preferred_model)
+
+    full_text = None
+    last_usage_meta = {}
+    wait_schedule = [25, 45, 65]
+    total_attempts = len(wait_schedule) + 1
+
+    for attempt in range(1, total_attempts + 1):
+        check_stop_signal(stop_event, pause_event)
+
+        all_keys_rate_limited = True
+        had_server_error = False
+
+        if is_openai_preferred and openai_keys:
+            for o_idx, o_key in enumerate(openai_keys, start=1):
+                check_stop_signal(stop_event, pause_event)
+                try:
+                    log_cb(f"  -> Gửi AI phân tích: Model GPT-4o Audio Preview (Key #{o_idx})...")
+                    full_text, last_usage_meta = call_single_openai(o_key, audio_b64, prompt)
+                    if full_text:
+                        log_cb("  [✔] OpenAI GPT-4o Audio đã phân tích thành công!")
+                        all_keys_rate_limited = False
+                        break
+                except Exception as ex_o:
+                    err_o = str(ex_o)
+                    log_cb(f"  [!] OpenAI Key #{o_idx} lỗi: {err_o[:100]}")
+                    if "HTTP_429" not in err_o:
+                        all_keys_rate_limited = False
+
+            if full_text:
+                break
+
+            if gemini_keys and not full_text:
+                for k_idx, api_k in enumerate(gemini_keys, start=1):
+                    check_stop_signal(stop_event, pause_event)
+                    try:
+                        log_cb(f"  -> Gửi AI phân tích: Model {gemini_model_code} (Key #{k_idx})...")
+                        full_text, last_usage_meta = call_single_gemini(api_k, gemini_model_code, audio_b64, prompt)
+                        if full_text:
+                            log_cb(f"  [✔] Google Gemini ({gemini_model_code}) đã phân tích thành công!")
+                            all_keys_rate_limited = False
+                            break
+                    except Exception as ex:
+                        err_g = str(ex)
+                        log_cb(f"  [!] Gemini Key #{k_idx} lỗi: {err_g[:100]}")
+                        if "HTTP_429" not in err_g:
+                            all_keys_rate_limited = False
+                if full_text:
+                    break
+
+        else:
+            for k_idx, api_k in enumerate(gemini_keys, start=1):
+                check_stop_signal(stop_event, pause_event)
+
+                log_cb(f"  -> Gửi AI phân tích: Model {gemini_model_code} (Key #{k_idx})...")
+                try:
+                    full_text, last_usage_meta = call_single_gemini(api_k, gemini_model_code, audio_b64, prompt)
+                    if full_text:
+                        log_cb(f"  [✔] Google Gemini ({gemini_model_code}) đã phân tích thành công!")
+                        all_keys_rate_limited = False
+                        break
+                except Exception as ex:
+                    err_msg = str(ex)
+                    if "HTTP_429" in err_msg:
+                        log_cb(f"  [!] Key #{k_idx} gặp lỗi HTTP 429 (Rate Limit / Quá hạn mức). Đang đổi key tiếp theo...")
+                    elif "HTTP_503" in err_msg or "HTTP_500" in err_msg:
+                        had_server_error = True
+                        all_keys_rate_limited = False
+                        code_err = "503" if "503" in err_msg else "500"
+                        log_cb(f"  [!] Cụm server Google {gemini_model_code} báo lỗi HTTP {code_err} (Server quá tải). Chờ 15s...")
+                        remain_503 = 15
+                        while remain_503 > 0:
+                            check_stop_signal(stop_event, pause_event)
+                            step = min(5, remain_503)
+                            interruptible_sleep(step, stop_event, pause_event)
+                            remain_503 -= step
+                            if remain_503 > 0:
+                                log_cb(f"    ... Chờ máy chủ: còn {remain_503}s ...")
+                    else:
+                        log_cb(f"  [!] Lỗi API Key #{k_idx}: {err_msg[:100]}")
+                        all_keys_rate_limited = False
+
+            if full_text:
+                break
+
+            # ĐÃ XÓA SẠCH 2.0-FLASH: Fallback sang gemini-1.5-flash-latest
+            if had_server_error and not full_text:
+                fallback_model = "gemini-1.5-flash-latest" if gemini_model_code != "gemini-1.5-flash-latest" else "gemini-1.5-pro-latest"
+                log_cb(f"  [⚡] {gemini_model_code} tạm thời gián đoạn. Tự động fallback sang {fallback_model}...")
+                for k_idx, api_k in enumerate(gemini_keys, start=1):
+                    check_stop_signal(stop_event, pause_event)
+                    try:
+                        log_cb(f"  -> Gửi AI phân tích: Model {fallback_model} (Key #{k_idx})...")
+                        full_text, last_usage_meta = call_single_gemini(api_k, fallback_model, audio_b64, prompt)
+                        if full_text:
+                            log_cb(f"  [✔] Google Gemini ({fallback_model}) đã phân tích thành công!")
+                            all_keys_rate_limited = False
+                            break
+                    except Exception as ex_sub:
+                        log_cb(f"  [!] Key #{k_idx} fallback lỗi: {str(ex_sub)[:80]}")
+
+            if full_text:
+                break
+
+            if openai_keys and not full_text:
+                for o_idx, o_key in enumerate(openai_keys, start=1):
+                    check_stop_signal(stop_event, pause_event)
+                    try:
+                        log_cb(f"  -> Gửi AI phân tích: Model GPT-4o Audio Preview (Key #{o_idx})...")
+                        full_text, last_usage_meta = call_single_openai(o_key, audio_b64, prompt)
+                        if full_text:
+                            log_cb("  [✔] OpenAI GPT-4o Audio đã phân tích thành công!")
+                            all_keys_rate_limited = False
+                            break
+                    except Exception as ex_o:
+                        err_o = str(ex_o)
+                        log_cb(f"  [!] OpenAI lỗi: {err_o[:90]}")
+                        all_keys_rate_limited = False
+
+            if full_text:
+                break
+
+        if all_keys_rate_limited and attempt <= len(wait_schedule):
+            wait_sec = wait_schedule[attempt - 1]
+            log_cb(f"\n  [⏳] TẤT CẢ KEYS ĐỀU CHẠM RATE LIMIT (429): Tạm nghỉ {wait_sec} giây trước khi gửi lại...")
+            remain = wait_sec
+            while remain > 0:
+                check_stop_signal(stop_event, pause_event)
+                step = min(5, remain)
+                interruptible_sleep(step, stop_event, pause_event)
+                remain -= step
+                if remain > 0:
+                    log_cb(f"    ... Đang hồi phục hạn mức AI: Còn {remain}s ...")
+
+            log_cb(f"  [▶] Hết thời gian chờ ({wait_sec}s). Gửi lại lượt {attempt + 1}/{total_attempts}...\n")
+        elif not all_keys_rate_limited and not had_server_error:
+            break
+
+    if not full_text:
+        raise RuntimeError("Cả hệ thống AI (Gemini và OpenAI) đều không thể phản hồi cuộc gọi này sau các lượt retry.")
+
+    p_tokens = last_usage_meta.get("promptTokenCount", 0)
+    c_tokens = last_usage_meta.get("candidatesTokenCount", 0)
+    t_tokens = last_usage_meta.get("totalTokenCount", p_tokens + c_tokens)
+    req_cost = (p_tokens * COST_INPUT_PER_M + c_tokens * COST_OUTPUT_PER_M) / 1_000_000
+
+    log_cb(f"  📊 [Tokens Usage] Input: {p_tokens:,} | Output: {c_tokens:,} | Total: {t_tokens:,} | Chi phí ước tính: ${req_cost:.6f} USD")
+
+    transcript = ""
+    sentiment_review = ""
+    comm_review = ""
+    tech_eval = ""
+    nkxl_review = ""
+    overall_evaluation = ""
+
+    # FIX LỖI 2: Dùng Regex Pattern linh hoạt, không sợ AI sinh Markdown (###, **) hay lệch gạch ngang
+    try:
+        def extract_section(text, sec_num, next_sec_num=None):
+            pattern = rf"(?:---|\#{1,3}|\*\*)*\s*PHẦN\s*{sec_num}:.*?(?:---|\#{1,3}|\*\*)*\n(.*?)(?=(?:---|\#{1,3}|\*\*)*\s*PHẦN\s*{next_sec_num}:|$)" if next_sec_num is not None else rf"(?:---|\#{1,3}|\*\*)*\s*PHẦN\s*{sec_num}:.*?(?:---|\#{1,3}|\*\*)*\n(.*)"
+            m = re.search(pattern, text, re.DOTALL | re.IGNORECASE)
+            return m.group(1).strip() if m else ""
+
+        transcript = extract_section(full_text, 0, 1)
+        sentiment_review = extract_section(full_text, 1, 2)
+        comm_review = extract_section(full_text, 2, 3)
+        tech_eval = extract_section(full_text, 3, 4)
+        nkxl_review = extract_section(full_text, 4, 5)
+        overall_evaluation = extract_section(full_text, 5, None)
+
+        if not sentiment_review and not transcript:
+            sentiment_review = full_text
+    except Exception:
+        sentiment_review = full_text
+
+    combined_attitude_log = ""
+    if sentiment_review:
+        combined_attitude_log += f"【THÁI ĐỘ & CẢM XÚC PHỤC VỤ】:\n{sentiment_review}\n\n"
+    if comm_review:
+        combined_attitude_log += f"【QUY CHUẨN GIAO TIẾP】:\n{comm_review}"
+    if not combined_attitude_log:
+        combined_attitude_log = full_text
+
+    log_cb("\n  ╔" + "═" * 72)
+    if transcript:
+        log_cb("  ║ 🎙️ [AI BÓC BĂNG HỘI THOẠI CUỘC GỌI]:")
+        for line in transcript.splitlines():
+            if line.strip():
+                log_cb(f"  ║   {line.strip()}")
+        log_cb("  ║" + " " * 72)
+
+    if sentiment_review:
+        log_cb("  ║ 🎭 [ĐÁNH GIÁ THÁI ĐỘ, CẢM XÚC & NĂNG LƯỢNG PHỤC VỤ (CỘT D)]:")
+        for line in sentiment_review.splitlines():
+            if line.strip():
+                log_cb(f"  ║   {line.strip()}")
+        log_cb("  ║" + " " * 72)
+
+    if comm_review:
+        log_cb("  ║ 📋 [QUY CHUẨN TỔNG ĐÀI & REMOTE (CỘT D)]:")
+        for line in comm_review.splitlines():
+            if line.strip():
+                log_cb(f"  ║   {line.strip()}")
+        log_cb("  ║" + " " * 72)
+
+    if tech_eval:
+        log_cb("  ║ 🛠️ [CHUYÊN MÔN KỸ THUẬT 5 DỊCH VỤ SỐ BKAV (CỘT E)]:")
+        for line in tech_eval.splitlines():
+            if line.strip():
+                log_cb(f"  ║   {line.strip()}")
+        log_cb("  ║" + " " * 72)
+
+    if nkxl_review:
+        log_cb("  ║ 🔍 [ĐỐI SOÁT NHẬP NKXL TRÊN CCS (CỘT G)]:")
+        for line in nkxl_review.splitlines():
+            if line.strip():
+                log_cb(f"  ║   {line.strip()}")
+        log_cb("  ║" + " " * 72)
+
+    if overall_evaluation:
+        log_cb("  ║ 🏆 [ĐIỂM SỐ & ĐÁNH GIÁ CHẤT LƯỢNG HỖ TRỢ (CỘT H)]:")
+        for line in overall_evaluation.splitlines():
+            if line.strip():
+                log_cb(f"  ║   {line.strip()}")
+    log_cb("  ╚" + "═" * 72 + "\n")
+
+    usage_summary = {
+        "p_tokens": p_tokens,
+        "c_tokens": c_tokens,
+        "t_tokens": t_tokens,
+        "cost": req_cost
+    }
+
+    return transcript, combined_attitude_log, tech_eval, nkxl_review, overall_evaluation, usage_summary
+
+def export_to_excel(results, out_prefix="Ra_soat_Log_NKXL", target_filepath=None, log_cb=print):
+    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+    if target_filepath is None:
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_filename = f"{out_prefix}_{timestamp}.xlsx"
+        out_path = os.path.join(desktop, out_filename)
+    else:
+        out_path = target_filepath
+        out_filename = os.path.basename(out_path)
+
+    template_path = os.path.join(get_app_dir(), "template", "Rà soát Log, NKXL.xlsx")
+    wb = None
+
+    if os.path.exists(template_path):
+        try:
+            wb = load_workbook(template_path)
+            ws = wb.active
+            while ws.max_row > 1:
+                ws.delete_rows(2)
+        except Exception:
+            wb = None
+
+    if wb is None:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Rà soát Log, NKXL"
+
+    headers = [
+        "Acc", "Link Log / Tên file", "Bóc băng hội thoại (Transcript)",
+        "Thái độ cảm xúc & Quy chuẩn giao tiếp", "Chuyên môn dịch vụ (CKS/IVAN/TVAN/eHD/eContract)",
+        "NKXL", "Nhận xét nhập NKXL", "Điểm số & Đánh giá tổng thể (AI)"
+    ]
+    header_fill = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
+    header_font = Font(name="Arial", size=11, bold=True, color="000000")
+
+    for col_idx, h_text in enumerate(headers, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=h_text)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    border_thin = Border(
+        left=Side(style='thin', color='000000'), right=Side(style='thin', color='000000'),
+        top=Side(style='thin', color='000000'), bottom=Side(style='thin', color='000000')
+    )
+
+    start_row = 2
+    for item in results:
+        cell_acc = ws.cell(row=start_row, column=1, value=item["acc"])
+        cell_acc.alignment = Alignment(horizontal="center", vertical="center")
+        cell_acc.font = Font(name="Times New Roman", size=11)
+
+        cell_link = ws.cell(row=start_row, column=2, value=item["url"])
+        if item["url"].startswith("http"):
+            cell_link.hyperlink = item["url"]
+            cell_link.font = Font(name="Times New Roman", size=11, color="0563C1", underline="single")
+        else:
+            cell_link.font = Font(name="Times New Roman", size=11)
+        cell_link.alignment = Alignment(vertical="center", wrap_text=True)
+
+        cell_transcript = ws.cell(row=start_row, column=3, value=item.get("transcript", ""))
+        cell_transcript.alignment = Alignment(vertical="top", wrap_text=True)
+        cell_transcript.font = Font(name="Times New Roman", size=10)
+
+        cell_log_cmt = ws.cell(row=start_row, column=4, value=item.get("log_review", ""))
+        cell_log_cmt.alignment = Alignment(vertical="top", wrap_text=True)
+        cell_log_cmt.font = Font(name="Times New Roman", size=11)
+
+        cell_tech = ws.cell(row=start_row, column=5, value=item.get("tech_eval", ""))
+        cell_tech.alignment = Alignment(vertical="top", wrap_text=True)
+        cell_tech.font = Font(name="Times New Roman", size=11)
+
+        cell_nkxl = ws.cell(row=start_row, column=6, value=item.get("nkxl", ""))
+        cell_nkxl.alignment = Alignment(vertical="top", wrap_text=True)
+        cell_nkxl.font = Font(name="Times New Roman", size=11)
+
+        cell_nkxl_cmt = ws.cell(row=start_row, column=7, value=item.get("nkxl_review", ""))
+        cell_nkxl_cmt.alignment = Alignment(vertical="top", wrap_text=True)
+        cell_nkxl_cmt.font = Font(name="Times New Roman", size=11)
+
+        cell_eval = ws.cell(row=start_row, column=8, value=item.get("overall_evaluation", ""))
+        cell_eval.alignment = Alignment(vertical="top", wrap_text=True)
+        cell_eval.font = Font(name="Times New Roman", size=11)
+
+        for c in range(1, 9):
+            ws.cell(row=start_row, column=c).border = border_thin
+
+        start_row += 1
+
+    col_widths = {1: 14, 2: 36, 3: 50, 4: 42, 5: 45, 6: 42, 7: 38, 8: 46}
+    for col_idx, width in col_widths.items():
+        col_letter = ws.cell(row=1, column=col_idx).column_letter
+        ws.column_dimensions[col_letter].width = width
+
+    try:
+        wb.save(out_path)
+    except Exception as e_save:
+        log_cb(f"  [!] Lưu đệm Excel lỗi: {e_save}")
+    return out_path
+
+# ==================== TIẾN TRÌNH TASK 7.1 (IMPORT .WAV THỦ CÔNG) ====================
+def run_ra_soat_log_manual(wav_files: list, ccs_user: str = "", ccs_pass: str = "",
+                           gemini_api_key: str = "", openai_api_key: str = "",
+                           ai_model_name: str = "Gemini 3.5 Flash (Google - Mới nhất)",
+                           log_callback=print, stop_event=None, pause_event=None):
+    log_callback("================ BẮT ĐẦU TASK 7.1: ĐÁNH GIÁ LOG GHI ÂM TỰ CHỌN (.WAV) ================")
+    log_callback(f"[*] Số lượng file đã nạp: {len(wav_files)}")
+    log_callback(f"[*] Mô hình AI ưu tiên: {ai_model_name}")
+
+    results = []
+    need_ccs = bool(ccs_user and ccs_pass)
+    page = None
+    browser = None
+    context = None
+
+    total_logs_processed = 0
+    sum_input_tokens = 0
+    sum_output_tokens = 0
+    sum_cost_usd = 0.0
+
+    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    target_excel_file = os.path.join(desktop, f"Ra_soat_Log_Manual_{timestamp}.xlsx")
+
+    try:
+        if need_ccs:
+            try:
+                check_stop_signal(stop_event, pause_event)
+                log_callback("[*] Khởi động trình duyệt để hỗ trợ tra cứu CCS nếu phát hiện SĐT...")
+                p = sync_playwright().start()
+                browser = p.chromium.launch(
+                    channel="chrome", headless=False,
+                    args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"]
+                )
+                context = browser.new_context(
+                    http_credentials={"username": ccs_user, "password": ccs_pass},
+                    ignore_https_errors=True
+                )
+                page = context.new_page()
+                page.goto("https://ccs3.bkav.com/", timeout=30000, wait_until="domcontentloaded")
+                page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user)
+                page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
+                page.get_by_role("button", name="Đăng nhập").click()
+                interruptible_sleep(2.0, stop_event, pause_event)
+                log_callback("[+] Đã kết nối sẵn sàng hệ thống CCS3.")
+            except InterruptedError:
+                raise
+            except Exception as e_ccs:
+                log_callback(f"[!] Không thể đăng nhập trước CCS: {e_ccs}. Sẽ thực hiện đánh giá độc lập.")
+
+        for idx, fpath in enumerate(wav_files, 1):
+            check_stop_signal(stop_event, pause_event, browser, context)
+
+            live_cfg = read_live_configs()
+            gemini_api_key = live_cfg.get("gemini_api_key", gemini_api_key)
+            openai_api_key = live_cfg.get("openai_api_key", openai_api_key)
+            ai_model_name = live_cfg.get("ai_model", ai_model_name)
+
+            fname = os.path.basename(fpath)
+            log_callback(f"\n[{idx}/{len(wav_files)}] Đang xử lý file: {fname}")
+
+            acc, phone, dt = parse_filename_info(fname)
+            log_callback(f"  [+] Bóc tách thành công tên file: NV {acc} | SĐT: {phone}")
+
+            nkxl_text = ""
+            if page and phone != "Không rõ":
+                nkxl_text = get_nkxl_from_ccs(page, phone, acc, dt, log_cb=log_callback, stop_event=stop_event, pause_event=pause_event)
+
+            try:
+                transcript, log_review, tech_eval, nkxl_review, overall_eval, usage_meta = ai_evaluate_call_and_nkxl(
+                    gemini_api_key, openai_api_key, ai_model_name,
+                    fpath, nkxl_text, log_cb=log_callback, stop_event=stop_event, pause_event=pause_event
+                )
+
+                results.append({
+                    "acc": acc, "url": fname, "transcript": transcript,
+                    "log_review": log_review, "tech_eval": tech_eval,
+                    "nkxl": nkxl_text, "nkxl_review": nkxl_review, "overall_evaluation": overall_eval
+                })
+
+                total_logs_processed += 1
+                sum_input_tokens += usage_meta.get("p_tokens", 0)
+                sum_output_tokens += usage_meta.get("c_tokens", 0)
+                sum_cost_usd += usage_meta.get("cost", 0.0)
+
+                export_to_excel(results, target_filepath=target_excel_file, log_cb=log_callback)
+                log_callback(f"[✔] Đã đánh giá xong & lưu đệm file {idx}/{len(wav_files)}: {fname}\n")
+                interruptible_sleep(1.5, stop_event, pause_event)
+
+            except InterruptedError:
+                raise
+            except Exception as e_eval:
+                log_callback(f"[-] Lỗi phân tích file {fname}: {e_eval}")
+
+    finally:
+        if browser:
+            try:
+                context.close()
+                browser.close()
+            except Exception:
+                pass
+
+    if results:
+        log_callback(f"🎉 ĐÃ XUẤT BÁO CÁO THÀNH CÔNG: {os.path.basename(target_excel_file)}")
+        log_callback(f"📁 Đường dẫn file: {target_excel_file}")
+
+        log_callback("\n" + "=" * 25 + " TỔNG HỢP TÀI NGUYÊN AI TIÊU THỤ " + "=" * 25)
+        log_callback(f"  • Tổng số log đã xử lý:           {total_logs_processed}")
+        log_callback(f"  • Tổng Input Tokens:              {sum_input_tokens:,}")
+        log_callback(f"  • Tổng Output Tokens:             {sum_output_tokens:,}")
+        log_callback(f"  • Tổng Tokens (In + Out):         {(sum_input_tokens + sum_output_tokens):,}")
+        log_callback(f"  • Tổng chi phí ước tính:          ${sum_cost_usd:.5f} USD")
+        log_callback("=" * 75 + "\n")
+    else:
+        log_callback("[-] Không có kết quả nào được xuất file.")
+
+    log_callback("================ HOÀN TẤT TASK 7.1 ================\n")
+
+# ==================== TIẾN TRÌNH TASK 7 TỰ ĐỘNG ====================
+def run_ra_soat_log_nkxl(target_year: int, target_month: int, target_day: int | None,
+                         user_targets: dict,
+                         min_log_size_kb: int = 300,
+                         max_log_size_kb: int = 1000,
+                         shift: str = "Cả ngày (07h30 - 18h00)",
+                         ccs_user: str = "", ccs_pass: str = "",
+                         gemini_api_key: str = "", openai_api_key: str = "",
+                         ai_model_name: str = "Gemini 3.5 Flash (Google - Mới nhất)",
+                         get_live_date_callback=None,
+                         log_callback=print, stop_event=None, pause_event=None):
+    log_callback("================ BẮT ĐẦU TASK 7: RÀ SOÁT LOG CUỘC GỌI & NKXL (TỰ ĐỘNG) ================")
+    log_callback(f"[*] Mô hình AI ưu tiên: {ai_model_name}")
+    log_callback(f"[*] Ca làm việc: {shift}")
+    log_callback(f"[*] Tiêu chuẩn dung lượng: {min_log_size_kb} KB - {max_log_size_kb} KB")
+
+    temp_dir = tempfile.mkdtemp(prefix="bkav_voip_")
+    matched_records = []
+
+    total_logs_processed = 0
+    sum_input_tokens = 0
+    sum_output_tokens = 0
+    sum_cost_usd = 0.0
+
+    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    target_excel_file = os.path.join(desktop, f"Ra_soat_Log_NKXL_{timestamp}.xlsx")
+
+    # ==================== GIAI ĐOẠN 1: QUÉT VOIP LẦN ĐẦU ====================
+    try:
+        with sync_playwright() as p:
+            voip_browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-gpu"])
+            voip_ctx = voip_browser.new_context(
+                http_credentials={"username": ccs_user, "password": ccs_pass},
+                ignore_https_errors=True
+            )
+
+            if get_live_date_callback:
+                cur_y, cur_m, cur_d = get_live_date_callback()
+                target_year, target_month, target_day = cur_y, cur_m, cur_d
+
+            matched_records = scan_voip_fast(voip_ctx, target_year, target_month, target_day, shift, user_targets, stop_event, pause_event, log_callback)
+            voip_ctx.close()
+            voip_browser.close()
+    except Exception as e_voip:
+        log_callback(f"[!] Lỗi quét voiprecord: {e_voip}")
+
+    # ==================== GIAI ĐOẠN 2: CHẠY CCS & AI ====================
+    results = []
+    browser = None
+    context = None
+    page = None
+
+    try:
+        check_stop_signal(stop_event, pause_event)
+        log_callback("\n[*] Khởi động phiên làm việc mới kết nối CCS3...")
+
+        p_ccs = sync_playwright().start()
+        browser = p_ccs.chromium.launch(
+            channel="chrome", headless=False,
+            args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"]
+        )
+        context = browser.new_context(
+            http_credentials={"username": ccs_user, "password": ccs_pass},
+            ignore_https_errors=True
+        )
+        page = context.new_page()
+
+        page.goto("https://ccs3.bkav.com/", timeout=35000, wait_until="domcontentloaded")
+        page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user)
+        page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
+        page.get_by_role("button", name="Đăng nhập").click()
+        interruptible_sleep(2.0, stop_event, pause_event)
+        log_callback("[+] Đã kết nối và đăng nhập sẵn sàng hệ thống CCS3.")
+
+        current_acc_index = 0
+        while True:
+            check_stop_signal(stop_event, pause_event, browser, context)
+
+            if get_live_date_callback:
+                cur_y, cur_m, cur_d = get_live_date_callback()
+                if (cur_y, cur_m) != (target_year, target_month):
+                    log_callback(f"\n[🔄] PHÁT HIỆN BẠN ĐỔI THỜI GIAN -> Chuyển sang Tháng {cur_m:02d}/{cur_y}. Tự động cào lại Voip...")
+                    target_year, target_month, target_day = cur_y, cur_m, cur_d
+                    matched_records = scan_voip_fast(context, target_year, target_month, target_day, shift, user_targets, stop_event, pause_event, log_callback)
+                    current_acc_index = 0
+
+            live_cfg = read_live_configs()
+            live_t7 = live_cfg.get("task7_config", {})
+            if "user_targets" in live_t7:
+                active_targets = {nv: d for nv, d in live_t7["user_targets"].items() if d.get("enabled", False)}
+                if active_targets:
+                    user_targets = active_targets
+
+            min_log_size_kb = live_t7.get("min_kb", min_log_size_kb)
+            max_log_size_kb = live_t7.get("max_kb", max_log_size_kb)
+            gemini_api_key = live_cfg.get("gemini_api_key", gemini_api_key)
+            openai_api_key = live_cfg.get("openai_api_key", openai_api_key)
+            ai_model_name = live_cfg.get("ai_model", ai_model_name)
+
+            nv_list = list(user_targets.keys())
+            if current_acc_index >= len(nv_list):
+                break
+
+            acc = nv_list[current_acc_index]
+            cfg_data = user_targets[acc]
+            target_count = cfg_data.get("count", 1)
+            target_phone = normalize_phone_number(cfg_data.get("phone", "").strip())
+
+            ph_info = f"SĐT chỉ định: {target_phone}" if target_phone else "Ngẫu nhiên"
+            log_callback(f"\n================ BẮT ĐẦU RÀ SOÁT NV: {acc} (Chỉ tiêu: {target_count} log | {ph_info}) ================")
+
+            candidate_calls = []
+            for r in matched_records:
+                if r["acc"] == acc:
+                    if target_phone and r["phone"] != target_phone:
+                        continue
+                    candidate_calls.append(r)
+
+            if not candidate_calls:
+                log_callback(f"[!] Không tìm thấy cuộc gọi nào của {acc} thỏa mãn tiêu chí.")
+                current_acc_index += 1
+                continue
+
+            if not target_phone:
+                random.shuffle(candidate_calls)
+
+            success_for_this_acc = 0
+
+            while candidate_calls and success_for_this_acc < target_count:
+                check_stop_signal(stop_event, pause_event, browser, context)
+
+                if get_live_date_callback:
+                    cur_y, cur_m, cur_d = get_live_date_callback()
+                    if (cur_y, cur_m) != (target_year, target_month):
+                        break
+
+                call = candidate_calls.pop()
+                phone = call["phone"]
+                url = call["url"]
+                filename = call["filename"]
+                call_time = call["call_time"]
+
+                log_callback(f"[*] Kiểm tra log: {filename} (SĐT: {phone})")
+
+                try:
+                    head_resp = context.request.head(url)
+                    if head_resp.status == 200:
+                        content_len = int(head_resp.headers.get("content-length", 0))
+                        if content_len > 0:
+                            head_size_kb = content_len / 1024
+                            if head_size_kb < min_log_size_kb:
+                                log_callback(f"  [!] Bỏ qua sớm: {head_size_kb:.0f} KB < {min_log_size_kb} KB.")
+                                continue
+                            if head_size_kb > max_log_size_kb:
+                                log_callback(f"  [!] Bỏ qua sớm: {head_size_kb:.0f} KB > {max_log_size_kb} KB.")
+                                continue
+                except Exception:
+                    pass
+
+                nkxl_text = get_nkxl_from_ccs(page, phone, acc, call_time, log_cb=log_callback, stop_event=stop_event, pause_event=pause_event)
+                if not nkxl_text:
+                    log_callback(f"  -> Không có NKXL trên CCS cho SĐT {phone}. Bỏ qua cuộc gọi này, chuyển sang log khác của {acc}...")
+                    continue
+
+                wav_local_path = os.path.join(temp_dir, filename)
+                dl_ok = False
+                try:
+                    resp_wav = context.request.get(url)
+                    if resp_wav.status == 200:
+                        wav_bytes = resp_wav.body()
+                        file_size_kb = len(wav_bytes) / 1024
+
+                        if file_size_kb < min_log_size_kb:
+                            log_callback(f"  [!] Bỏ qua: {file_size_kb:.0f} KB < {min_log_size_kb} KB.")
+                            continue
+                        if file_size_kb > max_log_size_kb:
+                            log_callback(f"  [!] Bỏ qua: {file_size_kb:.0f} KB > {max_log_size_kb} KB.")
+                            continue
+
+                        with open(wav_local_path, "wb") as f:
+                            f.write(wav_bytes)
+                        dl_ok = True
+                except Exception as e_dl:
+                    log_callback(f"  [-] Lỗi tải audio: {e_dl}")
+
+                if not dl_ok:
+                    continue
+
+                log_callback(f"  [✔] Log đạt chuẩn ({file_size_kb:.0f} KB, dải {min_log_size_kb}-{max_log_size_kb} KB)")
+
+                try:
+                    transcript, log_review, tech_eval, nkxl_review, overall_eval, usage_meta = ai_evaluate_call_and_nkxl(
+                        gemini_api_key, openai_api_key, ai_model_name,
+                        wav_local_path, nkxl_text, log_cb=log_callback, stop_event=stop_event, pause_event=pause_event
+                    )
+
+                    results.append({
+                        "acc": acc, "url": url, "transcript": transcript,
+                        "log_review": log_review, "tech_eval": tech_eval,
+                        "nkxl": nkxl_text, "nkxl_review": nkxl_review,
+                        "overall_evaluation": overall_eval
+                    })
+
+                    success_for_this_acc += 1
+                    total_logs_processed += 1
+                    sum_input_tokens += usage_meta.get("p_tokens", 0)
+                    sum_output_tokens += usage_meta.get("c_tokens", 0)
+                    sum_cost_usd += usage_meta.get("cost", 0.0)
+
+                    export_to_excel(results, target_filepath=target_excel_file, log_cb=log_callback)
+
+                    log_callback(f"[✔] ĐÃ HOÀN THÀNH VÀ LƯU ĐỆM LOG {success_for_this_acc}/{target_count} CỦA {acc} (SĐT: {phone} | {file_size_kb:.0f} KB)\n")
+                    interruptible_sleep(2.0, stop_event, pause_event)
+
+                except InterruptedError:
+                    raise
+                except Exception as e_ai:
+                    log_callback(f"  [-] Lỗi AI phân tích: ({e_ai}). Chuyển cuộc gọi khác...")
+                    interruptible_sleep(2.0, stop_event, pause_event)
+                finally:
+                    if os.path.exists(wav_local_path):
+                        try: os.remove(wav_local_path)
+                        except Exception: pass
+
+            if success_for_this_acc < target_count:
+                log_callback(f"[!] NV {acc} chỉ tìm và đánh giá được {success_for_this_acc}/{target_count} log đạt chuẩn.")
+
+            current_acc_index += 1
+
+    finally:
+        if browser:
+            try:
+                context.close()
+                browser.close()
+            except Exception:
+                pass
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    if results:
+        log_callback(f"🎉 ĐÃ XUẤT BÁO CÁO THÀNH CÔNG: {os.path.basename(target_excel_file)}")
+        log_callback(f"📁 Đường dẫn file: {target_excel_file}")
+
+        log_callback("\n" + "=" * 25 + " TỔNG HỢP TÀI NGUYÊN AI TIÊU THỤ " + "=" * 25)
+        log_callback(f"  • Tổng số log đã xử lý:           {total_logs_processed}")
+        log_callback(f"  • Tổng Input Tokens:              {sum_input_tokens:,}")
+        log_callback(f"  • Tổng Output Tokens:             {sum_output_tokens:,}")
+        log_callback(f"  • Tổng Tokens (In + Out):         {(sum_input_tokens + sum_output_tokens):,}")
+        log_callback(f"  • Tổng chi phí ước tính:          ${sum_cost_usd:.5f} USD")
+        log_callback("=" * 75 + "\n")
+    else:
+        log_callback("[-] Không có mẫu log nào thỏa mãn điều kiện để xuất Excel.")
+
+    log_callback("================ HOÀN TẤT TASK 7 ================\n")

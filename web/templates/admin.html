@@ -1,0 +1,458 @@
+{% extends "base.html" %}
+{% block title %}Quản trị · PPC Web{% endblock %}
+{% block content %}
+{% set sections = [
+  ('users', 'Người dùng', '#icon-admin-users'),
+  ('groups', 'Nhóm và quyền', '#icon-admin-groups'),
+  ('settings', 'Cấu hình hệ thống', '#icon-admin-settings'),
+  ('runs', 'Lượt chạy', '#icon-admin-runs'),
+  ('audit', 'Nhật ký', '#icon-admin-audit')
+] %}
+<div class="admin-page">
+  <div class="page-heading admin-heading">
+    <div>
+      <p class="eyebrow">QUẢN LÝ HỆ THỐNG</p>
+      <h1>Quản trị PPC Web</h1>
+      <p class="page-description">Quản lý tài khoản, phân quyền và theo dõi hoạt động.</p>
+      <svg class="heading-decoration icon" aria-hidden="true"><use href="#icon-admin-settings"></use></svg>
+    </div>
+    <div class="admin-heading-actions">
+      <button type="button" class="help-button" data-admin-help="{{ section }}"
+              title="Mở hướng dẫn mục {{ dict(users='Người dùng', groups='Nhóm và quyền', settings='Cấu hình hệ thống', runs='Lượt chạy', audit='Nhật ký')[section] }}.">? Hướng dẫn</button>
+      <a class="button-link secondary-link" href="/" title="Quay lại trang Tổng quan">← Trang chủ</a>
+    </div>
+  </div>
+
+  {% if notice %}<p class="notice success" role="status">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+
+  <nav class="admin-tabs" aria-label="Mục quản trị">
+    {% for key, label, icon in sections %}
+    <a href="/admin?section={{ key }}{% if key == 'groups' and selected_group_id %}&amp;group_id={{ selected_group_id }}{% endif %}"
+       class="admin-tab{% if section == key %} is-active{% endif %}"
+       {% if section == key %}aria-current="page"{% endif %}
+       title="{{ label }}">
+      <svg class="icon"><use href="{{ icon }}"></use></svg><span>{{ label }}</span>
+      {% if key == 'users' %}<span class="nav-pending-count" data-pending-user-count {% if not pending_user_count|default(0) %}hidden{% endif %}>{{ pending_user_count|default(0) }}</span>{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+
+  {% if section == 'users' %}
+  <section class="admin-panel" aria-labelledby="users-title">
+    <div class="admin-panel-heading">
+      <div>
+        <h2 id="users-title">Người dùng</h2>
+        <p>Tra cứu tài khoản, quản lý nhóm và trạng thái đăng nhập.</p>
+      </div>
+      <div class="section-heading-actions"><button type="button" class="help-button" data-help-topic="admin.users" title="Giải thích bộ lọc và thao tác tài khoản">?</button><span class="count-badge" title="Tổng số tài khoản có trong hệ thống.">{{ users | length }} tài khoản</span></div>
+    </div>
+    <div class="user-toolbar">
+      <div class="filter-tabs" role="group" aria-label="Lọc trạng thái người dùng">
+        <button type="button" class="filter-tab" data-user-filter="pending" title="Hiện tài khoản đang chờ quản trị cấp nhóm và quyền.">
+          Chờ cấp quyền <span>{{ users | selectattr('status', 'equalto', 'pending') | list | length }}</span>
+        </button>
+        <button type="button" class="filter-tab" data-user-filter="active" title="Hiện các tài khoản đang được phép đăng nhập.">
+          Đang hoạt động <span>{{ users | selectattr('status', 'equalto', 'active') | list | length }}</span>
+        </button>
+        <button type="button" class="filter-tab" data-user-filter="locked" title="Hiện các tài khoản đang bị khóa đăng nhập.">
+          Đã khóa <span>{{ users | selectattr('status', 'equalto', 'locked') | list | length }}</span>
+        </button>
+      </div>
+      <label class="admin-search">
+        <svg class="icon"><use href="#icon-search"></use></svg>
+        <input type="search" data-user-search placeholder="Tìm theo acc..." aria-label="Tìm theo tài khoản" title="Nhập một phần tên tài khoản để lọc danh sách người dùng.">
+      </label>
+    </div>
+    <div class="admin-table-wrap">
+      <table class="admin-table user-table">
+        <thead><tr><th>Tài khoản</th><th>Nhóm</th><th>Đăng nhập cuối</th><th>Trạng thái</th><th><span class="sr-only">Thao tác</span></th></tr></thead>
+        <tbody>
+        {% for item in users %}
+        <tr data-user-row data-status="{{ item.status }}" data-account="{{ item.acc | lower }}">
+          <td data-label="Tài khoản">
+            <div class="user-identity">
+              <span class="user-avatar" aria-hidden="true">{{ item.acc | avatar_initials }}</span>
+              <span class="user-identity-copy">
+                <strong>{{ item.acc }}{% if item.is_admin %}<span class="badge">Quản trị</span>{% endif %}</strong>
+                <small title="Ngày tạo tài khoản">Lần đầu {{ item.created_at | vn_datetime if item.created_at else '—' }}</small>
+              </span>
+            </div>
+          </td>
+          <td data-label="Nhóm"><span class="user-groups">{{ item.group_names or "Chưa có nhóm" }}</span></td>
+          <td data-label="Đăng nhập cuối">{{ item.last_login_at | vn_datetime if item.last_login_at else "Chưa đăng nhập" }}</td>
+          <td data-label="Trạng thái">
+            <span class="status-badge {% if item.status == 'active' %}is-active{% elif item.status == 'locked' %}is-locked{% else %}is-pending{% endif %}" title="Trạng thái đăng nhập hiện tại của tài khoản {{ item.acc }}.">
+              {% if item.status == 'active' %}Đang hoạt động{% elif item.status == 'locked' %}Đã khóa{% else %}Chờ cấp quyền{% endif %}
+            </span>
+          </td>
+          <td class="user-actions-cell" data-label="Thao tác">
+            <button type="button" class="icon-button user-detail-open" data-user-detail-open="{{ item.id }}"
+                    aria-label="Xem chi tiết {{ item.acc }}" title="Mở chi tiết {{ item.acc }} để xem quyền, nhóm và các thao tác quản trị hiện có.">⋮</button>
+            <dialog class="user-detail-dialog" data-user-detail="{{ item.id }}" aria-labelledby="user-detail-title-{{ item.id }}">
+              <div class="detail-drawer-heading">
+                <div>
+                  <span class="user-avatar user-avatar-large">{{ item.acc | avatar_initials }}</span>
+                  <h2 id="user-detail-title-{{ item.id }}">{{ item.acc }}</h2>
+                  <span class="status-badge {% if item.status == 'active' %}is-active{% elif item.status == 'locked' %}is-locked{% else %}is-pending{% endif %}" title="Trạng thái đăng nhập hiện tại của tài khoản {{ item.acc }}.">
+                    {% if item.status == 'active' %}Đang hoạt động{% elif item.status == 'locked' %}Đã khóa{% else %}Chờ cấp quyền{% endif %}
+                  </span>
+                </div>
+                <span class="ud-head-actions">
+                  <button type="button" class="help-button" data-help-topic="admin.user" title="Hướng dẫn: thao tác tài khoản, nhóm, quyền riêng theo task (có ví dụ)">?</button>
+                  <button class="icon-button" type="button" data-user-detail-close aria-label="Đóng chi tiết" title="Đóng">×</button>
+                </span>
+              </div>
+              <div class="ud-body">
+              <dl class="ud-info">
+                <div><dt>Vai trò</dt><dd>{{ "Quản trị" if item.is_admin else "Người dùng" }}</dd></div>
+                <div><dt>Nhóm</dt><dd>{{ item.group_names or "Chưa có nhóm" }}</dd></div>
+                <div><dt>Lần đầu</dt><dd>{{ item.created_at | vn_datetime if item.created_at else "—" }}</dd></div>
+                <div><dt>Đăng nhập cuối</dt><dd>{{ item.last_login_at | vn_datetime if item.last_login_at else "Chưa đăng nhập" }}</dd></div>
+              </dl>
+
+              <section class="ud-section">
+                <h3>1. Thao tác tài khoản</h3>
+                <div class="ud-actions">
+                  {% if is_root_admin and item.acc | lower != bootstrap_admin | lower %}
+                  <form method="post" action="/admin/users/{{ item.id }}/admin"
+                        onsubmit="return confirm('{{ 'Bỏ quyền quản trị của ' ~ item.acc ~ '?' if item.is_admin else 'Đặt ' ~ item.acc ~ ' làm quản trị? Quản trị xem / dừng được mọi lượt chạy, sửa cấu hình hệ thống và cấp quyền cho người khác.' }}')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="make_admin" value="{{ '0' if item.is_admin else '1' }}">
+                    <button type="submit">{{ "Bỏ quản trị" if item.is_admin else "Đặt làm quản trị" }}</button>
+                  </form>
+                  {% endif %}
+                  <form method="get" action="/admin">
+                    <input type="hidden" name="section" value="runs">
+                    <input type="hidden" name="user" value="{{ item.acc }}">
+                    <button type="submit">Xem lượt chạy</button>
+                  </form>
+                  <form method="post" action="/admin/users/{{ item.id }}/reverify"
+                        onsubmit="return confirm('Đăng xuất {{ item.acc }} khỏi mọi trình duyệt và bắt đăng nhập lại bằng mật khẩu CCS hiện tại?')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit">Bắt xác minh lại CCS</button>
+                  </form>
+                  {% if not item.is_admin %}
+                  <form method="post" action="/admin/users/{{ item.id }}/status?section=users"
+                        onsubmit="return confirm('Bạn có chắc muốn thay đổi trạng thái tài khoản này?')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="status" value="{{ 'locked' if item.status == 'active' else 'active' }}">
+                    <button type="submit" class="{{ 'danger-button' if item.status == 'active' else '' }}">
+                      {{ "Khóa tài khoản" if item.status == "active" else "Mở khóa tài khoản" }}
+                    </button>
+                  </form>
+                  {% endif %}
+                </div>
+                <ul class="ud-explain">
+                  {% if is_root_admin and item.acc | lower != bootstrap_admin | lower %}
+                  <li><strong>{{ "Bỏ quản trị" if item.is_admin else "Đặt làm quản trị" }}:</strong> quản trị thấy mọi task, xem / dừng lượt chạy của mọi người, sửa cấu hình Hệ thống / mọi nhóm, cấp quyền (trừ đặt / bỏ quản trị – chỉ {{ bootstrap_admin }} làm được).</li>
+                  {% elif item.acc | lower == bootstrap_admin | lower %}
+                  <li><strong>Quản trị gốc:</strong> {{ item.acc }} luôn là quản trị, không bỏ được.</li>
+                  {% else %}
+                  <li><strong>Đặt / bỏ quản trị:</strong> chỉ quản trị gốc {{ bootstrap_admin }} làm được.</li>
+                  {% endif %}
+                  <li><strong>Xem lượt chạy:</strong> mở Quản trị → Lượt chạy, lọc sẵn các lượt của {{ item.acc }}.</li>
+                  <li><strong>Bắt xác minh lại CCS:</strong> đăng xuất {{ item.acc }} khỏi mọi trình duyệt; lần đăng nhập sau web kiểm tra lại mật khẩu với CCS. Dùng khi người đó vừa đổi mật khẩu CCS (các task CCS / Vala đang dùng mật khẩu cũ) hoặc nghi lộ mật khẩu.</li>
+                  {% if not item.is_admin %}<li><strong>Khóa tài khoản:</strong> người đó không đăng nhập web được nữa (mở khóa lại được).</li>{% endif %}
+                </ul>
+              </section>
+
+              <section class="ud-section">
+                <h3>2. Nhóm</h3>
+                <form method="post" action="/admin/users/{{ item.id }}/groups?section=users" class="membership-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  {% for group in groups %}
+                  <label class="membership-option" title="Chọn để thêm {{ item.acc }} vào nhóm {{ group.name }}; bỏ chọn để gỡ khỏi nhóm.">
+                    <input type="checkbox" name="group_ids" value="{{ group.id }}" {% if item.id in group.member_ids %}checked{% endif %}>
+                    <span>{{ group.name }}</span>
+                  </label>
+                  {% endfor %}
+                  {% if groups %}<button type="submit" title="Lưu các nhóm đã chọn cho {{ item.acc }}.">Lưu nhóm</button>{% else %}<p class="muted">Chưa có nhóm để gán.</p>{% endif %}
+                </form>
+              </section>
+
+              <section class="ud-section">
+                <h3>3. Quyền theo task</h3>
+                {% if item.is_admin %}
+                <p class="muted-help">Quản trị dùng và sửa cấu hình được mọi task – không cần cấp quyền.</p>
+                {% else %}
+                <div class="muted-help">Mỗi task có 2 quyền: <strong>Dùng</strong> (thấy task trong menu, bấm Chạy được) và
+                  <strong>Sửa cấu hình</strong> (sửa tab Cấu hình của nhóm). Mỗi ô chọn 1 trong 3:
+                  <ul class="ud-explain">
+                    <li><strong>Theo nhóm → Có / Không:</strong> không đặt gì riêng, {{ item.acc }} có quyền như nhóm đang cấp (chữ sau mũi tên là quyền nhóm hiện tại). Đây là mặc định.</li>
+                    <li><strong>Riêng: luôn cho phép:</strong> {{ item.acc }} có quyền này dù nhóm không cấp. Ví dụ: nhóm không được dùng KPI nhưng riêng {{ item.acc }} được dùng.</li>
+                    <li><strong>Riêng: luôn chặn:</strong> {{ item.acc }} không có quyền này dù nhóm có cấp. Ví dụ: cả nhóm được sửa cấu hình Work 59 trừ {{ item.acc }}.</li>
+                  </ul>
+                  Quyền riêng chỉ áp dụng cho {{ item.acc }}, không ảnh hưởng người khác trong nhóm. Cột "Thực tế" là quyền đang áp dụng; dòng tô vàng là task có quyền riêng.</div>
+                <p class="muted-help">
+                  {% if not item.group_names %}<br>⚠ Người này chưa thuộc nhóm nào – cần thêm vào nhóm (mục 2) thì quyền mới có tác dụng.{% endif %}</p>
+                <form method="post" action="/admin/users/{{ item.id }}/permissions" class="ud-perm-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <table class="ud-perm-table">
+                    <thead><tr><th>Task</th><th>Nhóm cấp</th><th>Dùng</th><th>Sửa cấu hình</th><th>Thực tế</th></tr></thead>
+                    <tbody>
+                    {% for t in item.task_perms %}
+                    {% if loop.first or t.menu != item.task_perms[loop.index0 - 1].menu %}
+                    <tr class="ud-perm-group"><th colspan="5">{{ t.menu }}</th></tr>
+                    {% endif %}
+                    <tr class="{% if t.own_use is not none or t.own_edit is not none %}is-own{% endif %}">
+                      <td>{{ t.name }}</td>
+                      <td class="ud-perm-group-cell">
+                        {% if t.group_use %}{{ "Dùng + Sửa" if t.group_edit else "Dùng" }}{% else %}–{% endif %}
+                        {% for g in t.via_groups %}<a href="/admin?section=groups&amp;group_id={{ g.id }}" title="Mở nhóm {{ g.name }} để sửa quyền của cả nhóm">{{ g.name }}</a>{% endfor %}
+                      </td>
+                      {% for field, own, grp in [("use", t.own_use, t.group_use), ("edit", t.own_edit, t.group_edit)] %}
+                      <td>
+                        <select name="{{ field }}_{{ t.id }}" title="{{ 'Quyền Dùng (chạy task)' if field == 'use' else 'Quyền Sửa cấu hình nhóm của task' }} riêng cho {{ item.acc }}">
+                          <option value="group" {% if own is none %}selected{% endif %}>Theo nhóm → {{ "Có" if grp else "Không" }}</option>
+                          <option value="1" {% if own == 1 %}selected{% endif %}>Riêng: luôn cho phép</option>
+                          <option value="0" {% if own == 0 %}selected{% endif %}>Riêng: luôn chặn</option>
+                        </select>
+                      </td>
+                      {% endfor %}
+                      <td><span class="ud-eff {% if t.use %}is-on{% endif %}">{% if t.use %}{{ "Dùng + Sửa" if t.edit else "Dùng" }}{% else %}Không{% endif %}</span></td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                  </table>
+                  <div class="ud-form-foot"><button type="submit" class="button-primary">💾 Lưu quyền riêng</button></div>
+                </form>
+                {% endif %}
+              </section>
+
+              <section class="ud-section">
+                <h3>4. 10 lượt chạy gần nhất</h3>
+                {% if item.recent_runs %}
+                <ul class="ud-list">
+                  {% for r in item.recent_runs %}
+                  <li><a href="/tasks/{{ r.task_id }}?tab=history&amp;run={{ r.id }}">#{{ r.id }} · {{ r.task }}</a>
+                    <span class="status-badge {% if r.status == 'completed' %}is-active{% elif r.status == 'failed' %}is-locked{% else %}is-pending{% endif %}">{{ r.status_label }}</span>
+                    <time>{{ r.created_at | vn_datetime }}</time></li>
+                  {% endfor %}
+                </ul>
+                {% else %}<p class="feature-placeholder">Chưa có lượt chạy nào.</p>{% endif %}
+              </section>
+
+              <section class="ud-section">
+                <h3>5. Nhật ký thao tác</h3>
+                {% if item.recent_audit %}
+                <ul class="ud-list">
+                  {% for entry in item.recent_audit %}
+                  <li><span>{{ entry.label }}</span><time>{{ entry.at | vn_datetime }}</time></li>
+                  {% endfor %}
+                </ul>
+                {% else %}<p class="feature-placeholder">Chưa có thao tác được ghi nhận.</p>{% endif %}
+              </section>
+              </div>
+            </dialog>
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="table-empty" data-user-empty hidden>Không tìm thấy tài khoản phù hợp.</p>
+    </div>
+  </section>
+
+  {% elif section == 'groups' %}
+  <section class="admin-panel" aria-labelledby="groups-title">
+    <div class="admin-panel-heading">
+      <div>
+        <h2 id="groups-title">Nhóm và quyền</h2>
+        <p>Thành viên kế thừa quyền task từ các nhóm được gán.</p>
+      </div>
+      <div class="section-heading-actions"><button type="button" class="help-button" data-help-topic="admin.groups" title="Giải thích thành viên và quyền Dùng/Sửa cấu hình">?</button><span class="count-badge" title="Tổng số nhóm đã tạo.">{{ groups | length }} nhóm</span></div>
+    </div>
+    <div class="group-workspace">
+      <aside class="group-list" aria-label="Danh sách nhóm">
+        <h3>Nhóm</h3>
+        {% for group in groups %}
+        <a class="group-list-item{% if selected_group_id == group.id %} is-active{% endif %}"
+           href="/admin?section=groups&amp;group_id={{ group.id }}" title="Mở nhóm {{ group.name }} để quản lý thành viên và quyền task.">
+          <span>{{ group.name }}</span><small>{{ group.member_ids | length }} thành viên</small>
+        </a>
+        {% endfor %}
+        <form method="post" action="/admin/groups?section=groups" class="create-group-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label for="group-name">Tạo nhóm</label>
+          <input id="group-name" name="name" maxlength="100" required placeholder="Tên nhóm"
+                 title="Nhập tên dễ nhận biết; thành viên nhóm sẽ dùng quyền được cấp tại đây.">
+          <input name="description" maxlength="500" placeholder="Mô tả (không bắt buộc)"
+                 aria-label="Mô tả nhóm" title="Ghi chú ngắn để quản trị dễ phân biệt nhóm; không ảnh hưởng quyền.">
+          <button type="submit" title="Tạo nhóm mới. Các quyền task ban đầu đều tắt và cần được cấp riêng.">Tạo nhóm</button>
+        </form>
+        <p class="feature-placeholder group-placeholder">Đổi tên và xóa nhóm cần API riêng; chưa khả dụng.</p>
+      </aside>
+
+      <div class="group-content">
+        {% if selected_group %}
+        <div class="group-content-heading">
+          <div><h3>{{ selected_group.name }}</h3><p>{{ selected_group.description or "Không có mô tả" }}</p></div>
+          <div class="group-heading-actions">
+            <span class="count-badge">{{ selected_group.member_ids | length }} thành viên</span>
+            <button type="button" disabled title="Chưa có API đổi tên nhóm">Đổi tên</button>
+            <button type="button" disabled title="Chưa có API xóa nhóm">Xóa nhóm</button>
+          </div>
+        </div>
+        <section class="member-summary">
+          <div>
+            <h4>Thành viên</h4><p>Thay đổi thành viên trong mục Người dùng.</p>
+            <a class="member-manage-link" href="/admin?section=users" title="Mở danh sách người dùng để sửa thành viên">Quản lý thành viên</a>
+          </div>
+          <div class="member-chips">
+            {% for item in users if item.id in selected_group.member_ids %}
+            <span class="member-chip" title="Thành viên {{ item.acc }}">{{ item.acc }}</span>
+            {% else %}<span class="muted">Chưa có thành viên.</span>{% endfor %}
+          </div>
+        </section>
+        <form method="post" action="/admin/groups/{{ selected_group.id }}/permissions?section=groups&amp;group_id={{ selected_group.id }}"
+              class="permissions-form" data-permissions-form>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="permissions-toolbar">
+            <div><h4>Quyền theo task</h4><p>“Sửa cấu hình” yêu cầu đồng thời bật “Dùng”.</p></div>
+            <button type="submit" class="primary" title="Lưu quyền của nhóm {{ selected_group.name }}">Lưu thay đổi</button>
+          </div>
+          <div class="quick-permission-tools">
+            <button type="button" data-column-toggle="use" title="Bật tất cả quyền Dùng nếu có mục chưa chọn; nếu tất cả đã bật thì bỏ toàn bộ quyền Dùng.">Chọn/bỏ toàn cột Dùng</button>
+            <button type="button" data-column-toggle="edit" title="Bật tất cả quyền Sửa cấu hình nếu có mục chưa chọn; nếu tất cả đã bật thì bỏ toàn bộ quyền Sửa.">Chọn/bỏ toàn cột Sửa</button>
+          </div>
+          {% for menu_name in tasks | map(attribute=2) | unique %}
+          <section class="permission-category">
+            <div class="permission-category-heading">
+              <h5>{{ menu_name }}</h5>
+              <button type="button" class="text-button" data-category-toggle title="Bật Dùng và Sửa cho mọi task trong mục {{ menu_name }}; nếu tất cả đã bật thì bỏ các quyền đó.">Chọn/bỏ mục</button>
+            </div>
+            <div class="admin-table-wrap">
+              <table class="admin-table permissions-table">
+                <thead><tr><th>Task</th><th>Dùng</th><th>Sửa cấu hình</th></tr></thead>
+                <tbody>
+                {% for task_id, task_name, task_menu in tasks if task_menu == menu_name %}
+                {% set perm = selected_group.permissions.get(task_id, {}) %}
+                <tr>
+                  <td data-label="Task"><span>{{ task_name }}</span>{% if task_phases[task_id] > 1 %}<small class="phase-label">Đợt {{ task_phases[task_id] }}</small>{% endif %}</td>
+                  <td data-label="Dùng"><input type="checkbox" name="use_task" value="{{ task_id }}" class="permission-use"
+                    {% if perm.get('can_use') %}checked{% endif %} data-help-key="admin.permission.use" title="Cho phép thành viên nhóm {{ selected_group.name }} mở và chạy {{ task_name }}."></td>
+                  <td data-label="Sửa cấu hình"><input type="checkbox" name="edit_task" value="{{ task_id }}" class="permission-edit"
+                    {% if perm.get('can_edit_config') %}checked{% endif %} data-help-key="admin.permission.edit" title="Cho phép thành viên nhóm {{ selected_group.name }} sửa cấu hình của {{ task_name }}."></td>
+                </tr>
+                {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          {% endfor %}
+        </form>
+        {% else %}
+        <div class="admin-empty-state">
+          <svg class="icon"><use href="#icon-admin-groups"></use></svg>
+          <h3>Chưa có nhóm</h3><p>Tạo nhóm để bắt đầu phân quyền task.</p>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  {% elif section == 'settings' %}
+  <section class="admin-panel" aria-labelledby="settings-title">
+    {% set config_task_id = '_system' %}
+    {% set config_title = 'Cấu hình hệ thống' %}
+    {% set config_description = 'Quản lý AI, MySQL, Google Sheets và giới hạn máy chủ. Bí mật được mã hóa, không gửi về trình duyệt.' %}
+    {% set config_group_id = selected_group_id %}
+    {% include "partials/config_editor.html" %}
+    <section class="subpanel">
+      <div class="admin-panel-heading"><div><h3>Nhập cấu hình từ tool desktop</h3><p>Chỉ đọc cấu hình và keyring trên máy chủ; không nhập thông tin đăng nhập CCS.</p></div><button type="button" class="help-button" data-help-topic="desktopImport" title="Hướng dẫn xem trước và nhập cài đặt desktop">?</button></div>
+      <button type="button" class="button-secondary" data-desktop-import-open data-help-key="config.import" title="Chỉ đọc cài đặt desktop trên máy chủ, sau đó hiển thị danh sách xem trước trước khi lưu.">Xem trước cấu hình desktop</button>
+    </section>
+    <dialog class="desktop-import-dialog" data-desktop-import-dialog>
+      <div class="dialog-heading">
+        <h2>Xem trước nhập cấu hình desktop</h2>
+        <button type="button" class="icon-button" data-desktop-import-close title="Đóng cửa sổ xem trước; chưa có cấu hình nào được lưu." aria-label="Đóng">×</button>
+      </div>
+      <p>Các bí mật chỉ hiện tên mục. Không có giá trị bí mật nào được gửi đến trình duyệt.</p>
+      <div data-desktop-import-results class="desktop-import-results"></div>
+      <label class="desktop-import-overwrite" data-desktop-import-overwrite hidden title="Bật để thay mục đã có trên web bằng dữ liệu desktop; bỏ chọn để giữ nguyên dữ liệu web.">
+        <input type="checkbox" data-desktop-import-overwrite-choice data-help-key="config.import.overwrite" title="Ghi đè các mục đã tồn tại trên web bằng giá trị đọc từ tool desktop.">
+        Ghi đè các mục đã có (bỏ chọn để giữ cấu hình hiện tại)
+      </label>
+      <p data-desktop-import-message role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" class="button-secondary" data-desktop-import-cancel title="Đóng bản xem trước mà không lưu cấu hình.">Hủy</button>
+        <button type="button" class="button-primary" data-desktop-import-confirm disabled title="Lưu các mục đã xem trước vào web theo phạm vi hiển thị.">Xác nhận nhập</button>
+      </div>
+    </dialog>
+  </section>
+
+  {% elif section == 'runs' %}
+  <section class="admin-panel" aria-labelledby="runs-title">
+    <div class="admin-panel-heading">
+      <div><h2 id="runs-title">Lượt chạy</h2><p>Theo dõi trạng thái, thời gian và log của các lượt chạy.</p></div>
+      <button type="button" class="help-button" data-help-topic="admin.runs" title="Giải thích bộ lọc và thao tác lượt chạy của mọi người">?</button>
+    </div>
+    <div class="run-summary-cards" data-admin-run-summary>
+      <div><span>Đang chạy</span><strong>{{ run_data.active }} / {{ run_data.maximum }}</strong></div>
+      <div><span>Xếp hàng</span><strong>{{ run_data.queued }}</strong></div>
+    </div>
+    <div class="filter-row admin-run-filters">
+      <label>Trạng thái<select data-admin-run-status title="Lọc các lượt theo trạng thái; mặc định hiện lượt đang hoạt động hoặc xếp hàng.">
+        <option value="active">Đang chạy</option><option value="">Tất cả</option>
+        <option value="queued">Đang chờ</option><option value="running">Đang chạy</option>
+        <option value="waiting_input">Chờ nhập</option>
+        <option value="paused">Tạm dừng</option><option value="stopping">Đang dừng</option>
+        <option value="completed">Hoàn tất</option><option value="failed">Lỗi</option><option value="stopped">Đã dừng</option>
+      </select></label>
+      <label>Task<select data-admin-run-task title="Chỉ hiện lượt thuộc task đã chọn."><option value="">Tất cả task</option>
+        {% for task_id, task_name in run_tasks %}<option value="{{ task_id }}">{{ task_name }}</option>{% endfor %}
+      </select></label>
+      <label>Người dùng<input type="search" data-admin-run-user value="{{ request.query_params.get('user', '') }}" placeholder="Tìm tài khoản" title="Nhập một phần tài khoản để chỉ hiện lượt của người đó."></label>
+    </div>
+    <div class="admin-table-wrap" data-admin-runs>
+      <table class="admin-table">
+        <thead><tr><th>Người dùng</th><th>Task</th><th>Nhóm</th><th>Trạng thái</th><th>Bắt đầu</th><th>Thời gian chạy</th><th>Thao tác</th></tr></thead>
+        <tbody>
+          {% for run in admin_runs %}
+          <tr data-admin-run-row data-suspected-hung="{{ run.suspected_hung|lower }}" data-run-status="{{ run.status }}" data-run-task="{{ run.task_id }}" data-run-user="{{ run.user_acc|lower }}">
+            <td data-label="Người dùng"><span class="avatar table-avatar">{{ run.user_acc|avatar_initials }}</span>{{ run.user_acc }}</td>
+            <td data-label="Task">{{ run.task_name }}</td><td data-label="Nhóm">{{ run.group_name or '—' }}</td>
+            <td data-label="Trạng thái"><span class="run-status-label"><span class="status-light status-{{ 'suspected_hung' if run.suspected_hung else run.status }}"></span>{{ run.status_label }}{% if run.suspected_hung %} · Nghi treo{% endif %}</span></td>
+            <td data-label="Bắt đầu">{{ run.started_at|vn_datetime if run.started_at else run.created_at|vn_datetime }}</td>
+            <td data-label="Thời gian chạy"><time data-run-started="{{ run.started_at or run.created_at }}" data-run-ended="{{ run.ended_at or '' }}">Đang tính</time></td>
+            <td data-label="Thao tác"><div class="table-actions">
+              <button class="button-secondary" type="button" data-view-run="{{ run.id }}" data-help-key="run.log" title="Mở log và kết quả lượt này; quản trị có thể xem lượt của mọi người.">Xem log</button>
+              {% if run.supports_pause and run.status in ['running', 'paused'] %}
+              <button class="icon-button" type="button" data-run-action="{{ 'resume' if run.status == 'paused' else 'pause' }}" data-run-id="{{ run.id }}" data-help-key="{{ 'run.resume' if run.status == 'paused' else 'run.pause' }}" title="{{ 'Tiếp tục lượt này.' if run.status == 'paused' else 'Yêu cầu lượt tạm dừng ở điểm an toàn.' }}"><svg class="icon"><use href="{{ '#icon-play' if run.status == 'paused' else '#icon-pause' }}"></use></svg></button>
+              {% endif %}
+              {% if run.status in ['queued', 'running', 'paused', 'stopping', 'waiting_input'] %}
+              <button class="icon-button action-stop" type="button" data-run-action="stop" data-run-id="{{ run.id }}" data-help-key="admin.run.stop" title="Yêu cầu dừng lượt của người này ở điểm an toàn."><svg class="icon"><use href="#icon-stop"></use></svg></button>
+              {% endif %}
+              {% if run.suspected_hung %}
+              <button class="button-danger" type="button" data-run-action="kill" data-run-id="{{ run.id }}" data-help-key="admin.run.kill" title="Buộc tắt lượt của người này và trình duyệt đi kèm; chỉ dùng khi Dừng hẳn không được.">Ngắt cứng</button>
+              {% endif %}
+            </div></td>
+          </tr>
+          {% else %}
+          <tr data-admin-run-empty><td colspan="7"><div class="admin-empty-state compact-empty"><svg class="icon"><use href="#icon-admin-runs"></use></svg><strong>Chưa có lượt chạy</strong><span>Các lượt sẽ xuất hiện khi người dùng khởi chạy task.</span></div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% include "partials/run_log_panel.html" %}
+  </section>
+
+  {% else %}
+  <section class="admin-panel" aria-labelledby="audit-title">
+    <div class="admin-panel-heading">
+      <div><h2 id="audit-title">Nhật ký</h2><p>Dòng thời gian thao tác quản trị, đăng nhập và thay đổi quyền.</p></div>
+      <button type="button" class="help-button" data-help-topic="admin.audit" title="Giải thích nội dung và cách dùng nhật ký">?</button>
+    </div>
+    <div class="feature-notice"><strong>Nhật ký giao diện chưa được triển khai.</strong> Màn hình này chưa đọc dữ liệu hoặc hiển thị chi tiết có thể chứa thông tin nhạy cảm.</div>
+    <div class="filter-row">
+      <label>Người dùng<select disabled title="Lọc nhật ký theo người dùng khi tính năng sẵn sàng"><option>Tất cả người dùng</option></select></label>
+      <label>Loại việc<select disabled title="Lọc nhật ký theo thao tác khi tính năng sẵn sàng"><option>Tất cả thao tác</option></select></label>
+      <label>Ngày<input type="date" disabled title="Lọc nhật ký theo ngày khi tính năng sẵn sàng"></label>
+    </div>
+    <div class="admin-empty-state"><svg class="icon"><use href="#icon-admin-audit"></use></svg><h3>Chưa có dữ liệu nhật ký</h3><p>Không có nội dung nhật ký nào được tải vào trình duyệt.</p></div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block help %}{% if section == 'runs' %}Lọc danh sách theo trạng thái, task hoặc người dùng. Quản trị có thể xem log và điều khiển mọi lượt; các lượt nghi treo được đưa lên đầu danh sách.{% elif section == 'users' %}Tìm tài khoản theo acc, lọc theo trạng thái, mở chi tiết để gán nhóm hoặc khóa/mở khóa. Nhật ký và lịch sử lượt chạy của người dùng tiếp tục được bổ sung ở bước sau.{% elif section == 'groups' %}Chọn nhóm ở cột bên trái. Quyền task được gộp theo thành viên; tick Sửa cấu hình sẽ tự bật Dùng. Nhóm mới mặc định không có quyền task.{% else %}Trong Quản trị, chọn mục con ở thanh ngang để quản lý người dùng, nhóm và quyền.{% endif %}{% endblock %}

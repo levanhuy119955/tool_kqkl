@@ -1,0 +1,32 @@
+# Thư viện cần cho PPC Tool (main_app_v2.py)
+# Cài: python -m pip install -r requirements.txt
+# Lưu ý: máy chạy tool cần cài sẵn Google Chrome (các task mở Chrome qua Playwright/Selenium)
+
+# Giao diện + cấu hình
+customtkinter
+keyring
+
+# Task 7 / 7.1 (Rà soát log & NKXL), Hậu kiểm ICD, Work 59, Gia hạn cert
+playwright
+requests
+openpyxl
+
+# Task 1, 4 (Kiểm tra cert, KPI) dùng Selenium
+selenium
+
+# Task 1, Gia hạn cert: tự bấm hộp thoại chọn chứng thư
+pyautogui
+
+# Gia hạn cert: đọc file .p12
+cryptography
+
+# Task 3: Thống kê lỗi
+pandas
+
+# Task 2.1: Số liệu HTKH Thứ 7 - đọc tổng đài trên MySQL (thư viện thuần Python, không cần cài MySQL)
+pymysql
+
+# Task 4: KPI đọc ảnh báo cáo Thứ 7 bằng Gemini (dùng key trong Cài đặt chung), không cần thư viện OCR.
+# (Tùy chọn) Chỉ khi KHÔNG có Gemini key mới cần easyocr - rất nặng (~1-2 GB PyTorch), không nên đưa vào bản exe:
+#   python -m pip install easyocr
+Pillow

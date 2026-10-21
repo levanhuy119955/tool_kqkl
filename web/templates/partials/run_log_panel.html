@@ -1,0 +1,56 @@
+<section class="task-panel task-log-panel" data-log-panel hidden>
+  <div class="run-log-progress" data-log-progress aria-hidden="true"></div>
+  <div class="run-log-header">
+    <div class="run-log-heading">
+      <div class="run-log-title-row">
+        <h2>Log lượt <span data-log-run-id></span></h2>
+        <span class="run-state-pill" data-run-state-pill data-status="queued" title="Trạng thái hiện tại của lượt; trạng thái thay đổi được cập nhật trực tiếp.">
+          <span class="run-state-icon" data-status-icon aria-hidden="true">
+            <i class="run-state-dot"></i><i class="run-state-spinner"></i><span class="run-state-symbol"></span>
+          </span>
+          <span data-status-label>Đang xếp hàng</span>
+        </span>
+      </div>
+      <p class="run-log-meta">
+        <span>Bắt đầu <time data-log-start></time></span>
+        <span aria-hidden="true">·</span>
+        <span>Đã chạy <time data-log-elapsed>00:00:00</time></span>
+        <span aria-hidden="true">·</span>
+        <span><span data-log-line-count>0</span> dòng</span>
+      </p>
+      <p class="run-log-state-message" data-log-run-state aria-live="polite">Đang tải log…</p>
+    </div>
+    <div class="task-log-tools">
+      <label class="autoscroll-toggle" title="Tự cuộn xuống cuối khi có dòng mới; bỏ chọn để đọc log cũ."><input type="checkbox" data-log-autoscroll checked> Tự cuộn</label>
+      <button type="button" class="help-button" data-help-topic="log" aria-label="Hướng dẫn đọc log" title="Giải thích các màu và thao tác trong khung log">?</button>
+      <button type="button" class="button-secondary" data-copy-log data-help-key="log.copy" title="Sao chép nội dung log vào bộ nhớ tạm">Sao chép log</button>
+      <button type="button" class="button-secondary" data-download-log data-help-key="log.download" title="Tải log của lượt này thành tệp .txt">Tải log (.txt)</button>
+      <button type="button" class="icon-button" data-run-screenshot data-help-key="run.screenshot" title="Chụp ảnh ở điểm an toàn tiếp theo của trình duyệt Playwright.">📷</button>
+    </div>
+  </div>
+  <div class="run-log-counts" aria-live="polite">
+    <span class="log-count-success" title="Số dòng được nhận diện là hoàn tất thành công."><i aria-hidden="true"></i><strong data-log-count="success">0</strong> thành công</span>
+    <span class="log-count-warning" title="Số dòng cảnh báo hoặc cần bạn chú ý."><i aria-hidden="true"></i><strong data-log-count="warning">0</strong> cần lưu ý</span>
+    <span class="log-count-error" title="Số dòng báo lỗi trong log."><i aria-hidden="true"></i><strong data-log-count="error">0</strong> lỗi</span>
+  </div>
+  <div class="run-log-filters" role="group" aria-label="Lọc dòng log">
+    <button type="button" class="is-active" data-log-filter="all" aria-pressed="true" title="Hiện tất cả dòng log.">Tất cả</button>
+    <button type="button" data-log-filter="error" aria-pressed="false" title="Chỉ hiện dòng log báo lỗi.">Lỗi</button>
+    <button type="button" data-log-filter="warning" aria-pressed="false" title="Chỉ hiện cảnh báo và dòng cần lưu ý.">Cần lưu ý</button>
+  </div>
+  <div class="run-log-viewport" data-log-viewport>
+    <div class="run-log" data-run-log role="log" aria-live="polite" aria-relevant="additions">
+      <div class="run-log-empty" data-log-empty>
+        <span class="run-log-empty-spinner" aria-hidden="true"></span>
+        <span>Đang chờ dòng log đầu tiên…</span>
+      </div>
+    </div>
+    <button type="button" class="run-log-new-lines" data-log-new-lines hidden title="Cuộn xuống cuối để xem các dòng mới nhất.">↓ Có dòng mới</button>
+  </div>
+  <div class="task-result-files" data-run-files></div>
+  <div class="run-shot-gallery" data-run-shots></div>
+</section>
+<dialog class="run-shot-dialog" data-run-shot-dialog>
+  <button type="button" class="icon-button" data-run-shot-close aria-label="Đóng ảnh">×</button>
+  <img data-run-shot-image alt="Ảnh chụp màn hình của lượt chạy">
+</dialog>

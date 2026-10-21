@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart
+cryptography
+itsdangerous
+keyring
+playwright
+requests
+pandas
+openpyxl

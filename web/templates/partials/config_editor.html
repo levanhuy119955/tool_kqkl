@@ -1,0 +1,72 @@
+<section class="admin-panel config-editor is-simple" data-config-editor
+         data-config-task="{{ config_task_id }}" data-user-id="{{ user.id }}"
+         data-config-ui="{{ task.config_ui if task is defined and task else '' }}"
+         data-admin="{{ 'true' if user.is_admin else 'false' }}"
+         data-csrf="{{ user.csrf_token }}">
+  <div class="admin-panel-heading config-editor-heading">
+    <div>
+      <h2>{{ config_title }}</h2>
+      <p>{{ config_description }}</p>
+    </div>
+    <div class="section-heading-actions">
+      {% if user.is_admin %}
+      <label class="config-advanced-toggle">
+        <input type="checkbox" data-config-advanced title="Bật để chọn phạm vi (Hệ thống / Nhóm / Cá nhân), xem giá trị đang lấy từ tầng nào, Bỏ ghi đè và Khóa cấp dưới. Tắt = chỉ hiện các ô cấu hình cho gọn (sửa ở phạm vi Nhóm). Ví dụ: bật để khóa link báo cáo chính thức ở tầng Hệ thống.">
+        Chế độ nâng cao
+      </label>
+      {% endif %}
+      <button type="button" class="help-button" data-help-topic="config" aria-label="Hướng dẫn cấu hình" title="Mở hướng dẫn cấu hình, kèm ví dụ">?</button>
+      <span class="config-version-badge" title="Phiên bản cấu hình hiện tại; mỗi lần Lưu tạo phiên bản mới (xem ở 'Lịch sử phiên bản' cuối trang).">Phiên bản <strong data-config-version>0</strong></span>
+    </div>
+  </div>
+  <div class="config-scope-controls">
+    {% if user.is_admin %}
+    <label data-config-scope-wrap>Phạm vi
+      <select data-config-scope data-help-key="config.scope" title="Cấu hình có 3 tầng: Hệ thống (áp dụng cho tất cả) → Nhóm → Cá nhân. Khi chạy, mỗi mục lấy giá trị ở tầng thấp nhất có đặt; tầng nào để trống thì dùng giá trị tầng trên.">
+        <option value="system">Hệ thống</option>
+        <option value="group">Nhóm</option>
+        <option value="user">Cá nhân (của tôi)</option>
+      </select>
+    </label>
+    {% else %}
+    <input type="hidden" data-config-scope value="user" title="Bạn chỉ chỉnh được cấu hình Cá nhân của mình.">
+    <span class="config-personal-scope" title="Thay đổi ở đây chỉ áp dụng cho các lượt chạy của chính bạn.">Phạm vi: Cá nhân (chỉ áp dụng cho bạn)</span>
+    {% endif %}
+    <label data-config-group-wrap>Nhóm
+      <select data-config-group title="Chọn nhóm cần xem / sửa cấu hình. Ví dụ: Phòng 1 - HTKH.">
+        {% for group in config_groups %}
+        <option value="{{ group.id }}" {% if config_group_id == group.id %}selected{% endif %}>{{ group.name }}</option>
+        {% else %}
+        <option value="">Chưa có nhóm</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="config-locked-hint" data-config-locked-hint hidden title="Các mục có ổ khóa được quản trị khóa ở tầng phía trên; hãy liên hệ quản trị nếu cần đổi.">🔒 Có mục đang bị khóa ở phạm vi cấp trên.</p>
+  </div>
+  <div class="config-fields-grid" data-config-fields>
+    <div class="empty-state">Đang tải cấu hình…</div>
+  </div>
+  <form class="config-editor-footer" data-config-form>
+    <div class="config-lock-controls" data-config-lock-controls></div>
+    <div class="config-editor-actions">
+      <span data-config-message role="status"></span>
+      <span class="config-dirty-state" data-config-dirty hidden>● Có thay đổi chưa lưu</span>
+      <button type="button" class="button-secondary" data-config-revert disabled title="Bỏ các thay đổi chưa lưu, nạp lại cấu hình đang dùng.">Hủy thay đổi</button>
+      <button type="submit" class="button-primary" data-help-key="config.save" title="Lưu thay đổi và tạo một phiên bản mới (phím tắt Ctrl+S).">💾 Lưu cấu hình (Ctrl+S)</button>
+    </div>
+  </form>
+  <details class="config-history">
+    <summary title="Mỗi lần Lưu tạo 1 phiên bản. Mở để xem, so sánh hoặc khôi phục bản cũ. Ví dụ: lỡ xóa nhầm NV → khôi phục bản trước.">Lịch sử phiên bản</summary>
+    <div class="config-history-controls">
+      <label>So sánh
+        <select data-config-compare-first title="Chọn phiên bản đầu để so sánh. Ví dụ: v3."><option value="">Phiên bản</option></select>
+      </label>
+      <label>với
+        <select data-config-compare-second title="Chọn phiên bản thứ hai. Ví dụ: v5 – xem từ v3 sang v5 đổi những gì."><option value="">Phiên bản</option></select>
+      </label>
+      <button type="button" class="button-secondary" data-config-compare data-help-key="config.compare" title="Hiện các mục thay đổi giữa hai phiên bản; không sửa cấu hình">So sánh</button>
+    </div>
+    <ul class="config-history-list" data-config-history-list></ul>
+    <div class="config-diff" data-config-diff hidden></div>
+  </details>
+</section>

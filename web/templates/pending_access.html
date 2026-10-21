@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Chờ cấp quyền · PPC Web{% endblock %}
+{% block content %}
+<section class="empty-state pending-access" data-pending-access>
+  <span class="pending-access-icon" aria-hidden="true">⏳</span>
+  <h1>Tài khoản đang chờ cấp quyền</h1>
+  <p>Quản trị đã được thông báo. Trang này sẽ tự chuyển vào PPC Web khi nhóm và quyền của bạn được cấp.</p>
+  <button class="button-secondary" type="button" onclick="window.location.reload()">Kiểm tra lại</button>
+</section>
+{% endblock %}

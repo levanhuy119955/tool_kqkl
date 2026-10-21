@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Đăng nhập · PPC Web{% endblock %}
+{% block content %}
+<section class="card login-card">
+  <h1>Đăng nhập PPC Web</h1>
+  <p>Dùng tài khoản Bkav. Lần đầu đăng nhập, máy chủ sẽ xác minh với CCS.</p>
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/login" class="stack" id="login-form">
+    <input type="hidden" name="login_csrf" value="{{ login_csrf }}">
+    <label for="acc">Tài khoản Bkav</label>
+    <input id="acc" name="acc" type="text" autocomplete="username" maxlength="80"
+           required title="Nhập tài khoản dùng để đăng nhập CCS">
+    <label for="password">Mật khẩu Bkav</label>
+    <input id="password" name="password" type="password" autocomplete="current-password"
+           maxlength="256" required title="Mật khẩu chỉ dùng xác minh CCS hoặc đăng nhập web; không hiển thị trong log">
+    <button type="submit" class="primary" title="Đăng nhập; lần đầu hoặc đổi mật khẩu sẽ xác minh với CCS">Đăng nhập</button>
+  </form>
+  <p class="muted">Người dùng mới cần quản trị thêm vào nhóm và cấp quyền task.</p>
+</section>
+<script>
+  document.getElementById("login-form").addEventListener("submit", function () {
+    const button = this.querySelector("button[type=submit]");
+    button.disabled = true;
+    button.textContent = "Đang đăng nhập / xác minh CCS nếu cần...";
+  });
+</script>
+{% endblock %}
+{% block help %}Nhập tài khoản Bkav. Lần đầu hoặc khi mật khẩu đổi, PPC Web đăng nhập CCS bằng trình duyệt ẩn để xác minh. Nếu không xác minh được, tài khoản web sẽ không được tạo hoặc cập nhật. Sau khi xác minh, mật khẩu được băm để kiểm tra đăng nhập và mã hóa để task có thể dùng sau này. Người dùng mới chưa có quyền task cho tới khi quản trị cấp.{% endblock %}
