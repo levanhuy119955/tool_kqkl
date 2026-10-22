@@ -1,6 +1,10 @@
-# ĐỀ XUẤT CẢI TIẾN CẤU HÌNH - PPC Tool (tool_kqkl)
+# ĐỀ XUẤT CẢI TIẾN & Ý TƯỞNG CHỜ LÀM - PPC (tool_kqkl)
 
-> Rà soát ngày 09/10/2026 (bản 5.6). **Chưa làm gì** - lưu lại để khi cần cải tiến thì xem lại.
+> **Cập nhật 22/10/2026: từ nay tập trung hoàn thiện bản WEB (PPC Web); bản desktop ít dùng, không cải tiến thêm.**
+> Trạng thái ghi theo bản web: ✅ đã làm · 🟡 làm một phần · ⏳ chưa làm.
+> Các ý tưởng / việc hoãn lại (hẹn giờ, AI nội bộ, Mail AI...) ở **mục 7**; việc cần chạy thử thật ở **mục 8**.
+>
+> Rà soát gốc ngày 09/10/2026 (bản desktop 5.6).
 > Mục tiêu: bớt các giá trị ghi cứng trong code để tool linh hoạt (vd chạy cho Phòng 2 với hàng đợi 6805 / 6901,
 > đổi máy chủ, đổi work, đổi mẫu báo cáo...) mà không phải sửa code.
 > Số dòng (file:dòng) đúng tại thời điểm rà soát, sau này sửa code có thể lệch vài dòng.
@@ -10,18 +14,18 @@
 
 ## 1. Tóm tắt - nên làm trước
 
-| # | Việc | Ảnh hưởng tới | Ưu tiên |
-|---|------|---------------|---------|
-| 1 | **"Hồ sơ phòng" (cấu hình tổng đài theo phòng)**: tên phòng, đầu số + điều kiện clid, hàng đợi chính / tràn, lời chào tính Nháy, báo bận, hộp thư, hàng đợi Tết | Task 2, 2.1, 2.2, 2.3 (đề xuất, số liệu lễ), SQL | Cao |
-| 2 | **Tên phòng dùng chung** (`dept_name`, đang ghi cứng "Phòng 1" ở nhiều chỗ) | Báo cáo ngày, KPI, Hậu kiểm, ảnh lịch, Excel, đọc file trực lễ | Cao |
-| 3 | **Ngưỡng tỷ lệ đáp ứng 95% dùng chung 1 chỗ** (đang có 5 chỗ, chỉ 2.2 sửa được) | Task 2, 2.1, KPI, 2.3 | Cao |
-| 4 | **Mật khẩu cert (.p12) chuyển vào keyring**, bỏ 2 chỗ ghi cứng | 1.1 Gia hạn cert, 1.2 Xuất cert VPN | Cao |
-| 5 | **Địa chỉ máy chủ** vào Cài đặt chung: EJBCA, danh sách CCS (ccs3/ccs2/ccs), voiprecord, rps | 1, 1.1, mọi task CCS, Task 7, Task 2 | Cao |
-| 6 | **Work CCS (59, 439) + phòng ban (AC1 = 80)** cấu hình được | Work 59, Báo cáo ngày, 2.1, Hậu kiểm, Xếp lịch | Cao |
-| 7 | **Google Sheet** (ID + tab) vào cấu hình | Task 2 (NS nghỉ), 2.1, Thống kê lỗi | Cao |
-| 8 | **Prompt AI + danh mục tình huống ra file riêng** (sửa không cần build) | Task 7, Hậu kiểm ICD | Cao |
-| 9 | **Ca làm việc Task 7** định nghĩa 1 chỗ (tên + giờ) | Task 7 | Cao |
-| 10 | Sửa mấy lỗi nhỏ phát hiện khi rà (mục 4) | - | TB |
+| # | Việc | Ảnh hưởng tới | Ưu tiên | Trạng thái (web, 22/10) |
+|---|------|---------------|---------|-------------------------|
+| 1 | **"Hồ sơ phòng" (cấu hình tổng đài theo phòng)**: tên phòng, đầu số + điều kiện clid, hàng đợi chính / tràn, lời chào tính Nháy, báo bận, hộp thư, hàng đợi Tết | Task 2, 2.1, 2.2, 2.3 (đề xuất, số liệu lễ), SQL | Cao | ⏳ (chỉ hàng đợi Tết cấu hình được) |
+| 2 | **Tên phòng dùng chung** (`dept_name`, đang ghi cứng "Phòng 1" ở nhiều chỗ) | Báo cáo ngày, KPI, Hậu kiểm, ảnh lịch, Excel, đọc file trực lễ | Cao | ⏳ |
+| 3 | **Ngưỡng tỷ lệ đáp ứng 95% dùng chung 1 chỗ** | Task 2, 2.1, KPI, 2.3 | Cao | ✅ `rate_threshold()` = Ngưỡng ở cấu hình Kiểm tra tỷ lệ đáp ứng |
+| 4 | **Mật khẩu cert (.p12) không ghi cứng** | Gia hạn cert, Xuất cert VPN | Cao | ✅ secret `cert_password` cấp Nhóm + ô mật khẩu riêng khi chạy Xuất cert VPN |
+| 5 | **Địa chỉ máy chủ** vào cấu hình: EJBCA, danh sách CCS (ccs3/ccs2/ccs), voiprecord, rps | Cert, mọi task CCS, Rà soát log, Báo cáo ngày | Cao | ⏳ |
+| 6 | **Work CCS (59, 439) + phòng ban (AC1 = 80)** cấu hình được | Work 59, Báo cáo ngày, Số liệu Thứ 7, Hậu kiểm, Xếp lịch | Cao | ⏳ |
+| 7 | **Google Sheet** (ID + tab) vào cấu hình | Báo cáo ngày (NS nghỉ), Số liệu Thứ 7, Thống kê lỗi | Cao | 🟡 Số liệu Thứ 7 ✅ (`thu7_sheet_url/tab`), Thống kê lỗi ✅ (`google_sheet_url`); sheet NS nghỉ của Báo cáo ngày ⏳ |
+| 8 | **Prompt AI + danh mục tình huống sửa được không cần sửa code** | Rà soát log, Hậu kiểm ICD | Cao | 🟡 Rà soát log / Đánh giá log từ file ✅ (Cấu hình chấm: mỗi cột 1 prompt, nhiều bộ cấu hình, phiên bản); Hậu kiểm ICD ⏳ |
+| 9 | **Ca làm việc Rà soát log** định nghĩa 1 chỗ (tên + giờ) | Rà soát log | Cao | 🟡 chọn ca trong Cấu hình chấm; giờ từng ca vẫn trong code |
+| 10 | Sửa mấy lỗi nhỏ phát hiện khi rà (mục 4) | - | TB | 🟡 1-5 ✅, 10 ✅ trên web; 6-9 ⏳ |
 
 ---
 
@@ -208,11 +212,11 @@ Phần lớn đã cấu hình được (NV, ca, phụ trách, mốc, đổi lị
 3. ✅ **Ngưỡng 95% ở 5 chỗ** - giờ tất cả đọc 1 chỗ: `task_kiem_tra_tldu.rate_threshold()` = ô "Ngưỡng tỷ lệ đạt (%)" ở card 2.2 > ⚙ Cài đặt > Nâng cao (Task 2, 2.1, 2.2, KPI, Đề xuất 2.3).
 4. ✅ **Mật khẩu cert dán cứng 2 lần** - đã chuyển vào keyring (`cert_password`, ô "Mật khẩu chung chứng thư số" ở ⚙ CÀI ĐẶT CHUNG mục 1); task 1.1 / 1.2 đọc từ đó, chưa nhập thì báo lỗi; ô mật khẩu card 1.2 để trống = dùng mật khẩu chung. (Script cũ chạy riêng `main_export_Cert_VPN.py` - không dùng trong tool, không đóng gói - vẫn còn mật khẩu trong code.)
 5. ✅ **File mật khẩu trong zip khác nhau** - cả 1.1 và 1.2 dùng chung `Pass.txt` (hằng số `PASS_FILE_NAME` trong task_gia_han_cert).
-6. **Mặc định MySQL lặp 2 nơi** (thu7:26-28, main_app_v2:2118-2119).
-7. **xep_lich tách chuỗi câu SQL của 2.1** để thay hàng đợi - đổi câu SQL 2.1 là phần số liệu lễ hỏng.
-8. **task_clean_junk.py** không còn gắn vào giao diện (có thể là code thừa); nếu dùng lại thì nó dọn Thùng rác vĩnh viễn không hỏi.
-9. Nhãn card "EJBCA (30 ngày)", chú thích "20:59 / 23:59 / ≥ 95%" là chữ cố định, không theo cấu hình thật.
-10. Thư mục profile Chrome "User Data PPC" lặp ở ngay:437 và kpi:430.
+6. ⏳ **Mặc định MySQL lặp 2 nơi** (thu7:26-28, main_app_v2:2118-2119). Web: MySQL cấu hình ở Số liệu Thứ 7, chỉ còn giá trị mặc định lặp.
+7. ⏳ **xep_lich tách chuỗi câu SQL của Số liệu Thứ 7** để thay hàng đợi (`sql.split("AND (dst IN (6801, 6803)")`, task_xep_lich ~2624) - đổi câu SQL Thứ 7 là phần Số liệu lễ hỏng. Làm cùng "Hồ sơ phòng".
+8. ⏳ **task_clean_junk.py** không còn gắn vào giao diện (code thừa, bản web không dùng); nếu dùng lại thì nó dọn Thùng rác vĩnh viễn không hỏi -> nên xóa file.
+9. ⏳ Chữ cố định không theo cấu hình thật: "EJBCA (30 ngày)", "20:59 / 23:59 / ≥ 95%" (bản desktop; trên web kiểm tra lại tooltip / hướng dẫn khi làm mục 5).
+10. ✅ Web: profile Chrome cố định theo người dùng (`C:\ProgramData\PPC_Web\profiles\<acc>\vala`, `vala_relay`), không còn lặp đường dẫn.
 
 ---
 
@@ -227,9 +231,48 @@ Phần lớn đã cấu hình được (NV, ca, phụ trách, mốc, đổi lị
 
 ---
 
-## 6. Gợi ý thứ tự làm khi cần
-1. **Đợt 1 (nhanh, ít rủi ro):** sửa các lỗi ở mục 4; ngưỡng 95% dùng chung; mật khẩu cert vào keyring; `dept_name`.
-2. **Đợt 2:** Cài đặt chung thêm máy chủ (EJBCA, CCS hosts, voiprecord, rps, endpoint AI), Google Sheet, link Vala, mẫu Excel.
-3. **Đợt 3:** Hồ sơ phòng cho Task 2.1 + Số liệu lễ + Đề xuất số người (ghép SQL từ cấu hình, nút xem SQL).
-4. **Đợt 4:** Prompt / danh mục ra file ngoài (Task 7, Hậu kiểm); ca Task 7.
-5. **Đợt 5:** Task 2.2 theo hồ sơ phòng (phức tạp nhất), Hậu kiểm theo nhóm cấu hình.
+### 5b. Đã cấu hình được trên WEB (thêm so với desktop, tới 22/10/2026)
+- **Cấu hình 3 cấp** Hệ thống / Nhóm / Cá nhân, bí mật mã hóa; quyền theo nhóm + quyền riêng từng người.
+- **Báo cáo ngày:** acc trực đêm / ca ngày, người nhận Vala (`daily_vala_recipients`).
+- **Work 59:** acc nguồn / đích, chu kỳ quét, danh sách acc.
+- **Số liệu Thứ 7:** Google Sheet (URL + tab), MySQL (host / port / user / mật khẩu).
+- **Thống kê lỗi:** URL Google Sheet.
+- **KPI tháng:** link nhóm Vala (`kpi_vala_url`), tổng nhân sự (`kpi_total_staff`).
+- **Rà soát log / Đánh giá log từ file:** Cấu hình chấm (cột + prompt, nhiều bộ, phiên bản, chấm thử), model AI.
+- **Cert:** file .p12 đăng nhập EJBCA + mật khẩu (cấp Nhóm), mật khẩu cert chung.
+- **Chuyển tiếp box Vala:** danh sách box (tên hoặc link box), work, acc nhận khi chưa chia, bắt đầu mới bỏ tin cũ.
+- **Xếp lịch:** toàn bộ như desktop + bảng kéo thả, ghi đè lịch CCS, số liệu / đề xuất lễ.
+- **Cổng web:** tự chuyển cổng dự phòng khi 8443 bị chiếm, cố định bằng `C:\ProgramData\PPC_Web\port.txt`.
+
+## 6. Gợi ý thứ tự làm khi cần (bản web)
+1. **Đợt A (nhanh, ít rủi ro):** `dept_name` (tên phòng dùng chung); sheet NS nghỉ của Báo cáo ngày vào cấu hình; xóa `task_clean_junk.py`; mặc định MySQL 1 chỗ.
+2. **Đợt B:** cấu hình máy chủ cấp Hệ thống (EJBCA, CCS hosts, voiprecord, rps, endpoint AI); work + phòng ban CCS; mẫu Excel KPI chọn file.
+3. **Đợt C:** Hồ sơ phòng cho Số liệu Thứ 7 + Số liệu lễ + Đề xuất số người (ghép SQL từ cấu hình, nút xem SQL, bỏ tách chuỗi SQL).
+4. **Đợt D:** prompt / danh mục tình huống Hậu kiểm ICD sửa trên web; giờ ca Rà soát log.
+5. **Đợt E:** Kiểm tra tỷ lệ đáp ứng theo hồ sơ phòng (phức tạp nhất), Hậu kiểm theo nhóm cấu hình.
+
+---
+
+## 7. Ý tưởng / việc hoãn lại - chờ làm (bản web)
+
+| # | Việc | Ghi chú | Khi nào làm |
+|---|------|---------|-------------|
+| 1 | **Hẹn giờ chạy task tự động** (Đợt 4 của thiết kế web) | Báo cáo ngày đầu ngày, Work 59, Số liệu Thứ 7 tối thứ 7, Chuyển tiếp box Vala chạy nền... | Khi dựng **server riêng** (anh HuyLV hẹn 20/10) |
+| 2 | **AI nội bộ (chạy trong mạng, dữ liệu không ra ngoài)** | Thêm lựa chọn "AI nội bộ" chuẩn OpenAI (Base URL + model + key mã hóa) cho LM Studio / Ollama / vLLM. Thử 21/10 trên máy hiện tại (i3, 8 GB RAM, không GPU, model 1,5B): trả lời sai + 12-80 giây/câu -> **không dùng được**. Cần server GPU 12-16 GB VRAM, model Qwen2.5 7B-14B, thêm Whisper (chuyển ghi âm thành chữ) để chấm log | Khi có server GPU |
+| 3 | **Mail AI** (phân loại thư hàng đợi CCS Work 126) lên web | Đang chạy riêng ở `Desktop\Mail AI` (Task Scheduler). Có AI nội bộ thì dữ liệu thư không phải gửi Gemini | Anh HuyLV hoãn, làm khi cần |
+| 4 | **Kho tri thức + bot chăm sóc chat Zalo** | Bản thử ở `Desktop\Kho_Tri_Thuc` (chưa test); tầng dữ liệu nội bộ chỉ dùng AI nội bộ | Sau mục 2 |
+| 5 | **Tự dọn dữ liệu lượt chạy cũ** | Log, file kết quả, ảnh chụp, profile Chrome riêng của lượt cũ trong `C:\ProgramData\PPC_Web\runs` (22/10: ~49 MB / 46 lượt, profile cũ ở lượt #23, #27, #70 ~50 MB). Cấu hình giữ N ngày, quản trị bấm dọn | Khi ổ đầy / làm cùng hẹn giờ |
+| 6 | **Hai người cùng chạy thử 1 task / quản trị dừng lượt của người khác** | Anh HuyLV để sau (19/10); kiểm tra lại khi test nhiều người dùng | Khi test nhiều người |
+| 7 | Chỉ báo "đang chạy" trên thanh đầu trang (mọi trang) | Khung tiến độ đã có ở Xếp lịch (22/10); chỉ báo chung giúp thấy lượt nền ở bất kỳ trang nào | Khi cần |
+| 8 | Đổi `@app.on_event` sang `lifespan` (FastAPI báo DeprecationWarning lúc chạy run_web.bat) | Kỹ thuật, không ảnh hưởng người dùng | Khi nâng cấp thư viện |
+| 9 | Bản desktop: build lại .exe với các sửa gần đây | Desktop ít dùng -> chỉ build khi thật sự cần | Khi cần |
+
+## 8. Việc cần chạy thử thật trên web (đã code, chưa xác nhận)
+- Gia hạn cert (chạy thật), Xuất cert VPN.
+- Số liệu Thứ 7 (ghi Google Sheet), Đánh giá log từ file.
+- Chuyển tiếp box Vala **chạy thật** (đã chạy thử đọc tin OK 20/10 sau khi Vala đổi giao diện; còn chuẩn hóa link có ký tự lạ).
+- Báo cáo ngày gửi Vala sau khi sửa dải "kết nối gián đoạn" che nút tìm kiếm (22/10).
+- Xếp lịch: nhập lịch lên CCS chế độ **Ghi đè**.
+- Đăng nhập dự phòng qua Vala khi CCS không vào được.
+- Quyền riêng từng người; nhiều người dùng cùng lúc.
+- Tự chuyển cổng dự phòng khi 8443 bị chiếm (22/10).
