@@ -799,6 +799,33 @@ _CHAT_SEARCH_RE = re.compile(r"Tìm kiếm và bắt đầu (cuộc )?hội", re
 _CHAT_SEARCH_ICON = "._2tb72"       # biểu tượng 🔍 cạnh chữ "Trò chuyện" (theo code click người dùng ghi 20/10/2026)
 
 
+_HIDE_BANNER_JS = """
+() => {
+  // Dải vàng 'Kết nối trực tuyến đến hệ thống tạm thời bị gián đoạn...' của Vala đè lên đầu cột Trò chuyện -> che nút 🔍
+  let n = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.children.length > 3) continue;
+    const t = (el.innerText || '').trim();
+    if (!/^Kết nối trực tuyến .*gián đoạn/i.test(t)) continue;
+    let box = el;
+    while (box.parentElement && box.parentElement !== document.body
+           && (box.parentElement.innerText || '').trim().length < t.length + 40) box = box.parentElement;
+    box.style.setProperty('display', 'none', 'important');
+    n++;
+  }
+  return n;
+}
+"""
+
+
+def vala_hide_banners(page) -> int:
+    """Ẩn dải báo 'kết nối gián đoạn' của Vala (chỉ ẩn trên màn hình, không ảnh hưởng Vala). Trả về số dải đã ẩn"""
+    try:
+        return page.evaluate(_HIDE_BANNER_JS) or 0
+    except Exception:
+        return 0
+
+
 def vala_chat_search(page, timeout_ms=30000):
     """Ô 'Tìm kiếm và bắt đầu cuộc hội thoại' của phần CHAT. Vala bản mới (20/10/2026) mở trang Bảng tin sau đăng nhập –
     ô tìm kiếm chat chỉ có ở phần Chat -> chưa thấy thì mở trang chat (/messenger/), vẫn chưa thì bấm biểu tượng chat ở
@@ -815,10 +842,17 @@ def vala_chat_search(page, timeout_ms=30000):
     def _open_search_icon():
         # Vala mới: ô tìm kiếm ẩn sau biểu tượng 🔍 – bấm (code click ghi lại bấm 2 lần mới hiện ô)
         icon = page.locator(f"{_CHAT_SEARCH_ICON} > svg, {_CHAT_SEARCH_ICON}").first
+        vala_hide_banners(page)
         for _ in range(2):
             try:
-                if icon.count():
+                if not icon.count():
+                    return False
+                try:
                     icon.click(timeout=5000)
+                except Exception:
+                    # Bị phần tử khác đè (dải báo, popup...) -> bấm thẳng bằng sự kiện click, không cần trúng tọa độ
+                    vala_hide_banners(page)
+                    icon.dispatch_event("click")
             except Exception:
                 return False
             if _wait(3000):

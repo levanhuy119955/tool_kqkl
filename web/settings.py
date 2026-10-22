@@ -14,7 +14,28 @@ LOG_DIR = DATA_ROOT / "logs"
 SERVER_LOG_PATH = LOG_DIR / "server.log"
 
 HOST = "0.0.0.0"
-PORT = 8443
+DEFAULT_PORT = 8443
+# Cổng cố định do người dùng chọn: file C:\ProgramData\PPC_Web\port.txt (chỉ chứa số cổng) hoặc biến môi trường PPC_WEB_PORT
+PORT_FILE = DATA_ROOT / "port.txt"
+# Cổng chính bị phần mềm khác chiếm (vd BkavCA Signer Plugin cũng dùng 8443) -> thử lần lượt các cổng dự phòng này
+FALLBACK_PORTS = (9443, 8444, 10443, 18443)
+
+
+def _configured_port() -> int:
+    raw = os.environ.get("PPC_WEB_PORT", "").strip()
+    if not raw:
+        try:
+            raw = PORT_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            raw = ""
+    try:
+        value = int(raw)
+        return value if 1 <= value <= 65535 else DEFAULT_PORT
+    except ValueError:
+        return DEFAULT_PORT
+
+
+PORT = _configured_port()
 SESSION_MAX_AGE_SECONDS = 12 * 60 * 60
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60

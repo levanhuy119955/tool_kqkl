@@ -1,4 +1,117 @@
 (() => {
+  // ===== Khung tiến độ dùng chung cho các chức năng chạy nền (Xếp lịch, đọc CCS, số liệu lễ...) =====
+  // window.ppcRunProgress(run, box, {onDone}) – vẽ vào box: trạng thái + thời gian chạy + 5 dòng log mới nhất
+  // + nút Xem log đầy đủ / Dừng. Xong -> khung xanh (OK) / đỏ (lỗi) kèm tóm tắt kết quả.
+  const RUN_DONE = ["completed", "failed", "stopped"];
+  const RUN_LABEL = {queued: "Đang xếp hàng", running: "Đang chạy", waiting_input: "Chờ bạn trả lời ở 🔔", paused: "Tạm dừng",
+    stopping: "Đang dừng", completed: "Xong", failed: "LỖI", stopped: "Đã dừng"};
+  const fmtElapsed = (sec) => {
+    sec = Math.max(0, Math.floor(sec));
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return m ? `${m} phút ${String(s).padStart(2, "0")} giây` : `${s} giây`;
+  };
+  const runApi = async (url, options = {}) => {
+    const response = await fetch(url, {headers: {"X-CSRF-Token": document.body.dataset.csrf || ""}, ...options});
+    let data = {};
+    try { data = await response.json(); } catch { data = {}; }
+    if (!response.ok) throw new Error(data.detail || "Lỗi kết nối.");
+    return data;
+  };
+  const progressBoxes = new WeakMap();
+  window.ppcRunProgress = (run, box, {onDone = null} = {}) => {
+    if (!run || !box) return;
+    const prev = progressBoxes.get(box);
+    if (prev) prev.cancelled = true;
+    const me = {cancelled: false};
+    progressBoxes.set(box, me);
+    const opened = Date.now();
+    box.hidden = false;
+    box.className = "run-progress-card is-active";
+    box.dataset.runId = run.id;
+    box.replaceChildren();
+    const make = (tag, cls, text) => {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    const head = make("div", "rpc-head");
+    const spin = make("span", "rpc-spinner");
+    spin.setAttribute("aria-hidden", "true");
+    const title = make("strong", "", `Lượt #${run.id}${run.task_name ? ` · ${run.task_name}` : ""}`);
+    const pill = make("span", "rpc-pill", RUN_LABEL[run.status] || "Đang xếp hàng");
+    const time = make("span", "rpc-time");
+    const tools = make("span", "rpc-tools");
+    const view = make("a", "button-secondary small-button", "📄 Xem log đầy đủ");
+    view.href = `/tasks/${encodeURIComponent(run.task_id || "")}?run=${run.id}`;
+    view.target = "_blank";
+    view.rel = "noopener";
+    view.title = "Mở log chi tiết của lượt này ở tab mới (trang đang làm giữ nguyên).";
+    const stop = make("button", "button-secondary small-button", "⏹ Dừng");
+    stop.type = "button";
+    stop.title = "Dừng hẳn lượt chạy này.";
+    stop.addEventListener("click", async () => {
+      if (!window.confirm(`Dừng hẳn lượt #${run.id}?`)) return;
+      stop.disabled = true;
+      try { await runApi(`/api/runs/${run.id}/stop`, {method: "POST"}); }
+      catch (error) { stop.disabled = false; window.alert(error.message); }
+    });
+    tools.append(view, stop);
+    head.append(spin, title, pill, time, tools);
+    const lines = make("div", "rpc-lines");
+    lines.append(make("div", "rpc-line rpc-muted", "Đang khởi động… (chạy nền bằng Chrome ẩn, có thể mất vài giây)"));
+    box.append(head, lines);
+    box.scrollIntoView({behavior: "smooth", block: "nearest"});
+    let t0 = null;
+    let finished = false;
+    const clock = window.setInterval(() => {
+      if (me.cancelled || finished) { window.clearInterval(clock); return; }
+      time.textContent = `⏱ ${fmtElapsed((Date.now() - (t0 || opened)) / 1000)}`;
+    }, 1000);
+    const renderLines = (records) => {
+      if (!records.length) return;
+      lines.replaceChildren(...records.slice(-5).map((r) => {
+        const level = typeof r === "object" ? r.level : "info";
+        return make("div", `rpc-line rpc-${["success", "warning", "error"].includes(level) ? level : "info"}`,
+          typeof r === "object" ? (r.text || "") : String(r));
+      }));
+    };
+    const tick = async () => {
+      if (me.cancelled) return;
+      try {
+        const [info, log] = await Promise.all([
+          runApi(`/api/runs/${run.id}`),
+          runApi(`/api/runs/${run.id}/log?tail=5`).catch(() => ({lines: []})),
+        ]);
+        if (me.cancelled) return;
+        const r = info.run || {};
+        const status = r.status === "running" && r.waiting_prompt_id ? "waiting_input" : r.status;
+        const parsed = Date.parse(r.started_at || "");
+        if (Number.isFinite(parsed)) t0 = parsed;
+        if (title.textContent.indexOf("·") < 0 && r.task_name) title.textContent = `Lượt #${run.id} · ${r.task_name}`;
+        pill.textContent = r.status === "queued" && r.queue_position
+          ? `Đang xếp hàng (thứ ${r.queue_position})` : (RUN_LABEL[status] || status);
+        renderLines(log.lines || []);
+        box.classList.toggle("is-waiting", status === "waiting_input");
+        if (RUN_DONE.includes(status)) {
+          finished = true;
+          const ok = status === "completed";
+          const end = Date.parse(r.ended_at || r.finished_at || "");
+          if (t0 && Number.isFinite(end)) time.textContent = `⏱ ${fmtElapsed((end - t0) / 1000)}`;
+          box.className = `run-progress-card ${ok ? "is-ok" : "is-error"}`;
+          spin.remove();
+          stop.remove();
+          const msg = r.summary || r.error || "";
+          if (msg) lines.append(make("div", `rpc-line rpc-${ok ? "success" : "error"} rpc-final`, `${ok ? "✔" : "✖"} ${msg}`));
+          if (onDone) onDone(ok, r);
+          return;
+        }
+      } catch { /* mạng chập chờn: thử lại */ }
+      window.setTimeout(tick, 2000);
+    };
+    tick();
+  };
+
   const sidebar = document.getElementById("sidebar");
   const toggle = document.querySelector("[data-sidebar-toggle]");
   const backdrop = document.querySelector("[data-sidebar-close]");
@@ -2818,6 +2931,17 @@
         toast(error.message || "Không cập nhật được thông báo.", true);
       }
     });
+    // Trang tự tải lại khi 1 lượt chạy đổi trạng thái (để cập nhật danh sách lượt) – NHƯNG không tải lại khi đang làm dở:
+    // đang ở màn Xếp lịch / sửa cấu hình, đang mở hộp thoại, đang gõ, hoặc đang theo dõi 1 khung tiến độ
+    const visible = (node) => Boolean(node && node.offsetParent !== null);
+    const pageSafeToReload = () => {
+      if (document.querySelector("dialog[open]")) return false;
+      const active = document.activeElement;
+      if (active && active.matches && active.matches("input, textarea, select, [contenteditable='true']")) return false;
+      return ![...document.querySelectorAll(
+        "[data-roster-app], [data-task7-editor], [data-config-editor], .config-editor, .run-progress-card.is-active",
+      )].some(visible);
+    };
     const connectUpdates = () => {
       updatesSocket = new WebSocket(`${protocol}//${window.location.host}/ws/updates`);
       updatesSocket.addEventListener("open", () => {
@@ -2827,9 +2951,9 @@
       });
       updatesSocket.addEventListener("message", (event) => {
         const message = JSON.parse(event.data);
-        if (message.type === "status" && message.status !== "waiting_input") {
+        if (message.type === "status" && message.status !== "waiting_input" && pageSafeToReload()) {
           window.clearTimeout(reloadTimer);
-          reloadTimer = window.setTimeout(() => window.location.reload(), 450);
+          reloadTimer = window.setTimeout(() => { if (pageSafeToReload()) window.location.reload(); }, 450);
         }
         if (message.type === "prompt") {
           toast(message.prompt?.user_acc

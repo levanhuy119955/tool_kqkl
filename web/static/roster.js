@@ -121,6 +121,7 @@
 
   // ---------- lượt chạy CCS (đọc lịch / lấy ca / nhập CCS): theo dõi tại chỗ ----------
   const watchRun = (run, statusBox, onDone) => {
+    if (window.ppcRunProgress) { window.ppcRunProgress(run, statusBox, {onDone}); return; }    // khung tiến độ chung (app.js)
     const show = (text, cls = "") => { statusBox.className = `rs-run-status ${cls}`; statusBox.textContent = text; };
     show(`Lượt #${run.id} đang xếp hàng… (xem log đầy đủ ở tab Lịch sử)`);
     const tick = async () => {

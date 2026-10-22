@@ -10,6 +10,8 @@ import logging
 import os
 import re
 import secrets
+import socket
+import subprocess
 import sys
 import time
 import uuid
@@ -186,8 +188,7 @@ def startup():
     run_manager.start()
     logging.getLogger("ppc_web").info("PPC Web is ready at https://<computer-name-or-IP>:%s", settings.PORT)
     logging.getLogger("ppc_web").info(
-        "If approved by IT, open the firewall manually in elevated PowerShell: "
-        "New-NetFirewallRule -DisplayName 'PPC Web 8443' -Direction Inbound -Protocol TCP -LocalPort 8443 -Action Allow"
+        "If approved by IT, open the firewall manually in elevated PowerShell: %s", _firewall_command(settings.PORT)
     )
 
 
@@ -4061,6 +4062,87 @@ def update_group_permissions(
     return _admin_form_redirect("notice=permissions_saved", section="groups", group_id=group_id)
 
 
+def _firewall_command(port: int) -> str:
+    return (f"New-NetFirewallRule -DisplayName 'PPC Web {port}' -Direction Inbound -Protocol TCP "
+            f"-LocalPort {port} -Action Allow")
+
+
+def _port_free(port: int) -> bool:
+    """Thử giữ cổng giống hệt cách server sẽ mở (0.0.0.0, độc quyền trên Windows) rồi nhả ra ngay"""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind((settings.HOST, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _port_owner(port: int) -> str:
+    """'BkavCA Signer Plugin 2.0.exe (PID 24652)' – phần mềm đang giữ cổng; không xác định được -> ''"""
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        pid = next((line.split()[-1] for line in out.splitlines()
+                    if "LISTEN" in line.upper() and len(line.split()) >= 5
+                    and line.split()[1].rsplit(":", 1)[-1] == str(port)), "")
+        if not pid:
+            return ""
+        task = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
+                              text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        name = task.strip().split('","')[0].strip('"') if task.strip().startswith('"') else ""
+        return f"{name} (PID {pid})" if name else f"PID {pid}"
+    except Exception:
+        return ""
+
+
+def _say(message: str, level=logging.INFO):
+    """In ra cửa sổ run_web.bat (người chạy thấy ngay) và ghi server.log"""
+    try:
+        print(message, flush=True)
+    except Exception:
+        pass
+    logging.getLogger("ppc_web").log(level, message)
+
+
+def _choose_port() -> int:
+    """Cổng cấu hình còn trống -> dùng luôn. Bị chiếm -> báo rõ ai chiếm + tự chuyển sang cổng dự phòng trống đầu tiên.
+    Không còn cổng nào -> báo cách xử lý rồi thoát (mã lỗi 1)."""
+    wanted = settings.PORT
+    if _port_free(wanted):
+        return wanted
+    owner = _port_owner(wanted)
+    line = "=" * 78
+    _say(line, logging.WARNING)
+    _say(f"[!] CỔNG {wanted} ĐANG BỊ PHẦN MỀM KHÁC CHIẾM: {owner or 'không xác định được phần mềm'}", logging.WARNING)
+    if "bkavca" in owner.lower() or "signer" in owner.lower():
+        _say("    (Plugin ký số BkavCA cũng dùng cổng 8443 – bật trước PPC Web thì PPC Web không mở được cổng này.)",
+             logging.WARNING)
+    for port in settings.FALLBACK_PORTS:
+        if port != wanted and _port_free(port):
+            _say(f"[+] Tự chuyển PPC Web sang cổng dự phòng {port}.", logging.WARNING)
+            _say(f"    Địa chỉ mới:  https://localhost:{port}   (máy khác: https://<tên máy hoặc IP>:{port})",
+                 logging.WARNING)
+            _say("    Máy khác vào được cần mở tường lửa cổng mới (chỉ khi IT đồng ý, PowerShell quyền quản trị):",
+                 logging.WARNING)
+            _say(f"    {_firewall_command(port)}", logging.WARNING)
+            _say(f"    Muốn dùng CỐ ĐỊNH cổng này (không đổi qua lại theo plugin): tạo file {settings.PORT_FILE} "
+                 f"chỉ chứa dòng {port}", logging.WARNING)
+            _say(f"    Muốn quay về cổng {wanted}: tắt phần mềm đang chiếm cổng rồi chạy lại run_web.bat.",
+                 logging.WARNING)
+            _say(line, logging.WARNING)
+            return port
+    _say(f"[-] Các cổng dự phòng {', '.join(map(str, settings.FALLBACK_PORTS))} cũng đều bận -> PPC Web không mở được.",
+         logging.ERROR)
+    _say(f"    Cách xử lý: tắt phần mềm đang chiếm cổng {wanted} rồi chạy lại, hoặc ghi 1 cổng trống khác vào file "
+         f"{settings.PORT_FILE}.", logging.ERROR)
+    _say(line, logging.ERROR)
+    raise SystemExit(1)
+
+
 def main():
     settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
@@ -4085,6 +4167,8 @@ def main():
     log_config["loggers"]["uvicorn.error"]["propagate"] = True
     log_config["loggers"]["uvicorn.access"]["handlers"] = ["file"]
     log_config["loggers"]["uvicorn.access"]["propagate"] = False
+    settings.PORT = _choose_port()
+    _say(f"PPC Web đang chạy: https://localhost:{settings.PORT}  (máy khác: https://<tên máy hoặc IP>:{settings.PORT})")
     uvicorn.run(
         app,
         host=settings.HOST,

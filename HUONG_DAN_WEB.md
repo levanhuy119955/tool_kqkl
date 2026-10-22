@@ -135,6 +135,7 @@ tool desktop **trên máy chủ** (server phải chạy bằng đúng tài kho�
 
 | Hiện tượng | Cách xử lý |
 |---|---|
+| Bấm `run_web.bat` báo **CỔNG 8443 ĐANG BỊ PHẦN MỀM KHÁC CHIẾM** | Thường do plugin ký số **BkavCA Signer Plugin** (cũng dùng 8443) bật trước. Web tự chuyển sang cổng dự phòng (9443, 8444…) và in địa chỉ mới + lệnh mở tường lửa cho cổng đó. Muốn cố định 1 cổng: tạo file `C:\ProgramData\PPC_Web\port.txt` chỉ chứa số cổng (vd `9443`). Muốn quay về 8443: tắt phần mềm đang chiếm rồi chạy lại |
 | Không vào được `https://…:8443` từ máy khác | Kiểm tra server đang chạy, tường lửa cổng 8443 (mục 1), đúng tên máy / IP |
 | Lượt báo "Không tìm thấy mật khẩu CCS đã xác minh" | Đăng xuất rồi đăng nhập lại web |
 | Lượt "nghi treo" (không có log mới quá N phút) | Dừng hẳn; không được thì Ngắt cứng (quản trị / lượt nghi treo) |
