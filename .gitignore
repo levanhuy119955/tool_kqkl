@@ -7,3 +7,11 @@ build/
 dist/
 *.spec
 .vscode/
+# Bí mật / dữ liệu cục bộ - không đưa lên git
+config.json
+Pass.txt
+*.p12
+*.pfx
+*.db
+*.sqlite
+.env
