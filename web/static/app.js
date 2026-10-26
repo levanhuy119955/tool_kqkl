@@ -4,7 +4,7 @@
   // + nút Xem log đầy đủ / Dừng. Xong -> khung xanh (OK) / đỏ (lỗi) kèm tóm tắt kết quả.
   const RUN_DONE = ["completed", "failed", "stopped"];
   const RUN_LABEL = {queued: "Đang xếp hàng", running: "Đang chạy", waiting_input: "Chờ bạn trả lời ở 🔔", paused: "Tạm dừng",
-    stopping: "Đang dừng", completed: "Xong", failed: "LỖI", stopped: "Đã dừng"};
+    stopping: "Đang dừng", completed: "Hoàn tất", failed: "Lỗi", stopped: "Đã dừng"};
   const fmtElapsed = (sec) => {
     sec = Math.max(0, Math.floor(sec));
     const m = Math.floor(sec / 60), s = sec % 60;
@@ -111,6 +111,31 @@
     };
     tick();
   };
+
+  // Nhớ nhóm chọn gần nhất cho từng task (tab Chạy / Cấu hình / Hẹn giờ dùng chung 1 khóa), lưu trên trình duyệt.
+  // Chạy TRƯỚC các phần khác của trang để chúng đọc đúng nhóm ngay từ đầu.
+  window.ppcGroupKey = (taskId) => `ppc-group-${taskId}`;
+  document.querySelectorAll("select[data-run-group], select[data-config-group]").forEach((select) => {
+    const taskId = select.closest("[data-task-id]")?.dataset.taskId || select.closest("[data-config-task]")?.dataset.configTask;
+    if (!taskId) return;
+    const key = window.ppcGroupKey(taskId);
+    let saved = "";
+    try { saved = window.localStorage.getItem(key) || ""; } catch { saved = ""; }
+    const fromLink = new URLSearchParams(window.location.search).get("group_id") || "";
+    const pick = [fromLink, saved].find((value) => value && [...select.options].some((option) => option.value === value));
+    if (pick) select.value = pick;          // link từ mục khác (vd ⚙ Cấu hình chung) > nhóm chọn gần nhất
+    select.addEventListener("change", () => {
+      try { window.localStorage.setItem(key, select.value); } catch { /* chặn lưu trữ: bỏ qua */ }
+    });
+  });
+
+  // Quản trị → Nhóm: hộp thoại Đổi tên / Xóa nhóm
+  document.querySelectorAll("[data-group-dialog-open]").forEach((button) => {
+    button.addEventListener("click", () => document.querySelector(`[data-group-dialog="${button.dataset.groupDialogOpen}"]`)?.showModal());
+  });
+  document.querySelectorAll("[data-group-dialog-close]").forEach((button) => {
+    button.addEventListener("click", () => button.closest("dialog")?.close());
+  });
 
   const sidebar = document.getElementById("sidebar");
   const toggle = document.querySelector("[data-sidebar-toggle]");
@@ -520,6 +545,7 @@
     if (target.matches("[data-download-log]")) return helpTexts.tooltips["log.download"];
     if (target.matches("[data-log-new-lines]")) return helpTexts.tooltips["log.new"];
     if (target.matches("[data-history-run] a[href*='/files/']")) return helpTexts.tooltips["run.file"];
+    if (target.matches(".phase-badge[title]")) return target.getAttribute("title");     // ⏰ Hẹn giờ / ↪ Tự gọi: có giải thích riêng
     if (target.matches(".status-light, .status-badge, .phase-badge, .nav-task-phase, .run-state-pill, .phase-label, .badge")) {
       return helpTexts.tooltips["generic.status"](target);
     }
@@ -880,8 +906,8 @@
     if (screenshotButton) {
       screenshotButton.hidden = !data.run.supports_screenshot;
       screenshotButton.title = data.run.supports_screenshot
-        ? "Đặt yêu cầu chụp ảnh Playwright ở điểm an toàn tiếp theo."
-        : "Task này chưa hỗ trợ chụp ảnh màn hình (ví dụ task dùng Selenium).";
+        ? "Chụp ảnh màn hình trình duyệt của lượt này (vài giây sau)."
+        : "Task này không chụp ảnh màn hình được.";
     }
     const shotResponse = await fetch(`/api/runs/${encodeURIComponent(runId)}/shots`);
     const shotData = await shotResponse.json();
@@ -2088,7 +2114,7 @@
       hidden.dataset.configType = "json";
       hidden.dataset.dirty = "false";
       const card = element("section", "config-field-card vr-config");
-      card.append(element("h3", "", "Cấu hình Task 8"));
+      card.append(element("h3", "", "Cấu hình chuyển hồ sơ Vala"));
       card.append(element("p", "config-field-help", "Chế độ Chạy thử / Chạy thật chọn ở tab Chạy khi bấm Chạy. Sửa cấu hình khi đang chạy có tác dụng từ lượt quét sau."));
       const row = (label, tip, control, hint) => {
         const wrap = element("div", "vr-row");
@@ -2152,10 +2178,10 @@
       row("Số lần bấm like", "Số lần bấm vào biểu tượng like của tin. Mặc định 1; nếu thử thấy 1 lần chưa ra like thì đặt 2.", number("like_clicks", 1, 3));
       row("Xét tối đa (tin cuối khung chat)", "Chỉ xét tối đa N tin có link ở cuối khung chat mỗi box. Mặc định 40.", number("max_scan", 5, 200));
       const like = check("do_like", "Bấm like tin gốc khi đã tiếp nhận");
-      const base = check("baseline", "Lần đầu theo dõi 1 box: bỏ qua các tin có sẵn");
+      const base = check("baseline", "Box MỚI thêm: lần quét đầu tiên bỏ qua các tin có sẵn");
       const opts = element("div", "vr-checks");
       opts.append(like.wrap, base.wrap);
-      row("Tùy chọn", "Like: tắt thì tool chỉ chuyển tiếp, không bấm like. Bỏ qua tin có sẵn (khuyên dùng): lần quét thật đầu tiên của mỗi box chỉ ghi nhận các tin đang có, chỉ xử lý tin mới từ đó về sau.", opts);
+      row("Tùy chọn", "Like: tắt thì tool chỉ chuyển tiếp, không bấm like. Box mới thêm (khuyên bật): lần ĐẦU TIÊN tool theo dõi 1 box chỉ ghi nhận các tin đang có, chỉ xử lý tin mới từ đó về sau. Khác ô 'Bắt đầu mới' ở tab Chạy (áp dụng MỖI lần bấm Chạy, cho mọi box).", opts);
       section("Tin chỉ có text (chưa có link hồ sơ)");
       const phone = check("phone_search", "Tra hồ sơ bằng SĐT khi tin chỉ có text");
       row("Tra SĐT", "NV chat 'MST ..., SĐT ..., Vấn đề KH ...' mà chưa chat link hồ sơ: tool tra CCS bằng SĐT, tìm ICD đang mở có MST + SĐT khớp và nội dung đúng ngữ cảnh rồi nhắn riêng cho NV XLC (link ICD + text), like tin text. Tắt: chỉ xử lý tin có link.", phone.wrap);
@@ -2540,6 +2566,13 @@
 
   const runForm = document.querySelector("[data-run-form]");
   if (runForm) {
+    // Ô chỉ dùng cho 1 số lựa chọn (vd Buổi chỉ cho 'Cấu hình 1 buổi'): chọn khác thì ẩn đi cho đỡ điền nhầm
+    const toggleShowIf = () => runForm.querySelectorAll("[data-show-if]").forEach((label) => {
+      const source = runForm.querySelector(`[name="${label.dataset.showIf}"]`);
+      label.hidden = !!source && !label.dataset.showValues.split("|").includes(source.value);
+    });
+    runForm.addEventListener("change", toggleShowIf);
+    toggleShowIf();
     const profileSelect = runForm.querySelector("[data-profile-param]");
     const groupSelect = runForm.querySelector("[data-run-group]");
     groupSelect?.addEventListener("change", async () => {
@@ -2635,15 +2668,26 @@
   const historyDate = document.querySelector("[data-history-date]");
   const historyStatus = document.querySelector("[data-history-status]");
   const historyRows = Array.from(document.querySelectorAll("[data-history-run]"));
+  const hideQuiet = document.querySelector("[data-history-hide-quiet]");
+  try {
+    if (hideQuiet && localStorage.getItem("ppc-hide-quiet-runs") === "0") hideQuiet.checked = false;
+  } catch (error) { /* trình duyệt chặn lưu cục bộ: dùng mặc định (ẩn) */ }
   const applyHistoryFilter = () => {
     const date = historyDate?.value || "";
     const status = historyStatus?.value || "";
+    const skipQuiet = Boolean(hideQuiet?.checked);
     historyRows.forEach((row) => {
-      row.hidden = (date && row.dataset.runDate !== date) || (status && row.dataset.runStatus !== status);
+      row.hidden = (date && row.dataset.runDate !== date) || (status && row.dataset.runStatus !== status)
+        || (skipQuiet && row.dataset.runQuiet === "1" && row.dataset.runStatus !== "failed");
     });
   };
   historyDate?.addEventListener("change", applyHistoryFilter);
   historyStatus?.addEventListener("change", applyHistoryFilter);
+  hideQuiet?.addEventListener("change", () => {
+    try { localStorage.setItem("ppc-hide-quiet-runs", hideQuiet.checked ? "1" : "0"); } catch (error) { /* bỏ qua */ }
+    applyHistoryFilter();
+  });
+  applyHistoryFilter();
 
   const adminStatus = document.querySelector("[data-admin-run-status]");
   const adminTask = document.querySelector("[data-admin-run-task]");
@@ -2834,6 +2878,7 @@
     const notificationIcon = {
       user_pending: "👤", user_approved: "✓", user_locked: "🔒", user_unlocked: "🔓",
       run_finished: "✓", run_failed: "✕", run_stopped: "■", run_hung: "⚠", ui_changed: "⚠",
+      run_files: "📎", schedule_changed: "⏰", schedule_note: "⏰",
       prompt_open: "🔔", admin_stopped_run: "■", config_changed_live: "⚙",
     };
     const relativeTime = (value) => {
@@ -2871,6 +2916,31 @@
         container.append(link);
       } catch { /* không có ảnh thì thôi */ }
     };
+    const attachRunFiles = async (container, runId) => {
+      try {
+        const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/files`);
+        if (!response.ok) return;
+        const data = await response.json();
+        const files = (data.files || data || []).filter((f) => !/^Anh_loi_/i.test(f.name || ""));
+        if (!files.length) return;
+        const box = document.createElement("span");
+        box.className = "notification-files";
+        files.slice(0, 8).forEach((file) => {
+          const url = `/api/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(file.id || file.name)}`;
+          const chip = document.createElement("span");
+          chip.setAttribute("role", "link");
+          chip.tabIndex = 0;
+          chip.className = "notification-file";
+          chip.textContent = `⬇ ${file.name}`;
+          chip.dataset.ppcTitle = `Tải ${file.name} về máy`;
+          const open = (event) => { event.preventDefault(); event.stopPropagation(); window.location.assign(url); };
+          chip.addEventListener("click", open);
+          chip.addEventListener("keydown", (event) => { if (event.key === "Enter") open(event); });
+          box.append(chip);
+        });
+        container.append(box);
+      } catch { /* không tải được danh sách file thì thôi */ }
+    };
     const loadNotifications = async () => {
       const response = await fetch("/api/notifications?page=1");
       const data = await response.json();
@@ -2899,6 +2969,10 @@
           // Cảnh báo lỗi của lượt chạy: kèm ảnh chụp màn hình lúc lỗi (Anh_loi_….png trong file kết quả) nếu có
           if (["ui_changed", "run_failed"].includes(notice.kind) && notice.ref_type === "run" && notice.ref_id) {
             attachErrorShot(copy, notice.ref_id);
+          }
+          // File kết quả gửi kèm (lịch hẹn giờ): nút tải từng file ngay trong thông báo
+          if (notice.kind === "run_files" && notice.ref_type === "run" && notice.ref_id) {
+            attachRunFiles(copy, notice.ref_id);
           }
           if (!notice.read_at) row.append(notificationElement("span", "notification-unread-dot", "●"));
           row.addEventListener("click", async () => {
@@ -2939,7 +3013,7 @@
       const active = document.activeElement;
       if (active && active.matches && active.matches("input, textarea, select, [contenteditable='true']")) return false;
       return ![...document.querySelectorAll(
-        "[data-roster-app], [data-task7-editor], [data-config-editor], .config-editor, .run-progress-card.is-active",
+        "[data-roster-app], [data-task7-editor], [data-config-editor], [data-schedule-app], .config-editor, .run-progress-card.is-active",
       )].some(visible);
     };
     const connectUpdates = () => {

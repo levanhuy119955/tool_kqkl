@@ -68,10 +68,12 @@ TASK_CATALOG = (
     ("ra_soat_log_nkxl", "Rà soát Log cuộc gọi & NKXL", "Chấm log"),
     ("ra_soat_log_nkxl_71", "Đánh giá Log từ file ghi âm có sẵn", "Chấm log"),
     ("xep_lich", "Xếp lịch trực Phòng 1", "Lịch trực"),
+    ("cau_hinh_truc", "Tự động cấu hình trực (tổng đài, ca chiều, Work 59)", "Lịch trực"),
     ("vala_relay", "Tiếp nhận chat Vala -> chuyển hồ sơ cho NV", "Vala"),
 )
 
 TASK_PHASES = {
+    "cau_hinh_truc": 1,
     "bao_cao_ngay": 1,
     "kiem_tra_tldu": 1,
     "thong_ke_loi": 1,

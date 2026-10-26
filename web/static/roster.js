@@ -255,8 +255,9 @@
     if (gp) top.append(gp);
     const weekLabel = el("label", "rs-inline", "Tuần xếp ");
     const weekSelect = el("select");
-    weekSelect.title = "Tuần đang xếp: Thứ 7 + Chủ nhật của tuần này và ca trực Thứ 2-6 của tuần sau.";
-    d.weeks.forEach((w) => weekSelect.add(new Option(`${w.label}${w.current ? " (tuần này)" : ""}`, w.base, false, w.base === state.base)));
+    weekSelect.title = "Tuần đang xếp: Thứ 7 + Chủ nhật của tuần này và ca trực Thứ 2-6 của tuần sau. ✔ = tuần đã chốt lịch.";
+    d.weeks.forEach((w) => weekSelect.add(new Option(`${w.finalized ? "✔ " : ""}${w.label}${w.current ? " (tuần này)" : ""}`,
+      w.base, false, w.base === state.base)));
     weekSelect.addEventListener("change", () => {
       if (state.dirty && !window.confirm("Đổi tuần sẽ bỏ bản nháp chưa chốt. Tiếp tục?")) { weekSelect.value = state.base; return; }
       state.base = weekSelect.value;
@@ -264,6 +265,15 @@
     });
     weekLabel.append(weekSelect);
     top.append(weekLabel);
+    const last = d.latest_finalized;
+    if (!d.finalized && last && last.base !== state.base) {
+      top.append(button(`📂 Xem lịch đã chốt gần nhất (T7 ${fmtDate(last.sat)})`, "button-secondary small-button",
+        `Tuần đang chọn chưa chốt lịch. Mở tuần có Thứ 7 ${fmtDate(last.sat)} – chốt lúc ${last.at}.`, () => {
+          if (state.dirty && !window.confirm("Đổi tuần sẽ bỏ bản nháp chưa chốt. Tiếp tục?")) return;
+          state.base = last.base;
+          load();
+        }));
+    }
     const parityName = d.labels.parity[info.parity] || "–";
     const chip = el("span", "rs-chip", `Thứ 7 ${fmtDate(d.dates.sat)}: nhóm ${parityName} · phụ trách ${info.lead || "?"}${info.lead_note ? ` (${info.lead_note})` : ""}`);
     chip.title = `Nhóm đi làm Thứ 7 (${info.group.length} người, đã tính đổi lịch): ${info.group.join(", ")}`;
@@ -315,14 +325,14 @@
     const wh = el("div", "rs-head");
     wh.append(el("h2", "", "3. Kéo thả & phân việc Thứ 7 – Chủ nhật"));
     wh.append(button("🎲 Chọn lại người kiêm", "button-secondary small-button",
-      "Giữ việc chính đã chọn, chọn ngẫu nhiên lại người kiêm Chat / Mail theo số người kiêm của từng ca (tab Cấu hình).",
+      "Giữ việc chính đã chọn, chọn ngẫu nhiên lại người kiêm Chat / Mail theo số người kiêm của từng ca (tab Cấu hình NV & ca trực).",
       () => reassignWork(true)));
     wh.append(button("↺ Lấy lại theo cấu hình", "button-secondary small-button",
       "Bỏ mọi sửa tay: việc chính theo cấu hình NV, chọn lại người kiêm.", () => reassignWork(false)));
     workSec.append(wh);
     workSec.append(help("Kéo thẻ tên sang cột ca khác để chuyển người (giữ Ctrl khi thả = sao chép, vd làm cả ngày). Kéo từ cột "
       + "'Nhóm đi làm chưa có ca' / 'Ngoài nhóm' vào ca để thêm; kéo ra các cột đó hoặc '🗑 Bỏ khỏi ca' để bỏ. Trên mỗi thẻ: ô việc chính "
-      + "(chỉ việc NV được tick ở tab Cấu hình), +Chat / +Mail = kiêm thêm (bấm để bật / tắt). Ảnh gửi NV và Số liệu Thứ 7 dùng đúng phân việc này."));
+      + "(chỉ việc NV được tick ở tab Cấu hình → Nhân sự), +Chat / +Mail = kiêm thêm (bấm để bật / tắt). Ảnh gửi NV và Số liệu Thứ 7 dùng đúng phân việc này."));
     const workBox = el("div", "rs-table-wrap");
     workBox.dataset.rsWork = "";
     workSec.append(workBox);
@@ -338,7 +348,7 @@
     const actions = el("div", "rs-actions");
     const runStatus = el("div", "rs-run-status");
     actions.append(
-      button("🖼 Tải ảnh Thứ 7 – CN", "button-secondary", "Ảnh lịch Thứ 7 + Chủ nhật (giống desktop) để gửi NV qua Vala / Zalo.", (e) => exportFile("image", e.currentTarget)),
+      button("🖼 Tải ảnh Thứ 7 – CN", "button-secondary", "Ảnh lịch Thứ 7 + Chủ nhật để gửi NV qua Vala / Zalo.", (e) => exportFile("image", e.currentTarget)),
       button("📄 Tải Excel", "button-secondary", "Bảng nháp cả tuần ra Excel (ca × ngày).", (e) => exportFile("excel", e.currentTarget)),
       button("✔ Chốt lịch", "button-primary", "Lưu bản nháp + phân việc làm lịch chính thức của tuần (ghi đè lần chốt trước của các ngày này).", (e) => finalize(e.currentTarget)),
       button("⬆ Nhập lên CCS", "button-secondary", "Thêm người vào các ô ca trực trên CCS 'Tạo lịch làm việc' (chỉ thêm, không xóa người đã có). Chạy bằng tài khoản của bạn.", (e) => pushCcs(e.currentTarget, runStatus)),
@@ -631,7 +641,7 @@
     hr.append(el("th", "", "Ca"));
     d.dates.all.forEach((iso) => {
       const th = el("th", d.holiday_dates.includes(iso) ? "is-holiday" : "", d.day_labels[iso]);
-      if (d.holiday_dates.includes(iso)) th.title = "Ngày lễ (danh sách ngày lễ của Kiểm tra tỷ lệ đáp ứng) – xếp ở lịch trực lễ";
+      if (d.holiday_dates.includes(iso)) th.title = "Ngày lễ (theo tab Cấu hình → Ngày lễ & mục tiêu) – xếp ở Lịch trực Lễ";
       hr.append(th);
     });
     thead.append(hr);
@@ -815,13 +825,13 @@
     const note = state.draft.swap_notes?.[lower(acc)];
     if (note && iso === state.data.dates.sat) name.title = note;
     const sel = el("select");
-    sel.title = "Việc chính (chỉ việc NV được tick ở tab Cấu hình)";
+    sel.title = "Việc chính (chỉ việc NV được tick ở tab Cấu hình → Nhân sự)";
     allowedGroups(acc).forEach((g) => sel.add(new Option(groupLabel(g), g, false, g === w.primary)));
     if (!allowedGroups(acc).includes(w.primary)) sel.add(new Option(groupLabel(w.primary), w.primary, true, true));
     sel.addEventListener("change", () => { w.primary = sel.value; w.extras = w.extras.filter((g) => g !== sel.value); state.dirty = true; renderWork(); scheduleCheck(); });
     const tog = (g, label) => {
       const can = allowedGroups(acc).includes(g) || w.extras.includes(g);
-      const b = button(label, `rs-tog${w.extras.includes(g) ? " is-on" : ""}`, can ? `Bật / tắt kiêm ${groupLabel(g)}` : `${acc} chưa được tick ${groupLabel(g)} ở tab Cấu hình`, () => {
+      const b = button(label, `rs-tog${w.extras.includes(g) ? " is-on" : ""}`, can ? `Bật / tắt kiêm ${groupLabel(g)}` : `${acc} chưa được tick ${groupLabel(g)} ở tab Cấu hình → Nhân sự`, () => {
         w.extras = w.extras.includes(g) ? w.extras.filter((x) => x !== g) : [...w.extras, g];
         state.dirty = true; renderWork();
       });
@@ -1294,7 +1304,7 @@
     const confirmDup = (action) => !hol.dup.length || window.confirm(`Có người làm cả 2 ca lễ cùng ngày:\n${hol.dup.slice(0, 15).join("\n")}\n\nVẫn ${action}?`);
     const a4 = el("div", "rs-actions");
     a4.append(
-      button("🖼 Tải ảnh lịch lễ", "button-secondary", "Ảnh lịch trực lễ (giống desktop) để gửi NV.", async (e) => {
+      button("🖼 Tải ảnh lịch lễ", "button-secondary", "Ảnh lịch trực lễ để gửi NV.", async (e) => {
         if (!confirmDup("xuất ảnh")) return;
         e.currentTarget.disabled = true;
         try { await downloadFrom(groupPath("/holiday/image"), holPayload(), "Lich_truc_Le.png"); } catch (error) { toast(error.message, true); }
@@ -1547,6 +1557,37 @@
   const renderStaffTab = (body) => {
     const d = state.data;
     body.append(el("h2", "", "NV Phòng 1"));
+    if (d.staff_from_common) {
+      // NV + việc làm được nằm ở bảng Nhân sự dùng chung (cuối tab Cấu hình) (dùng chung nhiều task); ở đây chỉ chọn nhóm Chẵn / Lẻ
+      const note = el("div", "notice tl-common-note");
+      note.append(el("strong", "", "Danh sách NV, họ tên, việc làm được (Nghe / Gọi / Mail / Chat): "),
+        document.createTextNode("lấy từ bảng Nhân sự chung (người Phòng 1 đang làm). Ở đây chỉ chọn nhóm Thứ 7 Chẵn / Lẻ. "));
+      const link = el("a", "", "↓ Sửa ở mục Nhân sự (dùng chung) cuối trang");
+      link.href = "#common-config";
+      link.title = "Thêm / bớt NV, đổi việc làm được, đánh dấu nghỉ dài ngày – bảng Nhân sự dùng chung ở cuối tab này.";
+      note.append(link);
+      body.append(note);
+      const table = el("table", "rs-table rs-staff");
+      const hr = el("tr");
+      ["Acc", "Họ tên", "Nhóm Thứ 7", ...d.labels.groups.map(([, l]) => l)].forEach((t) => hr.append(el("th", "", t)));
+      const thead = el("thead"); thead.append(hr); table.append(thead);
+      const tbody = el("tbody");
+      state.cfg.staff.forEach((s) => {
+        const tr = el("tr");
+        tr.append(el("td", "", s.acc), el("td", "", s.name || ""));
+        const par = el("select");
+        [["", "–"], ["chan", "Tuần chẵn"], ["le", "Tuần lẻ"]].forEach(([v, l]) => par.add(new Option(l, v, false, s.parity === v)));
+        par.title = "Nhóm đi làm Thứ 7; '–' = không đi Thứ 7";
+        par.addEventListener("change", () => { s.parity = par.value; markCfgDirty(); });
+        const tdp = el("td"); tdp.append(par); tr.append(tdp);
+        d.labels.groups.forEach(([g]) => tr.append(el("td", "rs-center", s.groups.includes(g) ? "✔" : "")));
+        tbody.append(tr);
+      });
+      table.append(tbody);
+      const wrap = el("div", "rs-table-wrap"); wrap.append(table);
+      body.append(wrap);
+      return;
+    }
     body.append(help("Chẵn / Lẻ = nhóm đi làm Thứ 7 (xen kẽ theo mốc ở tab 2). Tick việc NV làm được: Nghe, Gọi đi, Mail, Chat "
       + "(việc chính trên ảnh lấy theo thứ tự Nghe > Gọi đi > Mail > Chat; người kiêm Chat / Mail chỉ chọn trong người có tick)."));
     const bar = el("div", "rs-row");

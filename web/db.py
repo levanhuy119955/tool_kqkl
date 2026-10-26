@@ -214,18 +214,51 @@ def initialize():
         }
         if "waiting_prompt_id" not in run_columns:
             conn.execute("ALTER TABLE runs ADD COLUMN waiting_prompt_id INTEGER")
+        # ⏰ Hẹn giờ: lượt tạo bởi lịch (schedule_id) + người được xem / tải file của lượt (share_json = [user_id])
+        if "schedule_id" not in run_columns:
+            conn.execute("ALTER TABLE runs ADD COLUMN schedule_id INTEGER")
+        if "parent_run_id" not in run_columns:          # lượt tự gọi từ lượt khác (vd tỷ lệ thấp -> kiểm tra)
+            conn.execute("ALTER TABLE runs ADD COLUMN parent_run_id INTEGER")
+        if "share_json" not in run_columns:
+            conn.execute("ALTER TABLE runs ADD COLUMN share_json TEXT NOT NULL DEFAULT '[]'")
         conn.execute(
-            "INSERT OR IGNORE INTO groups(name, description, created_at) VALUES (?, ?, datetime('now'))",
-            (settings.DEFAULT_GROUP, "Nhóm mặc định PPC Web"),
+            """CREATE TABLE IF NOT EXISTS schedules (
+                id INTEGER PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                enabled INTEGER NOT NULL DEFAULT 0,
+                days TEXT NOT NULL DEFAULT '[]',
+                run_time TEXT NOT NULL DEFAULT '08:00',
+                stop_time TEXT NOT NULL DEFAULT '',
+                skip_holidays INTEGER NOT NULL DEFAULT 1,
+                retry_count INTEGER NOT NULL DEFAULT 1,
+                retry_minutes INTEGER NOT NULL DEFAULT 10,
+                params_json TEXT NOT NULL DEFAULT '{}',
+                run_as_acc TEXT NOT NULL DEFAULT '',
+                notify_accs TEXT NOT NULL DEFAULT '[]',
+                created_by INTEGER REFERENCES users(id),
+                updated_by INTEGER REFERENCES users(id),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_fire_key TEXT NOT NULL DEFAULT '',
+                last_run_id INTEGER,
+                retry_done INTEGER NOT NULL DEFAULT 0,
+                last_note TEXT NOT NULL DEFAULT '',
+                paused_reason TEXT NOT NULL DEFAULT '',
+                UNIQUE (task_id, group_id)
+            )"""
         )
-        group_id = conn.execute(
-            "SELECT id FROM groups WHERE name = ?", (settings.DEFAULT_GROUP,)
-        ).fetchone()["id"]
-        conn.executemany(
-            """INSERT OR IGNORE INTO group_task_perms(group_id, task_id, can_use, can_edit_config)
-               VALUES (?, ?, 1, 1)""",
-            ((group_id, task_id) for task_id, _, _ in settings.TASK_CATALOG),
-        )
+        conn.execute("CREATE TABLE IF NOT EXISTS scheduler_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        if not conn.execute("SELECT 1 FROM groups LIMIT 1").fetchone():
+            group_id = conn.execute(
+                "INSERT INTO groups(name, description, created_at) VALUES (?, ?, datetime('now'))",
+                (settings.DEFAULT_GROUP, "Nhóm mặc định PPC Web"),
+            ).lastrowid
+            conn.executemany(
+                """INSERT OR IGNORE INTO group_task_perms(group_id, task_id, can_use, can_edit_config)
+                   VALUES (?, ?, 1, 1)""",
+                ((group_id, task_id) for task_id, _, _ in settings.TASK_CATALOG),
+            )
         existing_groups = conn.execute("SELECT id FROM groups").fetchall()
         conn.executemany(
             """INSERT OR IGNORE INTO group_task_perms(group_id, task_id, can_use, can_edit_config)

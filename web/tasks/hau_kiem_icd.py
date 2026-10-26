@@ -42,16 +42,5 @@ TASK = TaskSpec(
     ),
     run=_run,
     description="Lấy mẫu ICD từ CCS, đối chiếu tình huống bằng AI và xuất Excel để rà soát.",
-    config_schema=(
-        ConfigField(
-            "hau_kiem_staff",
-            "Danh sách NV hậu kiểm",
-            "list",
-            # Giống DEFAULT_HAU_KIEM_STAFF của task_hau_kiem_icd.py (tool desktop)
-            ["TuanTT", "ThuyTRT", "ThanhTTb", "AnhBTVd", "DungNGTp", "LongLQc", "DiepLTd", "TaoDV", "AnhLVb"],
-            "Mỗi lần chạy tool bốc ngẫu nhiên 6 NV trong danh sách này, mỗi NV 5 ICD Work 439 khác tình huống. "
-            "Ghi acc đúng như trên CCS, mỗi dòng 1 acc. Ví dụ: TuanTT. Cần ít nhất 6 acc.",
-            category="Nhân viên",
-        ),
-    ),
+    config_schema=(),       # NV hậu kiểm: ⚙ Cấu hình chung → Nhân sự (cột Hậu kiểm)
 )

@@ -47,13 +47,13 @@ TASK = TaskSpec(
               "Bỏ tick: xử lý bù cả các tin đăng trong lúc tool tắt mà chưa xử lý (tránh sót hồ sơ qua đêm).",
               required=False),
         Param("once", "Chỉ quét 1 lượt rồi dừng", "bool", False,
-              "Tick để quét các box 1 lần rồi tự dừng (giống nút 'Quét 1 lượt rồi dừng' của desktop). Không tick = theo dõi liên tục."),
+              "Tick để quét các box 1 lần rồi tự dừng . Không tick = theo dõi liên tục."),
     ),
     run=_run,
     description="Theo dõi box chat Vala: tin có link hồ sơ CCS → chuyển tiếp cho NV xử lý chính + like; tin chỉ có text → tra SĐT; "
                 "reply nhắc gấp → nhắn NV. Mỗi nhóm 1 lượt chạy liên tục.",
     config_schema=(
-        ConfigField("vala_relay", "Cấu hình Task 8", "json", {}, category="Task 8"),
+        ConfigField("vala_relay", "Cấu hình chuyển hồ sơ Vala", "json", {}, category="Chuyển hồ sơ Vala"),
     ),
     config_ui="vala_relay",
 )

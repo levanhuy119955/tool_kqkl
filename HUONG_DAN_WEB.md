@@ -131,6 +131,68 @@ tool desktop **trên máy chủ** (server phải chạy bằng đúng tài kho�
 
 ---
 
+### 4.3 ⚙ Cấu hình chung của nhóm
+Mục **⚙ Cấu hình chung** trên menu: dữ liệu nhiều task cùng dùng, sửa 1 chỗ (mỗi nhóm 1 bộ). Mỗi mục ghi **"Dùng cho:"**
+các task + ⓘ (dùng để làm gì, liên kết với task nào). Tab Cấu hình của từng task có ô **"Đang dùng cấu hình chung"** + nút ✏ Sửa.
+- **Ngày lễ & mục tiêu:** ngày lễ · ngưỡng tỷ lệ đạt (dưới ngưỡng → tự gọi Kiểm tra tỷ lệ đáp ứng) · cao điểm hóa đơn ·
+  giờ SQL theo loại ngày + trực tối. (Trước nằm trong task Kiểm tra tỷ lệ đáp ứng.)
+- **Work 59:** danh sách acc · acc TRỰC ĐÊM / CA NGÀY (Báo cáo đầu ngày bàn giao sáng) · phân chia buổi tối (nguồn / đích /
+  chu kỳ – task Work 59). (Trước nằm ở task Work 59 + Báo cáo đầu ngày.)
+- **Chứng thư số:** .p12 đăng nhập EJBCA + mật khẩu, mật khẩu chung cert – 3 task cert dùng chung.
+- **Liên kết & trạng thái:** các task tự gọi / bàn giao cho nhau + lịch hẹn giờ của nhóm (chỉ xem).
+- Bản mới lần đầu chạy **tự chuyển** dữ liệu cũ sang đây (có phiên bản cấu hình để quay lại). Quyền sửa: **chỉ quản trị**; thành
+  viên khác của nhóm chỉ xem.
+- **Nhân sự:** 1 bảng người cho cả nhóm (thay Danh bạ SML, NV Xếp lịch, acc Work 59, NV hậu kiểm): Acc · Họ tên · SML · Phòng ·
+  6801 / 6803 · Hành chính T2-6 · Nghe / Gọi / Mail / Chat · Work 59 · Hậu kiểm · Trạng thái (Đang làm / **Nghỉ dài ngày** có từ – đến ngày,
+  trong khoảng đó tự ẩn khỏi mọi task, hết hạn tự quay lại / **Đã nghỉ việc**: ẩn hẳn, giữ lịch sử). Lần đầu: **bản gộp tự động**
+  (ghi nguồn, ⚠ thiếu SML / đoán Phòng 2) → kiểm tra rồi bấm Lưu; chưa lưu thì các task vẫn dùng danh sách cũ.
+  Chẵn / Lẻ + phụ trách vẫn ở Xếp lịch; giờ giải lao vẫn ở Kiểm tra tỷ lệ (có link ↗ qua lại, Ctrl + bấm = tab mới).
+- **Tổng đài:** server, tài khoản trang quản trị, hàng đợi, nhóm giờ, SML nghe + giờ tổng đài BÌNH THƯỜNG (nút Lấy từ tổng đài hiện tại).
+
+### 4.2 ⏰ Hẹn giờ chạy tự động
+Task có tab **⏰ Hẹn giờ** thì đặt được lịch tự chạy. Hiện có: **Báo cáo số liệu HTKH đầu ngày**, **Số liệu HTKH Thứ 7**.
+- **Chỉ quản trị** tạo / sửa / bật / tắt lịch; người dùng task chỉ xem. **Mỗi task 1 lịch cho mỗi nhóm.**
+  Mỗi lần lưu ghi nhật ký và báo 🔔 cho HuyLV (ai đổi gì).
+- **Thời gian:** tick ngày trong tuần + giờ chạy (giờ máy server). Bỏ qua ngày lễ = danh sách Ngày lễ ở cấu hình
+  *Kiểm tra tỷ lệ đáp ứng*. Server tắt đúng giờ hẹn: bật lại trong 3 tiếng vẫn chạy bù, quá 3 tiếng thì báo 🔔 "lỡ lịch".
+- **Khi lỗi:** tự chạy lại tối đa N lần, cách M phút (vd 1 lần sau 10 phút khi MySQL / mạng chập chờn).
+- **Không chạy trùng:** đã có lượt chạy XONG cho cùng dữ liệu (vd cùng ngày báo cáo – kể cả người khác bấm tay) thì bỏ qua.
+- **Chạy bằng tài khoản:** acc Bkav dùng đăng nhập CCS / Vala (tin Vala gửi dưới tên người này). Trống = quản trị lưu lịch.
+  Người đó phải từng đăng nhập web + có quyền dùng task; được báo 🔔 khi lịch dùng tài khoản của họ. Đổi mật khẩu Bkav
+  -> lịch **tự tạm dừng** + báo 🔔, đăng nhập web lại rồi bật lịch.
+- **Gửi file kết quả cho:** các acc nhận 🔔 có nút **⬇ tải file** ngay trong thông báo (máy nào cũng tải được qua web).
+- **▶ Chạy ngay 1 lượt:** chạy ngay 1 lượt giống hệt lúc tới giờ (cùng tài khoản, tham số, gửi Vala thật) để kiểm tra lịch; không tính là lượt của ngày. Task có ô "Chạy thử" ở tab Cấu hình (vd Tự động cấu hình trực) thì vẫn theo ô đó.
+- Lượt do lịch tạo có nhãn **⏰ Hẹn giờ** trong danh sách lượt; bảng "Các lượt chạy theo lịch gần đây" ở cuối tab.
+- **Báo cáo đầu ngày:** mặc định T2 → T7 lúc 08:00, luôn báo cáo HÔM QUA (Thứ 2 báo cáo Chủ nhật; số liệu Thứ 7 do
+  task *Số liệu HTKH Thứ 7*).
+- **Số liệu HTKH Thứ 7:** mặc định Thứ 2 lúc 08:15, điền số liệu Thứ 7 vừa qua lên Google Sheets (ngày lễ vẫn chạy);
+  🔔 kết quả có link mở sheet.
+- **Chạy tay (không hẹn giờ):** Work 59, Tiếp nhận chat Vala, Kiểm tra hạn chứng thư số, KPI, Thống kê lỗi, Hậu kiểm ICD, Rà soát Log.
+- **↪ Tự gọi Kiểm tra tỷ lệ đáp ứng thấp:** lượt **Báo cáo đầu ngày** hoặc **Số liệu HTKH Thứ 7** (hẹn giờ hay bấm tay)
+  chạy xong mà tỷ lệ < ngưỡng dùng chung (95%) -> tự tạo lượt *Kiểm tra tỷ lệ đáp ứng thấp* cho đúng ngày đó (khung giờ
+  SQL tự theo loại ngày, cùng tài khoản / nhóm). Lượt tự gọi có nhãn **↪ Tự gọi từ #…**, log lượt nguồn ghi "đã tạo lượt #…".
+  Đã có lượt kiểm tra chạy xong cho ngày đó thì không tạo nữa; lỗi (vd MySQL) thì 15 phút sau tự chạy lại, tối đa 2 lần.
+  Không tính được tỷ lệ -> không tự gọi (log ghi rõ).
+  Lượt tự gọi chạy xong **gửi Vala** đoạn tổng quan + mục cần kiểm tra, rồi **file Excel chi tiết** cho
+  *Người nhận Vala* ở tab Cấu hình → **Gửi Vala** của task Kiểm tra tỷ lệ đáp ứng (trống = tài khoản chạy). Bấm tay thì
+  mặc định không gửi (tick "Gửi Vala" nếu muốn).
+- **Form "Gửi Vala" dùng chung** (Báo cáo đầu ngày, Số liệu HTKH Thứ 7, Kiểm tra tỷ lệ đáp ứng): tham số *Gửi Vala* +
+  *Gửi tới*, cấu hình *Người nhận Vala*. Ảnh / file gửi bằng cách dán thẳng vào ô chat (không qua clipboard Windows).
+- Server: cần **luôn có tài khoản Windows đăng nhập** (khóa màn hình được) và **không cho máy ngủ** (Sleep = Never).
+
+### 4.4 Tự động cấu hình trực (tổng đài, ca chiều, Work 59)
+Task **Tự động cấu hình trực** (nhóm Lịch trực) – thiết kế: `THIET_KE_TU_DONG_TRUC_CUOI_TUAN.md`.
+- **Chuẩn bị (1 lần):** ⚙ Cấu hình chung → **Nhân sự** (đã lưu, đủ SML, đúng Phòng) và → **Tổng đài**: server, tài khoản +
+  mật khẩu trang quản trị, hàng đợi 6801 / 6803, nhóm giờ 213 → **⤓ Lấy từ tổng đài hiện tại** (lúc tổng đài đang ở cấu hình ngày
+  thường) → **Dùng kết quả vừa lấy** → Lưu.
+- **⏰ Hẹn giờ** của task: mỗi ngày 06:45 (lập kế hoạch). Bộ hẹn giờ tự chạy các mốc trong ngày (trước giờ ca N phút).
+- **Chạy thử** (tab Cấu hình, mặc định BẬT): mọi lượt chỉ ghi log sẽ thêm / gỡ / đổi gì. Kiểm tra đúng rồi mới tắt.
+- Bật / tắt từng bước, chế độ Thêm / Ghi đè, số phút chạy trước giờ ca: tab Cấu hình của task.
+- **Rà soát định kỳ** (tab Cấu hình, mặc định 30 phút, 0 = tắt): ngày tool có cấu hình, sau mốc đầu tiên cứ N phút đọc lại
+  2 server tới giờ đóng tổng đài, so với lần trước – có người sửa tay SML / giờ thì **chỉ ghi log** thay đổi (lượt rà soát không gửi 🔔).
+- Log lượt **Lập kế hoạch** ghi cụ thể từng mốc sẽ thêm / gỡ SML nào (kèm acc), thêm ai vào ca chiều CCS, mở / ghi lại Work 59 cho ai.
+- Trạng thái (mốc hôm nay, việc chờ trả lại, acc Work 59 cuối tuần): ⚙ Cấu hình chung → Liên kết & trạng thái.
+
 ## 5. Sự cố thường gặp
 
 | Hiện tượng | Cách xử lý |

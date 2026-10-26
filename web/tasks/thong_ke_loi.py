@@ -21,7 +21,7 @@ TASK = TaskSpec(
             default="https://docs.google.com/spreadsheets/d/1OnBme_2zLS9VgumqCHkIrD20B2Y2ynvUclUn-TuT5Ts/edit?gid=0#gid=0",
             help="File Google Sheets có 3 sheet CKS / IVAN / TVAN, chia sẻ quyền Xem cho 'Bất kỳ ai có đường liên kết'. "
                  "Dán nguyên đường dẫn trên trình duyệt, ví dụ: https://docs.google.com/spreadsheets/d/1OnBme…/edit. "
-                 "Bỏ trống = dùng đường dẫn mặc định của tool desktop.",
+                 "Để trống = dùng file theo dõi lỗi mặc định.",
             category="Google Sheets",
         ),
     ),

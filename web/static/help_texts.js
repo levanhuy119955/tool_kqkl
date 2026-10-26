@@ -1,7 +1,7 @@
 (() => {
   const help = {
     tooltips: {
-      "config.scope": "Cấu hình có 3 tầng: Hệ thống (áp dụng cho tất cả) → Nhóm → Cá nhân. Khi chạy, mỗi mục lấy giá trị ở tầng thấp nhất có đặt; tầng nào để trống thì dùng giá trị tầng trên.",
+      "config.scope": "Cấu hình có 3 tầng: Hệ thống (áp dụng cho tất cả) → Nhóm → Cá nhân. Khi chạy: có giá trị Cá nhân thì dùng; không có thì dùng của Nhóm; không có nữa thì dùng của Hệ thống.",
       "config.source": (element) => {
         const source = element.textContent.trim() || "Mặc định";
         return `Giá trị đang dùng lấy từ tầng ${source}.`;
@@ -22,11 +22,11 @@
       "config.import.new": "Mục này chưa có cấu hình trên web; xác nhận sẽ thêm vào phạm vi được ghi bên cạnh.",
       "config.import.overwrite": "Nếu bật, mục đã có sẽ được thay bằng giá trị từ tool desktop. Nếu tắt, mục đã có được giữ nguyên.",
       "run.start": "Bắt đầu một lượt mới với thông số đã nhập. Lượt chỉ hiển thị cho bạn và quản trị.",
-      "run.pause": "Yêu cầu lượt tạm dừng ở điểm an toàn. Có thể cần chờ task hoàn tất bước hiện tại.",
+      "run.pause": "Tạm dừng lượt này: tool dừng sau khi xong bước đang làm (có thể chờ vài giây). Bấm Tiếp tục để chạy tiếp.",
       "run.resume": "Tiếp tục lượt đang tạm dừng; các lượt khác không bị ảnh hưởng.",
-      "run.stop": "Yêu cầu dừng lượt tại điểm an toàn. Nếu lượt không dừng được, quản trị có thể dùng Ngắt cứng.",
+      "run.stop": "Dừng hẳn lượt này: tool dừng sau khi xong bước đang làm. Không dừng được thì quản trị dùng Ngắt cứng.",
       "run.kill": "Buộc tắt ngay tiến trình của lượt và trình duyệt đi kèm. Chỉ dùng khi Dừng hẳn không xử lý được.",
-      "run.screenshot": "Đặt yêu cầu chụp ảnh; ảnh được chụp ở lần ghi log hoặc điểm kiểm tra an toàn tiếp theo của Playwright.",
+      "run.screenshot": "Chụp ảnh màn hình trình duyệt của lượt này ở bước kế tiếp (vài giây sau).",
       "prompt.answer": "Gửi câu trả lời này về đúng lượt đang chờ. Nội dung không được lưu trong lịch sử cấu hình hay log.",
       "prompt.open": "Mở các yêu cầu đang chờ bạn trả lời, chẳng hạn mã OTP hoặc xác nhận.",
       "run.log": "Mở log và kết quả của lượt này. Chỉ người chạy và quản trị được xem.",
@@ -44,8 +44,8 @@
       "admin.lock": "Khóa tài khoản để người này không đăng nhập được. Mở khóa sẽ cho phép đăng nhập lại.",
       "admin.group": "Chọn nhóm sẽ thêm người dùng vào nhóm đó; quyền task của họ lấy từ nhóm (có thể đặt thêm quyền riêng ở mục 3 của khung chi tiết).",
       "admin.permission.use": "Cho phép thành viên nhóm mở và chạy task này.",
-      "admin.permission.edit": "Cho phép thành viên nhóm sửa cấu hình task. Quyền này cũng cần quyền Dùng.",
-      "admin.run.stop": "Yêu cầu dừng lượt của người này tại điểm an toàn; lượt khác không bị ảnh hưởng.",
+      "admin.permission.edit": "Sửa cấu hình = được mở tab Cấu hình. Xếp lịch, Kiểm tra tỷ lệ, Chấm log: sửa được cho cả nhóm; task khác: chỉ lưu được bản Cá nhân (chỉ lượt của mình dùng). Các mục dùng chung (Nhân sự, Ngày lễ, Work 59, Tổng đài...) nằm cuối tab Cấu hình của task dùng nó – có quyền Sửa cấu hình task đó là sửa được (đổi cho cả các task cùng dùng). Cần bật cả quyền Dùng.",
+      "admin.run.stop": "Dừng hẳn lượt của người này (sau khi xong bước đang làm); lượt khác không bị ảnh hưởng.",
       "admin.run.kill": "Buộc tắt lượt của người này và trình duyệt đi kèm. Chỉ dùng nếu Dừng hẳn không được.",
       "generic.button": (element) => {
         const label = element.getAttribute("aria-label") || element.textContent.trim() || element.title;
@@ -57,11 +57,11 @@
           element.placeholder ||
           element.name ||
           "giá trị này";
-        return `Nhập ${label}. Giá trị áp dụng cho thao tác hoặc phạm vi đang chọn.`;
+        return `Nhập ${label}.`;
       },
       "generic.checkbox": (element) => {
         const label = element.labels?.[0]?.textContent.trim() || element.getAttribute("aria-label") || "tùy chọn này";
-        return `Bật hoặc bỏ chọn ${label}; thay đổi chỉ được áp dụng khi lưu biểu mẫu.`;
+        return `Bật / tắt: ${label}.`;
       },
       "generic.select": (element) => {
         const label = element.labels?.[0]?.textContent.trim() || element.getAttribute("aria-label") || "mục";
@@ -101,7 +101,7 @@
           "Tab Chạy: nhập tham số từ trên xuống (rê chuột vào ô để xem giải thích + ví dụ) rồi bấm ▶ Chạy. Lượt mới hiện ở 'Lượt của tôi' bên phải; bấm Xem log để theo dõi trực tiếp.",
           "Mỗi lượt độc lập: ⏸ Tạm dừng / ▶ Tiếp tục / ⏹ Dừng hẳn chỉ tác động lượt đó. Lượt đang xếp hàng có dòng ⏳ ghi lý do chờ (vd chờ lượt Vala khác của bạn). 🗑 xóa hẳn lượt đã xong (log, file, ảnh chụp); 'Xóa toàn bộ lượt đã xong' dọn cả danh sách.",
           "Khi task cần bạn trả lời (OTP Vala, xác nhận gia hạn cert, xác nhận ghi đè CCS…) chuông 🔔 sáng lên – mở và trả lời trong thời gian chờ.",
-          "Task chạy bằng tài khoản Bkav của chính bạn (CCS / Vala). Log và file chỉ bạn và quản trị xem được. Tab Cấu hình: chỉ hiện khi bạn có quyền sửa cấu hình nhóm."
+          "Task chạy bằng tài khoản Bkav của chính bạn (CCS / Vala). Lượt ⏰ hẹn giờ chạy bằng acc ở ô 'Chạy bằng' của lịch (trống = quản trị lưu lịch gần nhất); lượt ↪ tự gọi chạy bằng acc của lượt đã gọi nó. Log và file chỉ người chạy và quản trị xem được. Tab Cấu hình cần quyền 'Sửa cấu hình': Sửa cấu hình = được mở tab Cấu hình. Xếp lịch, Kiểm tra tỷ lệ, Chấm log: sửa được cho cả nhóm; task khác: chỉ lưu được bản Cá nhân (chỉ lượt của mình dùng). Các mục dùng chung (Nhân sự, Ngày lễ, Work 59, Tổng đài...) nằm cuối tab Cấu hình của task dùng nó – có quyền Sửa cấu hình task đó là sửa được (đổi cho cả các task cùng dùng)."
         ]
       },
       history: {
@@ -112,11 +112,11 @@
       "task.kiem_tra_cert": {
         title: "Kiểm tra hạn chứng thư số EJBCA (30 ngày)",
         paragraphs: [
-          "Đăng nhập EJBCA bằng file .p12 quản trị (tab Cấu hình, đặt 1 lần dùng chung 3 task Chứng thư số), tìm các cert hết hạn trong 30 ngày, đọc ngày hết hạn từng cert rồi xuất file .txt.",
+          "Đăng nhập EJBCA bằng file .p12 đặt ở tab Cấu hình → Chứng thư số (dùng chung 3 task Chứng thư số), tìm các cert hết hạn trong 30 ngày, đọc ngày hết hạn từng cert rồi xuất file .txt.",
           "File kết quả dùng làm đầu vào cho task 'Tự động gia hạn chứng thư số'. Không có cert sắp hết hạn thì không xuất file."
         ],
         examples: [
-          ["Lần đầu dùng", "Tab Cấu hình → chọn file .p12 đăng nhập EJBCA + mật khẩu → 💾 Lưu → tab Chạy → ▶ Chạy"],
+          ["Lần đầu dùng", "tab Cấu hình → Chứng thư số → chọn file .p12 + mật khẩu → 💾 Lưu; rồi về task bấm ▶ Chạy"],
           ["Báo 'Không vào được trang quản trị EJBCA'", "File .p12 hết hạn / sai mật khẩu / máy chủ không tới được 10.3.10.137 – kiểm tra rồi chạy lại"]
         ]
       },
@@ -133,14 +133,43 @@
       },
       "task.export_cert_vpn": {
         title: "Xuất cert VPN thủ công từ file .p12",
-        paragraphs: ["Tải lên 1 hoặc nhiều file .p12 → mỗi file ra 1 gói .zip (.cer + .key DES-CBC + Pass.txt). Mật khẩu: ô 'Mật khẩu file .p12' (nếu nhập, không lưu lại) hoặc mật khẩu chung chứng thư số ở tab Cấu hình."],
+        paragraphs: ["Tải lên 1 hoặc nhiều file .p12 → mỗi file ra 1 gói .zip (.cer + .key DES-CBC + Pass.txt). Mật khẩu: ô 'Mật khẩu file .p12' (nếu nhập, không lưu lại) hoặc mật khẩu chung chứng thư số ở tab Cấu hình → Chứng thư số."],
         examples: [["File .p12 có mật khẩu khác", "Nhập ô 'Mật khẩu file .p12' – mật khẩu này cũng ghi vào Pass.txt"]]
+      },
+      "common": {
+        title: "Mục dùng chung với task khác",
+        paragraphs: [
+          "Dữ liệu NHIỀU task cùng dùng chỉ lưu 1 chỗ nên không bao giờ lệch: hiện ở cuối tab Cấu hình của MỖI task dùng nó (phần '🔗 Dùng chung với task khác'). Sửa ở task nào cũng được – các task còn lại lấy giá trị mới từ lượt chạy tiếp theo. Mỗi nhóm (Phòng 1, Kinh doanh...) có 1 bộ riêng.",
+          "Mỗi mục có dòng '🔗 Dùng chung với:' (bấm tên task để mở task đó) và ⓘ: di chuột vào để xem dùng cho task nào, để làm gì, liên kết với task nào.",
+          "Tab Nhân sự: 1 bảng người dùng chung (acc, SML, phòng, việc làm được, Work 59, hậu kiểm, nghỉ dài ngày). Tab Ngày lễ & mục tiêu: ngày lễ, ngưỡng tỷ lệ đạt (dưới ngưỡng → tự gọi Kiểm tra tỷ lệ đáp ứng), cao điểm hóa đơn, giờ SQL theo loại ngày. Tab Work 59: danh sách acc, acc trực đêm / ca ngày (bàn giao sáng), phân chia buổi tối. Tab Chứng thư số: .p12 đăng nhập EJBCA + mật khẩu (lưu mã hóa). Tab Tổng đài: server, tài khoản, hàng đợi 6801 / 6803, cấu hình bình thường để trả lại. Liên kết giữa các task + trạng thái tự động cấu hình trực: task Tự động cấu hình trực → tab 📅 Hôm nay & sắp tới.",
+          "Quyền sửa: ai có quyền 'Sửa cấu hình' của task đó (quản trị cấp ở trang Quản trị). Không có quyền thì chỉ xem. Danh sách 'ai nghe hàng đợi' của Kiểm tra tỷ lệ và 'SML nghe ngày thường' của Tự động cấu hình trực là 2 danh sách RIÊNG của từng task (không dùng chung)."
+        ],
+        examples: [
+          ["Thêm ngày nghỉ Tết năm sau", "Tab Ngày lễ & mục tiêu → thêm các dòng dd/mm/yyyy → 💾 Lưu (Ctrl+S)"],
+          ["Đổi acc trực đêm", "Tab Work 59 → ô 1. Acc TRỰC ĐÊM tick acc mới → Lưu (Báo cáo đầu ngày sáng mai ngắt acc này)"],
+          ["Chứng thư EJBCA hết hạn", "Tab Chứng thư số → chọn file .p12 mới + mật khẩu → Lưu"]
+        ]
+      },
+      "task.cau_hinh_truc": {
+        title: "Tự động cấu hình trực (tổng đài, ca chiều, Work 59)",
+        paragraphs: [
+          "Mỗi sáng (⏰ Hẹn giờ, mặc định 06:45): nếu hôm trước tool có đổi thì trả hàng đợi + giờ tổng đài về BÌNH THƯỜNG; đọc lịch trực CCS hôm nay tìm ca kéo dài; Thứ 7 / CN đọc lịch ĐÃ CHỐT ở Xếp lịch → lập các mốc chạy trước giờ ca N phút (xem ở tab 📅 Hôm nay & sắp tới).",
+          "Buổi Thứ 7 / CN: SML người được phân Nghe → thêm vào 6801 + 6803 trên cả 2 server (voipca, voipcg); NV Phòng 1 làm buổi đó mà không Nghe → gỡ; KHÔNG đụng SML phòng khác. Buổi Chiều: thêm người Nghe vào dòng 'Ca trực 13h - 17h' trên CCS + mở nhận việc Work 59 (ghi lại để Báo cáo đầu ngày sáng Thứ 2 ngắt 0% và chia hồ sơ).",
+          "Ca kéo dài (vd 21h–24h) có NV Phòng 1 hoặc Phòng 2: nới giờ dòng nhóm giờ của thứ đó tới giờ hết ca + thêm SML người trực vào 6801 / 6803. Sáng hôm sau trả lại.",
+          "Rà soát định kỳ (tab Cấu hình, mặc định 30 phút, 0 = tắt): ngày tool có cấu hình, sau mốc đầu tiên cứ N phút đọc lại 2 server tới giờ đóng tổng đài; có ai sửa tay SML / giờ thì ghi log thay đổi (không sửa lại, không gửi 🔔). Xem ở tab 📅 Hôm nay & sắp tới hoặc log lượt 'Rà soát'.",
+          "Chạy thật / chạy thử TỪNG PHẦN (tab Cấu hình → 'Chạy thật từng phần'): hàng đợi, giờ tổng đài, CCS ca chiều, Work 59 – không tick = chỉ ghi log sẽ đổi gì. Ô 'Chạy thử' ở tab Chạy tick = mọi phần chỉ ghi log. Mỗi việc chạy thật: Apply Config chờ tổng đài áp dụng xong (tối đa 60 giây), ~5 phút sau tự đọc lại 2 server kiểm tra. Server, tài khoản, cấu hình bình thường: tab Cấu hình → Tổng đài."
+        ],
+        examples: [
+          ["Xem trước buổi Sáng Thứ 7", "Chạy tay: Thao tác = Cấu hình 1 buổi Thứ 7 / CN, Ngày = Thứ 7, Buổi = Sáng, tick Chạy thử → đọc log"],
+          ["Trả lại ngay sau khi thử", "Thao tác = Trả tổng đài về như bình thường. Muốn ghi thật: bỏ tick 'Chạy thử' ở CẢ tab Chạy lẫn tab Cấu hình (Lưu)"],
+          ["Lấy cấu hình ngày thường", "tab Cấu hình → Tổng đài → ⤓ Lấy từ tổng đài hiện tại → Dùng kết quả vừa lấy → Lưu"]
+        ]
       },
       "task.bao_cao_ngay": {
         title: "Báo cáo số liệu HTKH đầu ngày",
         paragraphs: [
           "Bàn giao Work 59 (ngắt acc trực đêm về 0%, chia hồ sơ còn lại cho acc ca ngày), tồn việc 21h30 work 59 / 439, tỷ lệ đáp ứng (RPS + đối chiếu SQL), NV nghỉ (sheet nhân sự) → soạn báo cáo và gửi Vala.",
-          "Acc trực đêm / ca ngày và người nhận Vala đặt ở tab Cấu hình. Gửi Vala dùng tài khoản của bạn; lần đầu (hoặc khi phiên SSO hết hạn) hỏi OTP ở 🔔. Nội dung báo cáo lưu ra file .txt ở lượt chạy."
+          "Acc trực đêm / ca ngày đặt ở tab Cấu hình → Work 59; người nhận Vala ở tab Cấu hình. Gửi Vala dùng tài khoản của bạn; lần đầu (hoặc khi phiên SSO hết hạn) hỏi OTP ở 🔔. Nội dung báo cáo lưu ra file .txt ở lượt chạy."
         ],
         examples: [
           ["Chỉ muốn xem số, không bàn giao", "Bỏ tick 'Bàn giao Work 59'"],
@@ -151,7 +180,7 @@
       "task.thong_ke_thu7": {
         title: "Số liệu HTKH Thứ 7",
         paragraphs: [
-          "Đếm cuộc gọi 2 ca Sáng / Chiều (MySQL tổng đài), Tổng XL + tồn việc (CCS) → chèn khối mới trên cùng sheet 'SL HTKH' và điền số, NV Nghe / NV Gọi theo lịch Thứ 7 đã chốt ở Xếp lịch; xong tải file về kiểm tra lại.",
+          "Đếm cuộc gọi 2 ca Sáng / Chiều (MySQL tổng đài), Tổng XL + tồn việc (CCS) → chèn khối mới trên cùng sheet 'SL HTKH' và điền số, NV Nghe / NV Gọi theo lịch Thứ 7 đã chốt ở Xếp lịch. Xong chụp ảnh khối số liệu, gửi Vala kèm tỷ lệ + link sheet (bỏ tick 'Gửi Vala' nếu không muốn gửi).",
           "Link sheet / tên tab / MySQL riêng đặt ở tab Cấu hình (trống = mặc định). Không chạy 2 lượt cùng lúc (dùng bộ nhớ tạm để copy khung)."
         ],
         examples: [["Chạy thứ 2 cho Thứ 7 vừa qua", "Giữ ngày mặc định → ▶ Chạy → mở sheet kiểm tra khối mới"]]
@@ -160,7 +189,7 @@
         title: "Kiểm tra tỷ lệ đáp ứng thấp",
         paragraphs: [
           "Tính tỷ lệ đáp ứng trong khung giờ, liệt kê cuộc chưa đáp ứng kèm nguyên nhân (NV bận, nghỉ giải lao, trôi chuông…), so tải với các ngày trước; xuất bảng chi tiết.",
-          "Tab Cấu hình gồm 6 mục như '⚙ Cài đặt' desktop: Danh bạ SML, Lịch trực, Giải lao, Giờ ca & SQL, Ngày lễ, Nâng cao (ngưỡng tỷ lệ dùng chung cho các báo cáo)."
+          "Tab Cấu hình: giờ giải lao, giờ ca không có trên CCS, các tham số phân tích, người nhận Vala. Danh bạ SML, NV hành chính, ngày lễ, ngưỡng tỷ lệ, giờ SQL: phần dùng chung cuối tab Cấu hình. Ai NGHE CHÍNH hàng đợi nào (giải trình cuộc gọi nhỡ): tick riêng ở tab Danh bạ SML."
         ],
         examples: [["Xem sáng nay tới giờ", "Chọn hôm nay → tool tự tính tới giờ hiện tại"]]
       },
@@ -179,13 +208,13 @@
       },
       "task.hau_kiem_icd": {
         title: "Hậu kiểm trạng thái / tình huống KT ICD",
-        paragraphs: ["Bốc ngẫu nhiên 6 NV trong danh sách hậu kiểm, lấy 5 ICD mỗi người trên CCS kèm NKXL, AI chấm tình huống đúng / sai → ghi file mẫu Excel. Ô 'Có' tô đỏ = AI chấm sai, rê chuột xem lý do. Danh sách NV ở tab Cấu hình (tối thiểu 6)."]
+        paragraphs: ["Bốc ngẫu nhiên 6 NV trong danh sách hậu kiểm, lấy 5 ICD mỗi người trên CCS kèm NKXL, AI chấm tình huống đúng / sai → ghi file mẫu Excel. Ô 'Có' tô đỏ = AI chấm sai, rê chuột xem lý do. Danh sách NV: tab Cấu hình → Nhân sự, tick cột 'Hậu kiểm' (cần ít nhất 6 người)."]
       },
       "task.chuyen_viec_59": {
         title: "Mở nhận việc & phân chia hồ sơ Work 59",
         paragraphs: [
           "Chạy liên tục: mở nhận việc 100% cho acc Nguồn, mỗi chu kỳ chuyển hồ sơ mới sang các acc Đích (tối đa 1 hồ sơ / người / lượt). Mỗi nhóm chỉ 1 lượt chạy cùng lúc.",
-          "Tab Cấu hình: chu kỳ quét, acc Nguồn / Đích. Sửa cấu hình khi đang chạy có tác dụng từ chu kỳ sau. Dừng hẳn để kết thúc."
+          "Acc nguồn / đích, chu kỳ quét: tab Cấu hình → Work 59 (dùng chung với Báo cáo đầu ngày). Sửa khi đang chạy có tác dụng từ vòng quét sau. Bấm ⏹ Dừng hẳn để kết thúc."
         ]
       },
       "task.ra_soat_log_nkxl": {
@@ -207,7 +236,7 @@
       "task.vala_relay": {
         title: "Tiếp nhận chat Vala → chuyển hồ sơ cho NV",
         paragraphs: [
-          "Chạy liên tục: theo dõi box chat Vala; tin có link hồ sơ CCS → tra NV xử lý chính → chuyển tiếp tin cho NV + like; tin chỉ có text → tra SĐT; tin nhắc → like. Task có hồ sơ Chrome Vala riêng (không chặn Báo cáo ngày / KPI).",
+          "Chạy liên tục: theo dõi box chat Vala; tin có link hồ sơ CCS → tra NV xử lý chính → chuyển tiếp tin cho NV + like; tin chỉ có text → tra SĐT; có người reply nhắc gấp → nhắn riêng NV xử lý chính rồi like. Chạy song song được với Báo cáo đầu ngày / KPI.",
           "Chạy thử: chỉ ghi nhật ký 'sẽ làm gì'. 'Bắt đầu mới' (mặc định) = bỏ qua tin đang có, chỉ xử lý tin đăng sau lúc bấm Chạy; bỏ tick để xử lý bù tin lúc tool tắt. Tab 'Nhật ký chuyển & Thống kê' xem kết quả, tải CSV."
         ],
         examples: [["Lần đầu dùng", "Chạy thử + Bắt đầu mới → xem log vài lượt quét → Chạy thật"], ["Sáng bật lại sau khi tắt qua đêm", "Bỏ tick 'Bắt đầu mới' nếu muốn xử lý bù tin đêm qua"]]
@@ -215,7 +244,7 @@
       "task.xep_lich": {
         title: "Xếp lịch trực Phòng 1",
         paragraphs: [
-          "Tab Lập lịch tuần có 3 mục: 📅 Lịch tuần (Thứ 7 + CN tuần này, ca Thứ 2-6 tuần sau), 🎆 Lịch trực Lễ, 📊 Thống kê lượt trực. Tab Cấu hình NV & ca trực: NV Phòng 1 (nhóm Chẵn / Lẻ, việc làm được), phụ trách + mốc tuần, ca trực.",
+          "Tab Lập lịch tuần có 3 mục: 📅 Lịch tuần (Thứ 7 + CN tuần này, ca Thứ 2-6 tuần sau), 🎆 Lịch trực Lễ, 📊 Thống kê lượt trực. Tab Cấu hình NV & ca trực: nhóm Chẵn / Lẻ, phụ trách + mốc tuần, ca trực. Danh sách NV và việc làm được (Nghe / Gọi / Mail / Chat): tab Cấu hình → Nhân sự.",
           "Lịch tuần, từ trên xuống: 1. Chuẩn bị (nghỉ phép, đổi lịch Thứ 7, số người, 📥 Đọc lịch CCS để cân đối, 📊 Đề xuất số người) → 🎲 Xếp tự động → 2. Bản nháp (＋ / ✖ sửa từng ô; đỏ = trùng ca, vàng = ngoài danh sách ca) → 3. Kéo thả Thứ 7 – CN (kéo thẻ đổi ca, Ctrl = sao chép; việc chính, +Chat / +Mail ngay trên thẻ) → 4. Tải ảnh / Excel, ✔ Chốt lịch, ⬆ Nhập lên CCS.",
           "Nhập CCS có 2 chế độ: ➕ Chỉ thêm người (không xóa ai) hoặc ♻ Ghi đè (xóa người không có trong lịch mới; tool đọc bảng CCS và hỏi xác nhận danh sách người bị xóa ở 🔔 trước). Các bước cần CCS / MySQL chạy thành lượt chạy bằng tài khoản của bạn – xem log ở tab Lịch sử.",
           "Lịch trực Lễ: 📥 Import file kế hoạch .xlsx → sửa số người / 💡 Đề xuất → 🎲 Xếp lịch lễ → sửa → ảnh / chốt / nhập CCS; sau lễ 📈 Lấy số liệu (MySQL + CCS) để lần sau đề xuất chính xác hơn."
@@ -236,7 +265,7 @@
         ],
         examples: [
           ["Cả nhóm dùng KPI trừ 1 người", "Mở người đó → mục 3 → KPI → Dùng = Riêng: luôn chặn → 💾 Lưu quyền riêng"],
-          ["1 người ngoài nhóm cần sửa cấu hình Work 59", "Mục 3 → Work 59 → Dùng + Sửa cấu hình = Riêng: luôn cho phép"],
+          ["1 người ngoài nhóm cần sửa cấu hình Xếp lịch", "Mục 3 → Xếp lịch → Dùng + Sửa cấu hình = Riêng: luôn cho phép"],
           ["NV vừa đổi mật khẩu CCS, task báo sai mật khẩu", "Bắt xác minh lại CCS → nhắc NV đăng nhập lại web"]
         ]
       },
@@ -245,11 +274,11 @@
         paragraphs: [
           "Sửa các ô từ trên xuống, xong bấm 💾 Lưu cấu hình ở chân trang (hoặc Ctrl+S). Dòng '● Có thay đổi chưa lưu' nhắc khi bạn chưa lưu; 'Hủy thay đổi' để quay lại bản đang dùng.",
           "Danh sách (vd danh sách acc): bấm ＋ Thêm để thêm dòng, ✖ để xóa, ô 🔍 để lọc nhanh. Ô viền đỏ = acc bị trùng.",
-          "Quản trị mặc định sửa ở phạm vi Nhóm. Bật 'Chế độ nâng cao' để chọn phạm vi (Hệ thống / Nhóm / Cá nhân), xem giá trị đang lấy từ tầng nào, Bỏ ghi đè và Khóa cấp dưới.",
-          "Giá trị khi chạy lấy theo thứ tự Cá nhân → Nhóm → Hệ thống: tầng thấp hơn ghi đè tầng trên; tầng nào chưa đặt thì dùng tầng trên. Bí mật được mã hóa, không hiển thị lại. Mỗi lần Lưu là 1 phiên bản; xem / khôi phục ở 'Lịch sử phiên bản' cuối trang."
+          "Quản trị mặc định sửa ở phạm vi Nhóm. Bật 'Chế độ nâng cao' để chọn phạm vi (Hệ thống / Nhóm / Cá nhân), xem giá trị đang lấy từ tầng nào, Bỏ ghi đè và Khóa cấp dưới. Người không phải quản trị chỉ lưu được tầng Cá nhân (trừ Xếp lịch, Kiểm tra tỷ lệ, Chấm log).",
+          "Khi chạy: có giá trị Cá nhân thì dùng; không có thì dùng của Nhóm; không có nữa thì dùng của Hệ thống. Bí mật được mã hóa, không hiển thị lại. Mỗi lần Lưu là 1 phiên bản; xem / khôi phục ở 'Lịch sử phiên bản' cuối trang."
         ],
         examples: [
-          ["Thêm NV vào danh sách hậu kiểm", "＋ Thêm → gõ acc (vd TuanTT) → 💾 Lưu cấu hình"],
+          ["Thêm NV vào danh sách hậu kiểm", "tab Cấu hình → Nhân sự → tick cột Hậu kiểm của người đó → 💾 Lưu"],
           ["Lỡ xóa nhầm", "Hủy thay đổi (nếu chưa lưu) hoặc Lịch sử phiên bản → Khôi phục bản trước"],
           ["Thử một link riêng", "Đặt link ở Cá nhân để chỉ lượt của bạn dùng link đó."],
           ["Muốn dùng lại như mọi người", "Chọn Bỏ ghi đè để quay về giá trị của Nhóm hoặc Hệ thống."],
@@ -267,7 +296,7 @@
       "admin.groups": {
         title: "Quản trị · Nhóm và quyền",
         paragraphs: [
-          "Chọn nhóm, xem thành viên, rồi cấp quyền theo task cho CẢ NHÓM: Dùng = thấy task trong menu và chạy được; Sửa cấu hình = sửa tab Cấu hình của nhóm (cần có quyền Dùng).",
+          "Chọn nhóm, xem thành viên, rồi cấp quyền theo task cho CẢ NHÓM: Dùng = thấy task trong menu và chạy được; Sửa cấu hình = được mở tab Cấu hình. Xếp lịch, Kiểm tra tỷ lệ, Chấm log: sửa được cho cả nhóm; task khác: chỉ lưu được bản Cá nhân (chỉ lượt của mình dùng). Các mục dùng chung (Nhân sự, Ngày lễ, Work 59, Tổng đài...) nằm cuối tab Cấu hình của task dùng nó – có quyền Sửa cấu hình task đó là sửa được (đổi cho cả các task cùng dùng). (cần có quyền Dùng).",
           "Cần khác biệt cho 1 người: mở người đó ở Quản trị → Người dùng → ⋮ → mục 3 'Quyền theo task' để đặt quyền riêng."
         ]
       },

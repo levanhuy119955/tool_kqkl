@@ -8,6 +8,7 @@ Task 2 - Báo cáo số liệu HTKH Phòng 1 đầu ngày (số liệu của NG�
 """
 import os
 import re
+from pathlib import Path
 import datetime
 import time
 import unicodedata
@@ -118,7 +119,7 @@ def handover_work59(page, frame, night_accs, day_accs, log_callback, stop_event,
     problems = []
     day_accs = [a for a in day_accs if not any(a.lower() == n.lower() for n in night_accs)]
     if not night_accs or not day_accs:
-        return ["Chưa cấu hình acc trực đêm / acc ca ngày cho bàn giao Work 59 (⚙ Cài đặt acc trên card)."]
+        return ["Chưa cấu hình acc trực đêm / acc ca ngày cho bàn giao Work 59 (tab Cấu hình → Work 59)."]
 
     log_callback(f"[Bàn giao 59] Ngắt nhận việc (0%) cho acc trực: {', '.join(night_accs)}")
     try:
@@ -733,10 +734,11 @@ def _vala_match_res(recipient) -> list:
     return [(exact, False, 0)]
 
 
-def send_via_vala(report, user, password, recipient, log_callback, stop_event, pause_event):
+def send_via_vala(report, user, password, recipient, log_callback, stop_event, pause_event, image_path=None,
+                  files=None):
     """Gửi báo cáo trên Vala cho 'recipient': 1 hoặc nhiều người nhận cách nhau ';' - mỗi người là acc (vd HuyLV) hoặc
     tên nhóm chat (đúng nguyên tên như trên Vala). Mặc định chính acc đang dùng. Người nhận nào lỗi -> ghi log, gửi tiếp
-    người khác; cuối cùng còn người lỗi -> raise"""
+    người khác; cuối cùng còn người lỗi -> raise. image_path: gửi kèm 1 ảnh (trước tin chữ) – lỗi ảnh vẫn gửi tin chữ"""
     recipients = split_recipients(recipient) or [user]
     log_callback(f"[VALA] Mở Vala để gửi báo cáo cho {', '.join(recipients)}...")
 
@@ -777,7 +779,8 @@ def send_via_vala(report, user, password, recipient, log_callback, stop_event, p
             for rcp in recipients:
                 check_pause_and_stop(stop_event, pause_event)
                 try:
-                    _send_one(page, rcp, report, log_callback, stop_event, pause_event, _fail)
+                    _send_one(page, rcp, report, log_callback, stop_event, pause_event, _fail, image_path=image_path,
+                              files=files)
                     log_callback(f"[VALA] [+] Đã gửi báo cáo cho {rcp}.")
                 except (InterruptedError, BrowserClosedError):
                     raise
@@ -909,7 +912,148 @@ def vala_message_editor(page, timeout_ms=15000):
     return None
 
 
-def _send_one(page, recipient, report, log_callback, stop_event, pause_event, _fail):
+_DROP_FILE_JS = """
+async ([b64, name, mime, mode]) => {
+  // Đưa file (ảnh / Excel...) vào ô chat như người dùng DÁN (Ctrl+V) hoặc KÉO THẢ – tạo file ngay trong trình duyệt,
+  // không dùng clipboard của Windows (chạy được cả khi Chrome ẩn / máy khóa màn hình)
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const file = new File([bytes], name, {type: mime});
+  const dt = new DataTransfer();
+  dt.items.add(file);
+  const editor = document.activeElement && document.activeElement !== document.body ? document.activeElement
+    : document.querySelector('[contenteditable="true"], textarea');
+  if (!editor) return 'no-editor';
+  if (mode === 'paste') {
+    editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
+    return 'paste';
+  }
+  const target = editor.closest('form') || editor.parentElement || editor;
+  for (const type of ['dragenter', 'dragover', 'drop']) {
+    target.dispatchEvent(new DragEvent(type, {dataTransfer: dt, bubbles: true, cancelable: true}));
+  }
+  return 'drop';
+}
+"""
+_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         ".xls": "application/vnd.ms-excel", ".pdf": "application/pdf", ".txt": "text/plain"}
+
+
+def _vala_attach_file(page, editor, file_path, log_callback):
+    """Gửi 1 file (ảnh / Excel...) vào cuộc trò chuyện đang mở: lần lượt thử DÁN thẳng vào ô chat -> KÉO THẢ vào khung
+    chat -> ô chọn file (input type=file). Không qua clipboard Windows, không mở hộp thoại chọn file. Không gửi được -> raise.
+    Kiểm tra đã gửi: ảnh -> có thêm ảnh trong khung chat; file khác -> tên file hiện thêm trong khung chat"""
+    import base64
+
+    path = Path(file_path)
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    mime = _MIME.get(path.suffix.lower(), "application/octet-stream")
+    is_image = mime.startswith("image/")
+    label = "ảnh" if is_image else f"file {path.name}"
+
+    def _marker():
+        if is_image:
+            return page.locator("img").count()
+        try:
+            # Vala chèn ký tự ẩn (zero-width / gạch nối mềm) vào tên file để xuống dòng -> bỏ trước khi đếm
+            return page.evaluate(
+                "stem => (document.body.innerText || '').replace(/[\\u200B-\\u200D\\uFEFF\\u00AD]/g, '')"
+                ".split(stem).length - 1", path.stem[:40])
+        except Exception:
+            return 0
+
+    def _pending():
+        # File đang chờ gửi trong ô soạn tin (khung xem trước có nút HỦY)
+        try:
+            cancel = page.get_by_text(re.compile(r"^\s*HỦY\s*$", re.IGNORECASE))
+            return any(cancel.nth(k).is_visible() for k in range(min(cancel.count(), 5)))
+        except Exception:
+            return False
+
+    def _sent(before, had_pending):
+        for tick in range(30):
+            page.wait_for_timeout(500)
+            if _marker() > before:
+                return True
+            # Dấu hiệu thứ 2: trước khi Enter có file chờ gửi, sau Enter khung chờ biến mất = Vala đã gửi đi
+            if had_pending and tick >= 4 and not _pending():
+                return True
+        return False
+
+    def _cleanup():
+        # Dọn lớp phủ "Nhả chuột để gửi tệp" (kéo thả giả) + bỏ file đang chờ để không gửi lặp khi thử cách khác
+        try:
+            page.evaluate("() => document.querySelectorAll('*').forEach(e => e.dispatchEvent("
+                          "new DragEvent('dragleave', {bubbles: true})))")
+        except Exception:
+            pass
+        try:
+            cancel = page.get_by_text(re.compile(r"^\s*HỦY\s*$", re.IGNORECASE))
+            for k in range(min(cancel.count(), 5)):
+                if cancel.nth(k).is_visible():
+                    cancel.nth(k).click(timeout=3000)
+                    page.wait_for_timeout(500)
+        except Exception:
+            pass
+
+    def _confirm():
+        # Vala có thể hiện ô xem trước với nút Gửi; không có thì Enter trong ô chat
+        send = page.get_by_role("button", name=re.compile(r"^\s*(Gửi|Send)\s*$", re.IGNORECASE))
+        if send.count() and send.first.is_visible():
+            send.first.click()
+        else:
+            editor.click()
+            page.keyboard.press("Enter")
+
+    tried = []
+    for mode in ("paste", "drop", "input"):
+        before = _marker()
+        try:
+            if mode == "input":
+                inputs = page.locator("input[type=file]")
+                want = "image" if is_image else ""
+                target = next((inputs.nth(k) for k in range(inputs.count())
+                               if not inputs.nth(k).get_attribute("accept")
+                               or (want and want in (inputs.nth(k).get_attribute("accept") or "").lower())), None)
+                if target is None:
+                    tried.append("ô chọn file: không có")
+                    continue
+                target.set_input_files(str(path))
+            else:
+                editor.click()
+                if page.evaluate(_DROP_FILE_JS, [data, path.name, mime, mode]) == "no-editor":
+                    tried.append(f"{mode}: không thấy ô chat")
+                    continue
+            page.wait_for_timeout(2000)
+            had_pending = _pending()
+            _confirm()
+            if _sent(before, had_pending):
+                how = {"paste": "dán vào ô chat", "drop": "kéo thả", "input": "ô chọn file"}[mode]
+                log_callback(f"[VALA] [+] Đã gửi {label} ({how}).")
+                return
+            tried.append(f"{mode}: Vala chưa nhận {label}")
+        except (InterruptedError, BrowserClosedError):
+            raise
+        except Exception as e:
+            tried.append(f"{mode}: {_first_line(e)}")
+        if _marker() > before:                  # thực ra đã gửi (kiểm tra chậm) -> KHÔNG thử cách khác kẻo gửi lặp
+            log_callback(f"[VALA] [+] Đã gửi {label}.")
+            return
+        _cleanup()                              # dọn ô chat còn dở trước khi thử cách khác
+        try:
+            editor.click(timeout=5000)
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Delete")
+        except Exception:
+            pass
+    raise RuntimeError(f"không gửi được {label} (" + "; ".join(tried) + ")")
+
+
+_DROP_IMAGE_JS = _DROP_FILE_JS            # tên cũ
+_vala_attach_image = _vala_attach_file    # tên cũ
+
+
+def _send_one(page, recipient, report, log_callback, stop_event, pause_event, _fail, image_path=None, files=None):
     """Tìm 1 người nhận (acc hoặc tên nhóm) trên Vala, mở cuộc trò chuyện, gõ báo cáo và gửi, rồi kiểm tra đã gửi"""
     try:
         search = vala_chat_search(page)
@@ -965,6 +1109,22 @@ def _send_one(page, recipient, report, log_callback, stop_event, pause_event, _f
         if on_profile:
             _fail(f"bấm vào '{recipient}' nhưng Vala mở TRANG CÁ NHÂN thay vì cuộc trò chuyện - kiểm tra lại người nhận")
         _fail("đã mở cuộc trò chuyện nhưng không thấy ô 'Nhập tin nhắn...'")
+    attach_failed = []
+
+    def _attach(path):
+        nonlocal editor
+        try:
+            _vala_attach_file(page, editor, path, log_callback)
+        except (InterruptedError, BrowserClosedError):
+            raise
+        except Exception as e:
+            save_debug_screenshot(page, "vala_dinh_kem.png")
+            attach_failed.append(f"{Path(path).name}: {_first_line(e)}")
+            log_callback(f"[VALA] [-] Không gửi được {Path(path).name} cho {recipient}: {_first_line(e)}")
+        editor = vala_message_editor(page) or editor
+
+    if image_path:                              # ảnh gửi TRƯỚC tin chữ (vd ảnh khung Số liệu Thứ 7)
+        _attach(image_path)
     editor.click()
     # Enter = gửi tin; xuống dòng trong cùng 1 tin dùng Shift+Enter
     lines = report.splitlines()
@@ -983,6 +1143,10 @@ def _send_one(page, recipient, report, log_callback, stop_event, pause_event, _f
     remain = (editor.inner_text(timeout=5000) or "").strip()
     if title not in body or remain:
         raise RuntimeError("không chắc tin đã gửi (ô nhập chưa trống hoặc chưa thấy tin trong khung chat) - kiểm tra trên Vala.")
+    for path in files or []:                    # file (vd Excel chi tiết) gửi SAU tin chữ
+        _attach(path)
+    if attach_failed:
+        raise RuntimeError("đã gửi tin chữ nhưng không gửi được: " + "; ".join(attach_failed))
 
 
 # ==================== CHẠY TASK ====================

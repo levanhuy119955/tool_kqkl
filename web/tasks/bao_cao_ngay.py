@@ -8,7 +8,8 @@ OTP Vala hỏi trên web của người chạy; dùng tài khoản Bkav của ng
 from datetime import date, timedelta
 from pathlib import Path
 
-from web.tasks import ConfigField, Param, RunResult, TaskSpec
+from web.tasks import (ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, tldu_followup, vala_config_field,
+                       vala_params, vala_recipients)
 
 
 def _run(ctx):
@@ -25,8 +26,23 @@ def _run(ctx):
     night = [str(acc) for acc in (ctx.cfg.get("daily_night_accs") or []) if str(acc).strip()]
     day = [str(acc) for acc in (ctx.cfg.get("daily_day_accs") or []) if str(acc).strip()]
     handover = bool(ctx.params.get("handover"))
+    weekend_w59 = []
+    if handover and ctx.group_id is not None:
+        try:
+            from web.tasks.cau_hinh_truc import load_state
+
+            # acc ca ngày (nhận việc 59 hằng ngày) không bao giờ bị ngắt dù cuối tuần có được mở
+            skip = {n.lower() for n in night + day}
+            weekend_w59 = [a for a in (load_state(ctx.group_id).get("w59_opened") or {}).get("accs") or []
+                           if a.lower() not in skip]
+        except Exception:
+            weekend_w59 = []
+        if weekend_w59:
+            ctx.log(f"[Bàn giao 59] Acc được mở Work 59 cuối tuần / ca tối (Tự động cấu hình trực): {', '.join(weekend_w59)} "
+                    "-> ngắt 0% + chia hồ sơ cùng acc trực đêm.")
+            night = night + weekend_w59
     if handover and (not night or not day):
-        raise ValueError("Chưa chọn acc trực đêm / acc ca ngày ở tab Cấu hình, hoặc bỏ tick 'Bàn giao Work 59'.")
+        raise ValueError("Chưa chọn acc trực đêm / acc ca ngày ở tab Cấu hình → Work 59, hoặc bỏ tick 'Bàn giao Work 59'.")
     mysql_cfg = None
     mysql_password = load_secret("mysql_pass")
     if mysql_password:
@@ -38,7 +54,7 @@ def _run(ctx):
         }
     else:
         ctx.log("[!] Chưa có mật khẩu MySQL (Quản trị → Cấu hình hệ thống) – tỷ lệ đáp ứng sẽ không tính được.")
-    recipients = str(ctx.params.get("vala_to") or ctx.cfg.get("daily_vala_recipients") or "").strip()
+    recipients = vala_recipients(ctx, "daily_vala_recipients")
     report, problems = task.run_bao_cao_ngay(
         report_date, ctx.user_acc, ctx.user_pwd,
         [str(acc) for acc in (ctx.cfg.get("work59_all_accs") or [])], night, day,
@@ -54,8 +70,22 @@ def _run(ctx):
         ctx.log(f"    {line}")
     for item in problems or []:
         ctx.log(f"[!] Cần kiểm tra: {item}")
+    if weekend_w59 and not any("Work 59" in str(item) or "work 59" in str(item) for item in problems or []):
+        try:
+            from web.tasks.cau_hinh_truc import load_state, save_state
+
+            state = load_state(ctx.group_id)
+            state.pop("w59_opened", None)
+            save_state(ctx.group_id, state)
+            ctx.log("[Bàn giao 59] Đã xử lý xong acc mở Work 59 cuối tuần / ca tối – xóa khỏi danh sách ghi nhớ.")
+        except Exception:
+            pass
     first = next((line for line in str(report or "").splitlines() if line.strip()), "Đã lập báo cáo.")
-    return RunResult(summary=first[:300], problems=len(problems or []), files=[output.name])
+    rate_line = next((line for line in str(report or "").splitlines() if "Tỷ lệ đáp ứng" in line), "")
+    followups, note = tldu_followup(report_date, rate_line, f"ngày {report_date:%d/%m}")
+    if note:
+        ctx.log(note)
+    return RunResult(summary=first[:300], problems=len(problems or []), files=[output.name], followups=followups)
 
 
 TASK = TaskSpec(
@@ -69,24 +99,21 @@ TASK = TaskSpec(
     params=(
         Param("report_date", "Ngày báo cáo", "date", "yesterday", "Mặc định là hôm qua. Ví dụ: chạy sáng 20/10 thì báo cáo ngày 19/10."),
         Param("handover", "Bàn giao Work 59", "bool", True,
-              "Ngắt 59 các acc trực đêm về 0% rồi chia hồ sơ còn lại cho acc ca ngày (chọn acc ở tab Cấu hình)."),
-        Param("send_vala", "Gửi Vala", "bool", True, "Gửi nội dung báo cáo qua Vala (lần đầu web sẽ hỏi mã OTP gửi về điện thoại của bạn)."),
-        Param("vala_to", "Gửi tới (để trống = theo cấu hình)", "text", "",
-              "Acc (vd HuyLV) hoặc ĐÚNG tên nhóm chat Vala; nhiều người cách nhau dấu ; (vd: HuyLV; Nhóm trực HTKH Phòng 1). "
-              "Để trống = dùng 'Người nhận Vala' ở tab Cấu hình; cấu hình cũng trống = gửi cho chính bạn.", required=False),
+              "Ngắt 59 các acc trực đêm về 0% rồi chia hồ sơ còn lại cho acc ca ngày (acc chọn ở tab Cấu hình → Work 59)."),
+        *vala_params("Gửi nội dung báo cáo qua Vala (lần đầu web sẽ hỏi mã OTP gửi về điện thoại của bạn)."),
         Param("sql_ca3", "Trực tối (sau 21h)", "bool", False,
               "Tỷ lệ đáp ứng tính bằng SQL tới 23:59 thay vì giờ thường. Không cần tick: tool tự đọc lịch trực CCS; chỉ tick để ép khi CCS không đọc được."),
     ),
     run=_run,
     description="Ngắt 59 acc trực → chia việc ca ngày; tồn việc 21h30 (59, 439), tỷ lệ đáp ứng, NV nghỉ (Sheets) → gửi Vala.",
     config_schema=(
-        ConfigField("daily_night_accs", "1. Acc TRỰC ĐÊM (ngắt về 0%)", "list", [],
-                    "Các acc trực đêm: sáng tool ngắt nhận việc Work 59 về 0%. Ví dụ: AnhLVb.", category="Bàn giao Work 59"),
-        ConfigField("daily_day_accs", "2. Acc CA NGÀY (nhận hồ sơ còn lại)", "list", [],
-                    "Các acc ca ngày nhận hồ sơ Work 59 còn lại sau khi ngắt acc trực đêm. Ví dụ: TuanTT.", category="Bàn giao Work 59"),
-        ConfigField("daily_vala_recipients", "Người nhận Vala", "text", "",
-                    "Acc hoặc ĐÚNG tên nhóm chat Vala, nhiều người cách nhau dấu ; (vd: HuyLV; Nhóm trực HTKH Phòng 1). "
-                    "Để trống = gửi cho chính người chạy.", category="Gửi Vala"),
+        vala_config_field("daily_vala_recipients"),
     ),
-    config_ui="daily",
+    config_ui="",           # acc trực đêm / ca ngày: tab Cấu hình → Work 59
+    schedule=ScheduleSpec(
+        default_days=(0, 1, 2, 3, 4, 5), default_time="08:00",
+        fixed_params={"report_date": "yesterday"}, dedupe_params=("report_date",),
+        note="Mỗi lượt báo cáo cho HÔM QUA. Chủ nhật không chạy -> lượt Thứ 2 báo cáo Chủ nhật; số liệu Thứ 7 do task "
+             "'Số liệu HTKH Thứ 7' (hẹn Thứ 2). Đã có người chạy tay xong cho cùng ngày thì lịch tự bỏ qua, không gửi trùng. Tỷ lệ < ngưỡng -> tự gọi 'Kiểm tra tỷ lệ đáp ứng thấp' cho đúng ngày báo cáo.",
+    ),
 )

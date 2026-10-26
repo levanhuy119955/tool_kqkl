@@ -108,7 +108,7 @@
           </button>
           {% endif %}
           {% if run.status in ['queued', 'running', 'paused'] %}
-          <button class="icon-button action-stop" type="button" data-run-action="stop" data-run-id="{{ run.id }}" data-help-key="run.stop" title="Yêu cầu dừng lượt tại điểm an toàn." aria-label="Dừng hẳn">
+          <button class="icon-button action-stop" type="button" data-run-action="stop" data-run-id="{{ run.id }}" data-help-key="run.stop" title="Dừng hẳn lượt này (tool dừng sau khi xong bước đang làm)." aria-label="Dừng hẳn">
             <svg class="icon"><use href="#icon-stop"></use></svg>
           </button>
           {% endif %}

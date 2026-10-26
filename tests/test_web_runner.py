@@ -114,6 +114,29 @@ class WebRunnerIntegrationTests(unittest.TestCase):
             time.sleep(0.05)
         return bool(predicate())
 
+    def test_group_rename_and_delete(self):
+        csrf = self.RunnerAdmin_csrf
+        created = self.admin.post("/admin/groups", data={"name": "Nhóm tạm", "description": "", "csrf_token": csrf},
+                                  follow_redirects=False)
+        self.assertEqual(created.status_code, 303)
+        with db.connect() as conn:
+            gid = conn.execute("SELECT id FROM groups WHERE name = 'Nhóm tạm'").fetchone()["id"]
+        renamed = self.admin.post(f"/admin/groups/{gid}/rename",
+                                  data={"name": "Nhóm tạm 2", "description": "thử", "csrf_token": csrf}, follow_redirects=False)
+        self.assertIn("group_renamed", renamed.headers["location"])
+        wrong = self.admin.post(f"/admin/groups/{gid}/delete", data={"confirm_name": "sai tên", "csrf_token": csrf},
+                                follow_redirects=False)
+        self.assertIn("group_confirm", wrong.headers["location"])
+        deleted = self.admin.post(f"/admin/groups/{gid}/delete", data={"confirm_name": "Nhóm tạm 2", "csrf_token": csrf},
+                                  follow_redirects=False)
+        self.assertIn("group_deleted", deleted.headers["location"])
+        with db.connect() as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM groups WHERE id = ?", (gid,)).fetchone())
+            self.assertIsNone(conn.execute("SELECT 1 FROM group_task_perms WHERE group_id = ?", (gid,)).fetchone())
+        normal = self.one.post(f"/admin/groups/{self.group_id}/delete",
+                               data={"confirm_name": "x", "csrf_token": self.RunnerOne_csrf}, follow_redirects=False)
+        self.assertNotEqual(normal.headers.get("location", ""), "")      # RunnerOne cũng là quản trị trong bộ test
+
     def test_task_pages_and_registry_render(self):
         self.assertTrue(
             {"demo", "thong_ke_loi", "kiem_tra_tldu", "hau_kiem_icd", "chuyen_viec_59", "ra_soat_log_nkxl"}
@@ -134,7 +157,12 @@ class WebRunnerIntegrationTests(unittest.TestCase):
         self.assertIn("data-config-editor", config_page.text)
         work59_config_page = self.admin.get("/tasks/chuyen_viec_59?tab=config")
         self.assertEqual(work59_config_page.status_code, 200)
-        self.assertIn('data-config-ui="work59"', work59_config_page.text)
+        # Work 59 không còn cấu hình riêng: acc / nguồn / đích / chu kỳ nằm ở ⚙ Cấu hình chung → Work 59
+        self.assertIn("Đang dùng cấu hình chung", work59_config_page.text)
+        self.assertIn("/common-config?group_id=", work59_config_page.text)
+        common_page = self.admin.get("/common-config")
+        self.assertEqual(common_page.status_code, 200)
+        self.assertIn("data-common-config", common_page.text)
         task7_config_page = self.admin.get("/tasks/ra_soat_log_nkxl?tab=config")
         self.assertEqual(task7_config_page.status_code, 200)
         self.assertIn("data-task7-editor", task7_config_page.text)      # trình sửa cấu hình chấm giống desktop

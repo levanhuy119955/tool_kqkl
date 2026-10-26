@@ -87,17 +87,17 @@ TASK = TaskSpec(
     params=(
         Param("month", "Tháng rà soát", "month_year", "last_month", "Chọn tháng cần rà soát."),
         Param("day", "Ngày cụ thể (không bắt buộc)", "number", 0, "Để 0 để rà soát cả tháng.", minimum=0, maximum=31, required=False),
-        Param("profile_id", "Cấu hình chấm Task 7", "profile", None, "Chọn cấu hình chấm thuộc kho của nhóm."),
+        Param("profile_id", "Cấu hình chấm", "profile", None, "Chọn cấu hình chấm thuộc kho của nhóm."),
     ),
     run=_run,
     description="Rà soát log cuộc gọi và NKXL theo cấu hình chấm riêng của nhóm.",
     config_schema=(
         ConfigField(
             "cau_hinh_cham_profiles",
-            "Kho cấu hình chấm Task 7",
+            "Kho cấu hình chấm",
             "json",
             [],
-            "Danh sách hồ sơ chấm riêng của nhóm; hồ sơ Task 7.1 không bị thay đổi.",
+            "Danh sách hồ sơ chấm riêng của nhóm; cấu hình của task 'Đánh giá Log từ file ghi âm' không bị thay đổi.",
             category="Cấu hình chấm",
         ),
         ConfigField(
@@ -105,7 +105,7 @@ TASK = TaskSpec(
             "Cấu hình chấm mặc định",
             "text",
             "",
-            "Hồ sơ được chọn sẵn khi người trong nhóm mở Task 7.",
+            "Cấu hình chấm được chọn sẵn khi người trong nhóm mở task này.",
             category="Cấu hình chấm",
         ),
         ConfigField(

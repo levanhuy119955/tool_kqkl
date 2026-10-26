@@ -224,10 +224,15 @@ def save_holidays(items: list):
 
 
 def load_params() -> dict:
-    saved = read_config().get(PARAMS_KEY)
+    cfg = read_config()
+    saved = cfg.get(PARAMS_KEY)
     params = dict(DEFAULT_PARAMS)
     if isinstance(saved, dict):
         params.update({k: v for k, v in saved.items() if k in DEFAULT_PARAMS})
+    # PPC Web: ngưỡng tỷ lệ đạt, cao điểm hóa đơn, giờ SQL theo loại ngày nằm ở ⚙ Cấu hình chung của nhóm (rate_params)
+    shared = cfg.get("rate_params")
+    if isinstance(shared, dict):
+        params.update({k: v for k, v in shared.items() if k in DEFAULT_PARAMS})
     return params
 
 
@@ -1118,7 +1123,7 @@ def run_kiem_tra_tldu(day: datetime.date, sql_from: str, sql_to: str, evening_fo
         raise RuntimeError(f"Khung giờ SQL {sql_from} -> {sql_to} hôm nay CHƯA TỚI (bây giờ mới {now:%H:%M}) nên chưa có "
                            f"cuộc gọi nào. Sửa giờ bắt đầu về trước {now:%H:%M} (vd khung mặc định {def_from} -> {def_to}) "
                            "hoặc chờ tới giờ rồi chạy lại.")
-    cut =day == now.date() and parse_hhmm(sql_from) <= now.time() < parse_hhmm(sql_to)
+    cut = day == now.date() and parse_hhmm(sql_from) <= now.time() < parse_hhmm(sql_to)
     if cut:
         log_callback(f"[TLĐƯ] [i] Khung giờ {sql_from} -> {sql_to} chưa hết (bây giờ {now:%H:%M}) -> chỉ tính tới "
                      f"{now:%H:%M}, các ngày so sánh cũng tính cùng khung.")

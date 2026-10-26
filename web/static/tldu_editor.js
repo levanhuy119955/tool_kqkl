@@ -55,9 +55,9 @@
     ["staff", "Danh bạ SML", "Acc, tên, số máy lẻ (SML) và queue của từng người."],
     ["roster", "Lịch trực", "Tick NV làm HÀNH CHÍNH thứ 2-6 (ca này không xếp trên CCS)."],
     ["breaks", "Giải lao", "Giờ nghỉ giải lao của từng NV theo các 'ca nghỉ'."],
-    ["hours", "Giờ ca & SQL", "Giờ các ca không xếp trên CCS và giờ chạy SQL theo loại ngày."],
-    ["holidays", "Ngày lễ", "Danh sách ngày nghỉ lễ."],
+    ["hours", "Giờ ca", "Giờ các ca không xếp trên CCS (hành chính, ca sáng Thứ 7)."],
     ["advanced", "Nâng cao", "Ngưỡng tỷ lệ đạt, mốc trôi cuộc gọi, các tham số phân tích."],
+    ["vala", "Gửi Vala", "Người nhận đoạn tổng quan + file Excel chi tiết qua Vala."],
   ];
 
   const state = {groupId: groups[0]?.id || null, data: null, saved: "", tab: "staff", dirty: false, canEdit: false, errors: []};
@@ -103,7 +103,7 @@
     const revert = button("Hủy thay đổi", "button-secondary", "Bỏ mọi thay đổi chưa lưu, nạp lại cài đặt đang dùng.", () => {
       if (state.dirty && window.confirm("Bỏ mọi thay đổi chưa lưu?")) load();
     });
-    const save = button("💾 Lưu cài đặt (Ctrl+S)", "button-primary", "Kiểm tra rồi lưu cả 6 tab; mỗi lần lưu tạo 1 phiên bản cấu hình.", () => saveAll());
+    const save = button("💾 Lưu cài đặt (Ctrl+S)", "button-primary", "Kiểm tra rồi lưu các tab; mỗi lần lưu tạo 1 phiên bản cấu hình.", () => saveAll());
     revert.disabled = !state.dirty;
     save.disabled = !state.dirty || !state.canEdit;
     footer.append(revert, save);
@@ -122,7 +122,7 @@
     const tools = el("div", "t7-head-actions");
     if (groups.length > 1) {
       const select = el("select");
-      select.dataset.ppcTitle = "Mỗi nhóm có cài đặt 2.2 riêng.";
+      select.dataset.ppcTitle = "Mỗi nhóm có cấu hình Kiểm tra tỷ lệ riêng.";
       groups.forEach((group) => select.add(new Option(group.name, group.id, false, String(group.id) === String(state.groupId))));
       select.addEventListener("change", () => {
         if (state.dirty && !window.confirm("Bỏ thay đổi chưa lưu và chuyển nhóm?")) { select.value = state.groupId; return; }
@@ -131,7 +131,7 @@
       });
       tools.append(select);
     }
-    tools.append(button("?", "help-button", "Giải thích các tab cài đặt 2.2", () => openHelp()));
+    tools.append(button("?", "help-button", "Giải thích các tab cấu hình Kiểm tra tỷ lệ", () => openHelp()));
     head.append(tools);
     panel.append(head);
     if (state.errors.length) {
@@ -149,7 +149,8 @@
     })));
     panel.append(nav);
     body.replaceChildren();
-    ({staff: drawStaff, roster: drawRoster, breaks: drawBreaks, hours: drawHours, holidays: drawHolidays, advanced: drawAdvanced}[state.tab])(body);
+    ({staff: drawStaff, roster: drawRoster, breaks: drawBreaks, hours: drawHours, holidays: drawHolidays, advanced: drawAdvanced,
+      vala: drawVala}[state.tab])(body);
     body.querySelectorAll("input, select, textarea, button").forEach((node) => {
       if (!state.canEdit && !node.matches("[type=search], .t7-tab, .help-button, select:not([data-edit])")) node.disabled = true;
     });
@@ -158,10 +159,55 @@
   };
 
   // ---------- Tab 1: Danh bạ SML ----------
+  const fromCommon = (container, what, editQueues = false) => {
+    container.append(commonNote(what, "staff",
+      "Bảng Nhân sự dùng chung: Kiểm tra tỷ lệ (danh bạ SML, hành chính), Xếp lịch, Work 59, Hậu kiểm, Số liệu Thứ 7, Tự động cấu hình trực."));
+    if (editQueues) {
+      container.append(el("p", "muted", "Cột 'Nghe chính 6801 / 6803' là danh sách RIÊNG của task này: chỉ tick người NGHE CHÍNH hàng đợi đó – " +
+        "dùng để giải trình cuộc gọi nhỡ (ai lẽ ra phải nghe). Không ảnh hưởng tổng đài; danh sách SML ghi lên tổng đài là của task " +
+        "Tự động cấu hình trực."));
+    }
+    const table = el("table", "t7-grid");
+    const head = el("tr");
+    [["Acc", ""], ["Tên", ""], ["SML", ""],
+      ...state.data.queues.map((q) => [`Nghe chính ${q}`, `Tick = người này NGHE CHÍNH hàng đợi ${q} (giải trình cuộc gọi nhỡ ở ${q}). ` +
+        "Không tick hàng đợi nào thì tool không coi là người nghe máy."]),
+      ["Hành chính T2-6", "Sửa ở bảng Nhân sự (dùng chung)."]].forEach(([t, tip]) => {
+      const th = el("th", "", t); if (tip) th.title = tip; head.append(th);
+    });
+    const thead = el("thead"); thead.append(head); table.append(thead);
+    const tb = el("tbody");
+    state.data.staff.forEach((p) => {
+      const tr = el("tr");
+      tr.append(el("td", "", p.acc), el("td", "", p.name || ""), el("td", "", p.sml || ""));
+      state.data.queues.forEach((q) => {
+        const td = el("td", "tl-center");
+        if (editQueues) {
+          const box = el("input"); box.type = "checkbox"; box.checked = (p.queues || []).includes(q);
+          box.dataset.edit = "1"; box.disabled = !state.canEdit;
+          box.title = `${p.acc} nghe chính hàng đợi ${q}`;
+          box.addEventListener("change", () => {
+            p.queues = state.data.queues.filter((x) => (x === q ? box.checked : (p.queues || []).includes(x)));
+            markDirty();
+          });
+          td.append(box);
+        } else {
+          td.textContent = (p.queues || []).includes(q) ? "✔" : "";
+        }
+        tr.append(td);
+      });
+      tr.append(el("td", "", (p.shifts || []).includes(state.data.hc_key) ? "✔" : ""));
+      tb.append(tr);
+    });
+    table.append(tb);
+    const wrap = el("div", "table-wrap t7-grid-wrap"); wrap.append(table);
+    container.append(wrap);
+  };
   const drawStaff = (container) => {
     const data = state.data;
+    if (data.staff_from_common) { fromCommon(container, "Danh bạ SML (acc, tên, SML)", true); return; }
     container.append(el("p", "muted", "Mỗi người khai 1 lần: acc, tên, số máy lẻ (SML) và queue người đó được cấu hình (tick được cả 2: queue chính 6801 và " +
-      "queue chặn 6803). Chỉ acc có trong danh bạ mới được lấy từ lịch trực CCS. Rê chuột lên tiêu đề cột để xem giải thích."));
+      "hàng đợi tràn 6803). Chỉ acc có trong danh bạ mới được lấy từ lịch trực CCS. Rê chuột lên tiêu đề cột để xem giải thích."));
     const {bar, search, count} = searchBar(() => drawRows(), false);
     container.append(bar);
     const wrap = el("div", "table-wrap t7-grid-wrap");
@@ -245,7 +291,7 @@
         tbody.lastElementChild?.querySelector("input")?.focus();
       }),
       button("＋ Thêm SML lạ (lần chạy gần nhất)", "button-secondary small-button",
-        "Lần chạy 2.2 gần nhất, tổng đài đã đổ chuông tới các SML chưa có trong danh bạ. Bấm để thêm các SML đó vào cuối danh sách; acc tự nhập tay.",
+        "Lần chạy Kiểm tra tỷ lệ gần nhất, tổng đài đã đổ chuông tới các SML chưa có trong danh bạ. Bấm để thêm các SML đó vào cuối danh sách; acc tự nhập tay.",
         () => {
           const have = new Set(data.staff.map((person) => person.sml));
           const fresh = (data.unknown_smls || []).filter((item) => !have.has(String(item.sml)));
@@ -264,6 +310,7 @@
   // ---------- Tab 2: Lịch trực (chỉ ca hành chính thứ 2-6) ----------
   const drawRoster = (container) => {
     const data = state.data;
+    if (data.staff_from_common) { fromCommon(container, "NV làm hành chính Thứ 2-6"); return; }
     container.append(el("p", "muted", "Chỉ tick NV làm HÀNH CHÍNH thứ 2-6 (ca này không xếp trên CCS). Mọi ca khác (Ca 4, Ca 5, Ca 6, Ca 3 Plus, ca trực thứ 7 / CN / lễ…) " +
       "tool tự đọc từ 'Lịch làm việc' trên CCS theo ngày kiểm tra. Thứ 7: NV không có trên CCS mà có nghe / gọi → tính ca sáng 8h–12h. " +
       "NV cả ngày không nghe / bận / gọi cuộc nào → coi là nghỉ."));
@@ -275,7 +322,7 @@
     container.append(tools.bar);
     const wrap = el("div", "table-wrap t7-grid-wrap tl-narrow");
     const table = el("table", "t7-grid");
-    table.innerHTML = "<thead><tr><th>Người (SML) • queue</th><th title='Tick = NV làm hành chính thứ 2-6 (giờ ở tab Giờ ca & SQL, mặc định 08:00–17:00). Ngày nào NV có ca trên CCS chồng giờ này thì dùng giờ ca CCS.'>Hành chính (Thứ 2-6)</th></tr></thead>";
+    table.innerHTML = "<thead><tr><th>Người (SML) • queue</th><th title='Tick = NV làm hành chính thứ 2-6 (giờ ở tab Giờ ca, mặc định 08:00–17:00). Ngày nào NV có ca trên CCS chồng giờ này thì dùng giờ ca CCS.'>Hành chính (Thứ 2-6)</th></tr></thead>";
     const tbody = el("tbody");
     table.append(tbody);
     wrap.append(table);
@@ -435,22 +482,23 @@
     };
     data.shift_defs.forEach((shift) => timePair(grid, shift.name, tips[shift.key] || "", data.hours[shift.key] || [shift.start, shift.end],
       (pair) => { data.hours[shift.key] = pair; }));
-    grid.append(el("h3", "t7-section-title", "Giờ chạy SQL mặc định theo loại ngày"));
-    grid.append(el("p", "muted", "Khung giờ lấy cuộc gọi để tính tỷ lệ đáp ứng và tìm cuộc nhỡ. Giờ kết thúc tính cả phút đó: 20:59 = tới trước 21:00."));
-    [["sql_wd", "Thứ 2-6"], ["sql_sat", "Thứ 7"], ["sql_sun", "Chủ nhật"], ["sql_hol", "Ngày lễ"]].forEach(([key, label]) =>
-      timePair(grid, label, `Giờ SQL ngày ${label}.`, data.params[key] || ["", ""], (pair) => { data.params[key] = pair; }));
-    const row = el("div", "tl-time-row");
-    const name = el("span", "tl-time-label", "Có trực tối (sau 21h): SQL tới");
-    name.title = "Ngày lịch CCS có NV trong danh bạ trực ca kết thúc sau 21h (hoặc tick 'Tính cả trực tối' khi chạy) → giờ SQL kéo tới giờ này.";
-    name.dataset.tooltip = "";
-    const end = input(data.params.sql_wd_ca3_end, "Giờ kết thúc SQL khi có trực tối, vd 23:59.", {width: "5.5rem", placeholder: "HH:MM"});
-    end.addEventListener("input", () => { data.params.sql_wd_ca3_end = end.value.trim(); markDirty(); });
-    row.append(name, end);
-    grid.append(row);
     container.append(grid);
+    container.append(commonNote("Giờ chạy SQL theo loại ngày (Thứ 2-6 / Thứ 7 / CN / ngày lễ) và giờ SQL khi có trực tối", "le",
+      "Dùng chung cho Kiểm tra tỷ lệ đáp ứng và Báo cáo đầu ngày (tính tỷ lệ bằng SQL)."));
   };
 
   // ---------- Tab 5: Ngày lễ ----------
+  // Ô ghi chú: mục này là mục DÙNG CHUNG (sửa ở phần dùng chung cuối tab, nhiều task dùng)
+  const commonNote = (what, tab, usedBy) => {
+    const box = el("div", "notice tl-common-note");
+    box.append(el("strong", "", `${what}: `), document.createTextNode("lấy từ mục DÙNG CHUNG của nhóm (sửa 1 chỗ, các task cùng đổi). "));
+    const link = el("a", "", "↓ Sửa ở phần 'Dùng chung với task khác' bên dưới");
+    link.href = `#common-config`;
+    link.title = `${usedBy}
+Bấm để cuộn xuống phần dùng chung (mục ${tab}).`;
+    box.append(link, el("small", "muted", ` – ${usedBy}`));
+    return box;
+  };
   const drawHolidays = (container) => {
     const data = state.data;
     container.append(el("p", "muted", "Mỗi dòng 1 ngày: 'dd/mm' = năm nào cũng nghỉ (vd 30/04); 'dd/mm/yyyy' = riêng 1 năm (Tết Nguyên đán, Giỗ Tổ theo âm lịch: thêm mỗi năm, " +
@@ -473,12 +521,38 @@
     container.append(area, problem);
   };
 
+  // ---------- Tab 7: Gửi Vala (cùng form "Người nhận Vala" với Báo cáo đầu ngày / Số liệu HTKH Thứ 7) ----------
+  const drawVala = (container) => {
+    const data = state.data;
+    container.append(el("p", "muted",
+      "Chạy xong (bấm tay có tick 'Gửi Vala', hoặc lượt TỰ GỌI khi Báo cáo đầu ngày / Số liệu Thứ 7 có tỷ lệ dưới ngưỡng): " +
+      "gửi đoạn tổng quan + các mục cần kiểm tra, rồi file Excel chi tiết qua Vala cho người nhận dưới đây."));
+    const card = el("section", "config-field-card");
+    card.append(el("h3", "", "Gửi Vala"));
+    const label = el("label", "tl-vala-field");
+    label.append(el("strong", "", "Người nhận Vala"));
+    const input = el("input");
+    input.type = "text";
+    input.value = data.vala_recipients || "";
+    input.placeholder = "vd: HuyLV; Nhóm trực HTKH Phòng 1";
+    input.disabled = !state.canEdit;
+    input.dataset.ppcTitle = "Acc (vd HuyLV) hoặc ĐÚNG nguyên tên nhóm chat Vala, nhiều người cách nhau dấu ; " +
+      "(vd: HuyLV; Nhóm trực HTKH Phòng 1). Để trống = gửi cho chính người chạy.";
+    input.addEventListener("input", () => { data.vala_recipients = input.value; markDirty(); });
+    label.append(input, el("small", "muted", "Để trống = gửi cho chính người chạy (lượt ↪ tự gọi: acc đã chạy Báo cáo đầu ngày / Số liệu Thứ 7 gây ra lượt đó)."));
+    card.append(label);
+    container.append(card);
+  };
+
   // ---------- Tab 6: Nâng cao ----------
   const drawAdvanced = (container) => {
     const data = state.data;
-    container.append(el("p", "muted", "Ngưỡng tỷ lệ đạt dùng chung cho các báo cáo tỷ lệ đáp ứng (Task 2, 2.1, 2.2, KPI). Các tham số còn lại chỉ dùng cho 2.2."));
+    container.append(commonNote("Ngưỡng tỷ lệ đạt (%) và Cao điểm xuất hóa đơn", "le",
+      "Ngưỡng dùng chung cho Báo cáo đầu ngày, Số liệu HTKH Thứ 7, KPI, Kiểm tra tỷ lệ, Đề xuất số người (Xếp lịch); " +
+      "tỷ lệ dưới ngưỡng → tự gọi Kiểm tra tỷ lệ đáp ứng thấp."));
+    container.append(el("p", "muted", "Các tham số dưới đây chỉ dùng cho task Kiểm tra tỷ lệ đáp ứng."));
     const grid = el("div", "tl-adv-grid");
-    ADVANCED.forEach(([key, label, tip]) => {
+    ADVANCED.filter(([key]) => !["threshold", "invoice_days"].includes(key)).forEach(([key, label, tip]) => {
       const name = el("span", "tl-time-label", label);
       name.title = tip;
       name.dataset.tooltip = "";
@@ -498,23 +572,23 @@
   const openHelp = () => {
     const dialog = el("dialog", "t7-dialog is-wide");
     const heading = el("div", "dialog-heading");
-    heading.append(el("h2", "", "Cài đặt 2.2 – hướng dẫn"), button("×", "icon-button", "Đóng", () => dialog.close()));
+    heading.append(el("h2", "", "Cấu hình Kiểm tra tỷ lệ – hướng dẫn"), button("×", "icon-button", "Đóng", () => dialog.close()));
     const content = el("div", "t7-dialog-body");
     [
-      "Danh bạ SML: mỗi người khai acc, tên, số máy lẻ và tick queue 6801 / 6803. Chỉ acc có trong danh bạ mới được ghép với lịch trực CCS.",
-      "Lịch trực: chỉ tick NV làm hành chính thứ 2-6; các ca khác tool đọc từ 'Lịch làm việc' trên CCS.",
+      "Danh bạ SML và NV hành chính Thứ 2-6 lấy từ bảng Nhân sự dùng chung (cuối tab). Ở đây chỉ tick ai NGHE CHÍNH hàng đợi 6801 / 6803. Chỉ acc có trong danh bạ mới được ghép với lịch trực CCS.",
       "Giải lao: mỗi cột là 1 ca nghỉ; tick ô của NV để áp giờ nghỉ cột đó cho NV mọi ngày.",
-      "Giờ ca & SQL: giờ hành chính, thứ 7 sáng và khung giờ SQL theo loại ngày.",
-      "Ngày lễ: mỗi dòng 1 ngày, dd/mm hoặc dd/mm/yyyy. Nâng cao: ngưỡng tỷ lệ đạt, mốc trôi cuộc gọi…",
-      "Sửa xong bấm 💾 Lưu cài đặt (hoặc Ctrl+S) – lưu cả 6 tab cùng lúc. Lỗi nhập sai sẽ hiện thành danh sách phía trên.",
+      "Giờ ca: giờ hành chính, Thứ 7 sáng… (các ca không có trên lịch CCS).",
+      "Nâng cao: mốc trôi cuộc gọi và các tham số phân tích. Gửi Vala: người nhận tóm tắt + file Excel.",
+      "Ngày lễ, ngưỡng tỷ lệ đạt, giờ chạy SQL theo loại ngày: tab Cấu hình → Ngày lễ & mục tiêu.",
+      "Sửa xong bấm 💾 Lưu (hoặc Ctrl+S) – lưu mọi tab cùng lúc. Lỗi nhập sai sẽ hiện thành danh sách phía trên.",
     ].forEach((line) => content.append(el("p", "", line)));
     const table = el("table", "t7-grid");
     table.innerHTML = "<thead><tr><th>Tình huống</th><th>Cách làm</th></tr></thead>";
     const tbody = el("tbody");
-    [["NV mới vào Phòng 1", "Danh bạ SML → ＋ Thêm người → acc, SML, tick Queue 6801 → tab Lịch trực tick Hành chính → Lưu"],
-      ["Log báo có SML lạ", "Danh bạ SML → ＋ Thêm SML lạ → nhập acc cho các dòng mới → Lưu"],
+    [["NV mới vào Phòng 1", "Nhân sự (dùng chung, cuối tab) → ＋ thêm người: acc, SML, tick Hành chính → Lưu; rồi tab Danh bạ SML tick Nghe chính 6801"],
+      ["Log báo có SML lạ", "tab Cấu hình → Nhân sự → thêm người có SML đó → Lưu"],
       ["Nhóm A nghỉ 09:05–09:20", "Giải lao → tick cột Sáng cho từng NV, sửa giờ 09:05-09:20"],
-      ["Thêm nghỉ Tết 2027", "Ngày lễ → thêm các dòng 05/02/2027, 06/02/2027…"]].forEach(([a, b]) => {
+      ["Thêm nghỉ Tết 2027", "tab Cấu hình → Ngày lễ & mục tiêu → thêm 05/02/2027, 06/02/2027…"]].forEach(([a, b]) => {
       const tr = el("tr");
       tr.append(el("td", "", a), el("td", "", b));
       tbody.append(tr);
@@ -533,6 +607,7 @@
     const payload = {
       staff: data.staff.filter((person) => person.acc.trim()),
       hours: data.hours, holidays: data.holidays, params: data.params, breaks: data.breaks,
+      vala_recipients: data.vala_recipients || "",
     };
     try {
       const response = await fetch(`/api/tldu/groups/${encodeURIComponent(state.groupId)}/settings`, {
@@ -548,17 +623,17 @@
         return;
       }
       state.errors = [];
-      toast(result.notice || "Đã lưu cài đặt 2.2.");
+      toast(result.notice || "Đã lưu cấu hình Kiểm tra tỷ lệ.");
       await load();
     } catch (error) { toast(error.message, true); }
   };
 
   const load = async () => {
-    panel.replaceChildren(el("div", "empty-state", "Đang tải cài đặt 2.2…"));
+    panel.replaceChildren(el("div", "empty-state", "Đang tải cấu hình Kiểm tra tỷ lệ…"));
     try {
       const response = await fetch(`/api/tldu/groups/${encodeURIComponent(state.groupId)}/settings`);
       const data = await response.json();
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Không tải được cài đặt 2.2.");
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Không tải được cấu hình Kiểm tra tỷ lệ.");
       data.staff.forEach((person) => { person.queues = person.queues || []; person.shifts = person.shifts || []; });
       data.breaks.staff = data.breaks.staff || {};
       state.data = data;

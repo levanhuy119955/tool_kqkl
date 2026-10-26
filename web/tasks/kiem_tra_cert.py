@@ -94,7 +94,7 @@ def _run(ctx):
         for user, valid_from, valid_to, days in results:
             stream.write(f"{user:<30} | {valid_from:<28} | {valid_to:<28} | {days}\n")
     log(f"[+] Đã lưu {len(results)} cert vào {name}.")
-    log("👉 Kiểm tra danh sách, rồi dán các username cần gia hạn vào task 1.1 Gia hạn cert.")
+    log("👉 Tải file .txt này về, rồi chọn nó ở ô '1. File danh sách' của task 'Tự động gia hạn chứng thư số'.")
     return RunResult(summary=f"{len(results)} cert sắp hết hạn: {', '.join(r[0] for r in results[:5])}"
                      + ("…" if len(results) > 5 else ""), files=[name])
 
@@ -110,5 +110,5 @@ TASK = TaskSpec(
     params=(),
     run=_run,
     description="Liệt kê các cert EJBCA hết hạn trong 30 ngày tới, xuất file .txt để chuyển sang task Gia hạn.",
-    config_schema=LOGIN_CONFIG,
+    config_schema=(),       # chứng thư đăng nhập EJBCA + mật khẩu: ⚙ Cấu hình chung → Chứng thư số
 )

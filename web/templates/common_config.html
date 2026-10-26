@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Cấu hình chung · PPC Web{% endblock %}
+{% block content %}
+<div class="dashboard-heading">
+  <div>
+    <p class="eyebrow">CẤU HÌNH</p>
+    <h1>⚙ Cấu hình chung của nhóm
+      <button type="button" class="help-button task-help-button" data-help-topic="common" title="Hướng dẫn Cấu hình chung: mục nào dùng cho task nào, liên kết ra sao">?</button></h1>
+    <p class="dashboard-subtitle">Dữ liệu NHIỀU task cùng dùng – sửa 1 chỗ. Mỗi mục ghi rõ "Dùng cho" task nào; di chuột vào ⓘ để xem chi tiết và liên kết giữa các task.</p>
+  </div>
+</div>
+<div class="cc-app" data-common-config data-groups='{{ common_groups | tojson }}'>
+  <div class="empty-state">Đang tải cấu hình chung…</div>
+</div>
+{% endblock %}

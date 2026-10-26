@@ -250,6 +250,7 @@ def run_worker(
                 "summary": _sanitize_log(result.summary, secret_values.values())[:1000],
                 "problems": max(0, int(result.problems)),
                 "files": [_sanitize_log(Path(name).name, secret_values.values())[:255] for name in result.files],
+                "followups": [item for item in (result.followups or []) if isinstance(item, dict)][:5],
             }
         )
         message_queue.put({"type": "finished", "status": "stopped" if stop_event.is_set() else "completed"})

@@ -7,18 +7,42 @@
     <h1>{{ task.name if task else task_entry.name }}
       <button type="button" class="help-button task-help-button" data-help-topic="task.{{ task_entry.id }}"
               title="Hướng dẫn task này: làm gì, các bước, ví dụ, lưu ý">?</button></h1>
+    {% if overview %}
+    <div class="task-overview">
+      <p title="Task này dùng để làm gì"><span class="ov-key">Dùng để</span><span>{{ overview.what }}</span></p>
+      <p title="Task chạy tay, chạy theo ⏰ hẹn giờ hay chạy liên tục"><span class="ov-key">Cách chạy</span><span>{{ overview.run }}</span></p>
+      {% for key, label, tip in [('inputs', 'Lấy dữ liệu từ', 'Task / cấu hình mà task này đọc dữ liệu – sai ở đó thì task này sai theo'),
+                                  ('outputs', 'Kết quả dùng cho', 'Task / nơi dùng kết quả của task này')] %}
+      {% if overview[key] %}
+      <p class="ov-links" title="{{ tip }}"><span class="ov-key">{{ label }}</span><span class="ov-items">
+        {% for item in overview[key] %}
+        {% if item.href %}<a href="{{ item.href }}" title="{{ tip }}&#10;Bấm để mở (Ctrl + bấm = mở tab mới)">↗ {{ item.text }}</a>
+        {% else %}<span class="ov-ext">{{ item.text }}</span>{% endif %}
+        {% endfor %}
+      </span></p>
+      {% endif %}
+      {% endfor %}
+    </div>
+    {% else %}
     <p class="dashboard-subtitle">{{ task.description if task else 'Tính năng này chưa được triển khai trong đợt hiện tại.' }}</p>
+    {% endif %}
   </div>
   <svg class="heading-decoration icon" aria-hidden="true"><use href="{% if task_entry.id == 'thong_ke_loi' or task_entry.id == 'demo' %}#icon-report{% else %}#icon-task{% endif %}"></use></svg>
 </div>
 
 <nav class="task-tabs" aria-label="Mục task">
+  {% if task and task.id == 'cau_hinh_truc' %}
+  <a href="/tasks/{{ task_entry.id }}?tab=today" class="{% if selected_tab == 'today' %}is-active{% endif %}" title="Hôm nay tool sẽ làm gì, lúc mấy giờ, mốc nào đã chạy xong, kết quả ra sao; các ngày sắp tới; việc chờ trả lại; liên kết với task khác.">📅 Hôm nay & sắp tới</a>
+  {% endif %}
   <a href="/tasks/{{ task_entry.id }}?tab=run" class="{% if selected_tab == 'run' %}is-active{% endif %}" title="{{ 'Bảng xếp lịch tuần: xếp tự động, sửa tay, chốt, xuất ảnh / Excel, nhập CCS.' if task and task.config_ui == 'roster' else 'Mở biểu mẫu để tạo lượt chạy mới.' }}">{{ 'Lập lịch tuần' if task and task.config_ui == 'roster' else 'Chạy' }}</a>
   <a href="/tasks/{{ task_entry.id }}?tab=history" class="{% if selected_tab == 'history' %}is-active{% endif %}" title="Xem lại lượt chạy, log và file kết quả của bạn.">Lịch sử</a>
-  {% if task and task.config_schema %}
+  {% if task and (task.config_schema or task.config_ui or common_used) %}
   <a href="/tasks/{{ task_entry.id }}?tab=config" class="{% if selected_tab == 'config' %}is-active{% endif %}" title="{{ 'Cấu hình chấm của nhóm: nhân viên, cột chấm, prompt, thang xếp loại, phiên bản.' if task.config_ui == 'task7' else 'Xem hoặc sửa cấu hình task trong phạm vi được phép.' }}">Cấu hình{% if task.config_ui == 'task7' %} chấm{% elif task.config_ui == 'roster' %} NV & ca trực{% endif %}</a>
   {% else %}
   <span class="task-tab-disabled" title="Task này chưa khai báo cấu hình riêng">Cấu hình · Chưa có</span>
+  {% endif %}
+  {% if task and task.schedule %}
+  <a href="/tasks/{{ task_entry.id }}?tab=schedule" class="{% if selected_tab == 'schedule' %}is-active{% endif %}" title="Hẹn giờ task tự chạy: ngày, giờ, chạy lại khi lỗi, tài khoản chạy, gửi file kết quả. Chỉ quản trị sửa.">⏰ Hẹn giờ</a>
   {% endif %}
   {% if task and task.id == 'vala_relay' %}
   <a href="/tasks/{{ task_entry.id }}?tab=relaylog" class="{% if selected_tab == 'relaylog' %}is-active{% endif %}" title="Nhật ký các hồ sơ đã chuyển / chỉ like / lỗi và thống kê theo ngày, theo acc nhận việc.">Nhật ký chuyển & Thống kê</a>
@@ -32,7 +56,7 @@
 <section class="task-placeholder">
   <span class="empty-icon"><svg class="icon"><use href="#icon-clock"></use></svg></span>
   <h2>{% if task_entry.phase == 1 %}Sắp có{% else %}Đợt {{ task_entry.phase }}{% endif %}</h2>
-  <p>Task này hiển thị theo danh mục quyền nhưng chưa có bộ chạy ở bước hiện tại.</p>
+  <p>Task này chưa làm xong trên web, sẽ có ở đợt sau.</p>
 </section>
 {% elif selected_tab == 'run' and task.config_ui == 'roster' %}
 <section class="rs-app" data-roster-app data-mode="plan" data-task-id="{{ task.id }}"
@@ -43,7 +67,7 @@
 <div class="task-layout" data-task-id="{{ task.id }}">
   <section class="task-panel task-run-form-panel">
     <div class="section-heading">
-      <div><h2>Tham số lượt chạy</h2><p>Thông tin được kiểm tra trước khi đưa vào hàng đợi.</p></div>
+      <div><h2>Tham số lượt chạy</h2><p>Điền từ trên xuống (rê chuột vào ô để xem giải thích) rồi bấm ▶ Chạy.</p></div>
       <button type="button" class="help-button" data-help-topic="task.{{ task.id }}" title="Hướng dẫn task này: tham số, ví dụ, lưu ý">?</button>
     </div>
     <form class="task-run-form" data-run-form>
@@ -57,7 +81,7 @@
       <input type="hidden" name="group_id" value="{{ groups[0].id }}">
       {% endif %}
       {% for param in task.params %}
-      <label>{{ param.label }}
+      <label{% if param.show_if %} data-show-if="{{ param.show_if[0] }}" data-show-values="{{ param.show_if[1] | join('|') }}"{% endif %}>{{ param.label }}
         {% if param.type == 'bool' %}
         <input name="{{ param.id }}" type="checkbox" value="true" title="{{ param.help or param.label }}" {% if param.default %}checked{% endif %}>
         {% elif param.type == 'profile' %}
@@ -73,7 +97,7 @@
                accept="{{ param.options | join(',') }}" title="{{ param.help or 'Chọn 1 hoặc nhiều file trên máy của bạn.' }}" {% if param.required %}required{% endif %}>
         <span class="upload-progress" data-upload-progress="{{ param.id }}"></span>
         {% elif param.type == 'password' %}
-        <input name="{{ param.id }}" type="password" autocomplete="new-password" value="" placeholder="Để trống = dùng mật khẩu ở tab Cấu hình" title="{{ param.help or param.label }}" {% if param.required %}required{% endif %}>
+        <input name="{{ param.id }}" type="password" autocomplete="new-password" value="" placeholder="Để trống = dùng mật khẩu chung (tab Cấu hình → Chứng thư số)" title="{{ param.help or param.label }}" {% if param.required %}required{% endif %}>
         {% elif param.type == 'textarea' %}
         <textarea name="{{ param.id }}" rows="6" spellcheck="false" placeholder="{{ param.options[0] if param.options else '' }}" title="{{ param.help or param.label }}" {% if param.required %}required{% endif %}>{{ form_defaults.get(param.id, param.default or '') }}</textarea>
         {% elif param.type == 'select' %}
@@ -119,6 +143,8 @@
         <div class="task-run-card-heading">
           <span class="status-light status-{{ 'suspected_hung' if run.suspected_hung else run.status }}" title="Trạng thái lượt này: {{ run.status_label }}{% if run.suspected_hung %}; có thể đã bị treo{% endif %}."></span>
           <strong>#{{ run.id }} · {{ run.status_label }}</strong>
+          {% if run.scheduled %}<span class="phase-badge" title="Lượt do lịch hẹn giờ tự tạo">⏰ Hẹn giờ</span>{% endif %}
+          {% if run.followup_of %}<span class="phase-badge" title="Lượt tự tạo khi lượt #{{ run.followup_of }} có tỷ lệ đáp ứng dưới ngưỡng">↪ Tự gọi từ #{{ run.followup_of }}</span>{% endif %}
           {% if run.queue_position %}<span class="phase-badge">Vị trí {{ run.queue_position }}</span>{% endif %}
         </div>
         <div class="task-run-meta">
@@ -138,7 +164,7 @@
           <span class="muted-help" title="Task này không có điểm tạm dừng an toàn; các lượt khác không bị ảnh hưởng.">Không hỗ trợ tạm dừng</span>
           {% endif %}
           {% if run.status in ['queued', 'running', 'paused', 'waiting_input'] %}
-          <button type="button" class="icon-button action-stop" data-run-action="stop" data-run-id="{{ run.id }}" data-help-key="run.stop" title="Yêu cầu dừng lượt tại điểm an toàn."><svg class="icon"><use href="#icon-stop"></use></svg></button>
+          <button type="button" class="icon-button action-stop" data-run-action="stop" data-run-id="{{ run.id }}" data-help-key="run.stop" title="Dừng hẳn lượt này (tool dừng sau khi xong bước đang làm)."><svg class="icon"><use href="#icon-stop"></use></svg></button>
           {% endif %}
           {% if run.suspected_hung %}
           <button type="button" class="button-danger" data-run-action="kill" data-run-id="{{ run.id }}" data-help-key="run.kill" title="Buộc tắt lượt và trình duyệt đi kèm; chỉ dùng khi Dừng hẳn không được.">Ngắt cứng</button>
@@ -156,6 +182,14 @@
 </div>
 
 {% include "partials/run_log_panel.html" %}
+{% elif selected_tab == 'today' %}
+<section class="dt-app" data-duty-today data-groups='{{ groups | tojson }}'>
+  <div class="empty-state">Đang tải kế hoạch hôm nay…</div>
+</section>
+{% elif selected_tab == 'schedule' %}
+<div class="sch-app" data-schedule-app data-task-id="{{ task.id }}" data-groups='{{ schedule_groups | tojson }}'>
+  <div class="empty-state">Đang tải lịch…</div>
+</div>
 {% elif selected_tab == 'history' %}
 <section class="task-panel task-history-panel" data-task-id="{{ task.id }}">
   <div class="section-heading">
@@ -166,9 +200,15 @@
     <label>Ngày<input type="date" data-history-date title="Chỉ hiện lượt được tạo trong ngày đã chọn."></label>
     <label>Trạng thái
       <select data-history-status title="Chỉ hiện lượt có trạng thái đã chọn; chọn Tất cả để bỏ lọc.">
-        <option value="">Tất cả</option><option value="completed">Hoàn tất</option><option value="failed">Lỗi</option><option value="stopped">Đã dừng</option><option value="running">Đang chạy</option><option value="queued">Đang chờ</option>
+        <option value="">Tất cả</option><option value="completed">Hoàn tất</option><option value="failed">Lỗi</option><option value="stopped">Đã dừng</option><option value="running">Đang chạy</option><option value="queued">Đang xếp hàng</option>
       </select>
     </label>
+    {% set quiet_count = task_runs | selectattr('quiet') | list | length %}
+    {% if quiet_count %}
+    <label class="history-hide-quiet" title="Lượt Rà soát tổng đài định kỳ (chỉ đọc, ghi log nếu có người sửa tay). Ẩn cho gọn danh sách; bỏ tick để xem lại. Lượt rà soát bị LỖI vẫn luôn hiện.">
+      <input type="checkbox" data-history-hide-quiet checked> Ẩn lượt Rà soát ({{ quiet_count }})
+    </label>
+    {% endif %}
   </div>
   {% if task_runs %}
   <div class="task-run-tools">
@@ -178,7 +218,7 @@
   {% endif %}
   <div class="task-history-list task-run-scroll">
     {% for run in task_runs %}
-    <article class="task-run-card" data-history-run data-run-status="{{ run.status }}" data-run-date="{{ run.created_vn_date }}">
+    <article class="task-run-card" data-history-run data-run-status="{{ run.status }}" data-run-date="{{ run.created_vn_date }}"{% if run.quiet %} data-run-quiet="1"{% endif %}>
       <div class="task-run-card-heading"><span class="status-light status-{{ run.status }}"></span><strong>#{{ run.id }} · {{ run.status_label }}</strong></div>
       <div class="task-run-meta"><span>{{ run.params_summary }}</span><time>{{ run.created_at|vn_datetime }}</time></div>
       {% if run.summary %}<p class="task-run-summary">{{ run.summary }}</p>{% endif %}
@@ -209,16 +249,21 @@
          data-groups='{{ groups | tojson }}'>
   <div class="empty-state">Đang tải lịch sử chấm…</div>
 </section>
+{% elif selected_tab == 'config' and common_usage and not task.config_schema and not task.config_ui %}
+<section class="task-panel"><p class="muted">Task này không có cấu hình riêng – chỉ dùng các mục dùng chung với task khác (bên dưới).</p></section>
+{% include "partials/common_usage.html" %}
 {% elif task.config_ui == 'roster' %}
 <section class="rs-app" data-roster-app data-mode="config" data-task-id="{{ task.id }}"
          data-groups='{{ config_groups | tojson }}'>
   <div class="empty-state">Đang tải cấu hình xếp lịch…</div>
 </section>
+{% if common_usage %}{% include "partials/common_usage.html" %}{% endif %}
 {% elif task.config_ui == 'tldu' %}
 <section class="t7-editor tl-editor" data-tldu-editor
          data-groups='{{ config_groups | tojson }}'>
-  <div class="empty-state">Đang tải cài đặt 2.2…</div>
+  <div class="empty-state">Đang tải cấu hình Kiểm tra tỷ lệ…</div>
 </section>
+{% if common_usage %}{% include "partials/common_usage.html" %}{% endif %}
 {% elif task.config_ui == 'task7' %}
 <section class="t7-editor" data-task7-editor
          data-scoring="{{ 'task71' if task.id == 'ra_soat_log_nkxl_71' else 'task7' }}"
@@ -227,10 +272,11 @@
 </section>
 {% else %}
 {% set config_task_id = task.id %}
-{% set config_title = 'Cấu hình task' %}
-{% set config_description = 'Giá trị được ghép Cá nhân → Nhóm → Hệ thống. Bí mật chỉ được lưu mã hóa.' %}
+{% set config_title = 'Cấu hình riêng của task' %}
+{% set config_description = 'Mỗi ô lấy giá trị Cá nhân nếu có, không thì của Nhóm, không thì của Hệ thống. Mật khẩu lưu mã hóa, không hiện lại.' %}
 {% set config_group_id = config_groups[0].id if config_groups else none %}
 {% include "partials/config_editor.html" %}
+{% if common_usage %}{% include "partials/common_usage.html" %}{% endif %}
 {% endif %}
 {% endblock %}
 {% block help %}Chọn tham số rồi bấm Chạy. Mỗi lượt chạy độc lập; bạn có thể tạm dừng, tiếp tục hoặc dừng từng lượt. Log nạp lại từ máy chủ và chỉ hiển thị cho bạn cùng quản trị.{% endblock %}

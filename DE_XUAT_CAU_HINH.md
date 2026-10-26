@@ -257,7 +257,7 @@ Phần lớn đã cấu hình được (NV, ca, phụ trách, mốc, đổi lị
 
 | # | Việc | Ghi chú | Khi nào làm |
 |---|------|---------|-------------|
-| 1 | **Hẹn giờ chạy task tự động** (Đợt 4 của thiết kế web) | Báo cáo ngày đầu ngày, Work 59, Số liệu Thứ 7 tối thứ 7, Chuyển tiếp box Vala chạy nền... | Khi dựng **server riêng** (anh HuyLV hẹn 20/10) |
+| 1 | **Hẹn giờ chạy task tự động** – ĐANG LÀM (23/10, server riêng đang lắp) | Xong: khung chung, **Báo cáo đầu ngày** (bật thật 23/10), **Số liệu HTKH Thứ 7** (Thứ 2 08:15, chờ bật), **↪ tự gọi Kiểm tra tỷ lệ đáp ứng thấp** khi 2 task trên có tỷ lệ < ngưỡng (23/10, chưa chạy thật), 🔔 lỡ lịch khi server tắt. **Bấm tay, không hẹn (anh HuyLV chốt 23/10):** Work 59, Tiếp nhận chat Vala, Kiểm tra hạn cert, KPI, Thống kê lỗi, Hậu kiểm ICD, Rà soát Log. Kiểm tra tỷ lệ đáp ứng không hẹn giờ riêng – chỉ tự gọi. Chưa chốt: gửi đoạn tổng quan Kiểm tra tỷ lệ qua Vala cho sếp? Gửi file kết quả: 🔔 kèm nút tải (xong); gửi file qua Vala (chờ code click đính kèm) | Đang làm |
 | 2 | **AI nội bộ (chạy trong mạng, dữ liệu không ra ngoài)** | Thêm lựa chọn "AI nội bộ" chuẩn OpenAI (Base URL + model + key mã hóa) cho LM Studio / Ollama / vLLM. Thử 21/10 trên máy hiện tại (i3, 8 GB RAM, không GPU, model 1,5B): trả lời sai + 12-80 giây/câu -> **không dùng được**. Cần server GPU 12-16 GB VRAM, model Qwen2.5 7B-14B, thêm Whisper (chuyển ghi âm thành chữ) để chấm log | Khi có server GPU |
 | 3 | **Mail AI** (phân loại thư hàng đợi CCS Work 126) lên web | Đang chạy riêng ở `Desktop\Mail AI` (Task Scheduler). Có AI nội bộ thì dữ liệu thư không phải gửi Gemini | Anh HuyLV hoãn, làm khi cần |
 | 4 | **Kho tri thức + bot chăm sóc chat Zalo** | Bản thử ở `Desktop\Kho_Tri_Thuc` (chưa test); tầng dữ liệu nội bộ chỉ dùng AI nội bộ | Sau mục 2 |
@@ -266,6 +266,7 @@ Phần lớn đã cấu hình được (NV, ca, phụ trách, mốc, đổi lị
 | 7 | Chỉ báo "đang chạy" trên thanh đầu trang (mọi trang) | Khung tiến độ đã có ở Xếp lịch (22/10); chỉ báo chung giúp thấy lượt nền ở bất kỳ trang nào | Khi cần |
 | 8 | Đổi `@app.on_event` sang `lifespan` (FastAPI báo DeprecationWarning lúc chạy run_web.bat) | Kỹ thuật, không ảnh hưởng người dùng | Khi nâng cấp thư viện |
 | 9 | Bản desktop: build lại .exe với các sửa gần đây | Desktop ít dùng -> chỉ build khi thật sự cần | Khi cần |
+| 10 | **Tự động cấu hình trực: server bật lại thì tự trả tổng đài về bình thường** | Hiện chỉ trả lại ở lượt Lập kế hoạch 06:45; server tắt qua đêm -> tổng đài giữ cấu hình đã nới tới lần 06:45 kế tiếp. Anh HuyLV 23/10: coi server tắt là sự cố, xử lý tay; muốn chạy sớm hơn thì đổi giờ Hẹn giờ | Khi chạy thực tế thấy cần |
 
 ## 8. Việc cần chạy thử thật trên web (đã code, chưa xác nhận)
 - Gia hạn cert (chạy thật), Xuất cert VPN.
@@ -276,3 +277,6 @@ Phần lớn đã cấu hình được (NV, ca, phụ trách, mốc, đổi lị
 - Đăng nhập dự phòng qua Vala khi CCS không vào được.
 - Quyền riêng từng người; nhiều người dùng cùng lúc.
 - Tự chuyển cổng dự phòng khi 8443 bị chiếm (22/10).
+- ⏰ Hẹn giờ Báo cáo đầu ngày: lượt TỰ CHẠY đầu tiên Thứ 7 24/10 ~08:00 (chạy thử #88 OK 23/10); gửi file kết quả cho người khác (🔔 ⬇).
+- Tự động cấu hình trực (23/10): đã chạy thử đọc tổng đài + lập kế hoạch 24-25/10 OK (#95-#105). Chưa chạy THẬT: ghi hàng đợi + Apply Config,
+  nới giờ tổng đài, thêm ca chiều CCS, mở Work 59, rà soát định kỳ trên tổng đài thật, Báo cáo đầu ngày Thứ 2 ngắt acc Work 59 cuối tuần.

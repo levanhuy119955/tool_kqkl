@@ -26,7 +26,7 @@ ROSTER_KEYS = (
     "roster_holiday_stats", "roster_holiday_queues", "roster_sat_calls",
 )
 # Khóa thuộc task khác mà hàm xếp lịch có thể ghi: {khóa: task_id chủ} (danh sách ngày lễ dùng chung với Kiểm tra tỷ lệ đáp ứng)
-SHARED_KEYS = {"tldu_holidays": "kiem_tra_tldu"}
+SHARED_KEYS = {"tldu_holidays": "_system"}      # ngày lễ: ⚙ Cấu hình chung của nhóm
 SUGGEST_FILE = "roster_suggest.json"        # kết quả 'Đề xuất số người Thứ 7' (lượt chạy ghi)
 HISTORY_FILE = "roster_history.json"        # lịch CCS các tuần trước (lượt 'Đọc lịch CCS' ghi)
 PUSH_PLAN_FILE = "roster_push_plan.json"    # các ô sẽ nhập CCS (máy chủ ghi, lượt 'Nhập lên CCS' đọc)
@@ -61,6 +61,10 @@ def runtime(user_id, group_id, note="Xếp lịch"):
         for key in ROSTER_KEYS:
             if key in group_data:
                 cfg[key] = copy.deepcopy(group_data[key])
+        if cfg.get("staff_master"):
+            from web import common_config
+
+            common_config.apply_staff(cfg)          # NV Phòng 1 + việc làm được lấy từ ⚙ Cấu hình chung → Nhân sự
         cfg["_ppc_group_data_dir"] = str(data_dir(group_id))
         before = {key: copy.deepcopy(cfg.get(key)) for key in ROSTER_KEYS + tuple(SHARED_KEYS)}
         app_config.set_runtime_overrides(cfg, {}, str(data_dir(group_id)), str(export_dir(group_id)))
@@ -157,19 +161,46 @@ def draft_from_json(raw: dict, base: datetime.date) -> dict:
 
 
 def week_options(today=None, before=4, after=8) -> list:
-    """Các tuần cho ô chọn (giống desktop: 4 tuần trước -> 8 tuần sau): [{base (thứ 2), label}]"""
+    """(Trong runtime) Các tuần cho ô chọn (4 tuần trước -> 8 tuần sau): [{base (thứ 2), label, current, finalized}]"""
     import task_xep_lich as xl
 
     today = today or datetime.date.today()
     monday = today - datetime.timedelta(days=today.weekday())
+    done = xl.load_done()
     out = []
     for k in range(-before, after + 1):
         base = monday + datetime.timedelta(weeks=k)
         dates = xl.plan_dates(base)
         label = (f"Tuần {base.isocalendar()[1]}: T7 {dates['sat']:%d/%m}, CN {dates['sun']:%d/%m} + "
                  f"T2-T6 {dates['wd'][0]:%d/%m}-{dates['wd'][-1]:%d/%m}")
-        out.append({"base": base.isoformat(), "label": label, "current": k == 0})
+        out.append({"base": base.isoformat(), "label": label, "current": k == 0,
+                    "finalized": _week_done(done, dates)})
     return out
+
+
+def _week_done(done: dict, dates: dict) -> str:
+    """Lúc chốt của tuần (Thứ 7 / CN có ô đã chốt); chưa chốt -> ''"""
+    for d in (dates["sat"], dates["sun"]):
+        rec = done.get(d.isoformat()) or {}
+        if any(not k.startswith("_") and v for k, v in rec.items()):
+            return rec.get("_at") or "?"
+    return ""
+
+
+def latest_finalized(today=None):
+    """(Trong runtime) Tuần ĐÃ CHỐT gần nhất có Thứ 7 <= tuần này: {base, sat, at}; chưa có -> None"""
+    import task_xep_lich as xl
+
+    today = today or datetime.date.today()
+    monday = today - datetime.timedelta(days=today.weekday())
+    done = xl.load_done()
+    for k in range(0, 60):
+        base = monday - datetime.timedelta(weeks=k)
+        dates = xl.plan_dates(base)
+        at = _week_done(done, dates)
+        if at:
+            return {"base": base.isoformat(), "sat": dates["sat"].isoformat(), "at": at}
+    return None
 
 
 def apply_fetched_options():

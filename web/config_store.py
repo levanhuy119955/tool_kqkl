@@ -139,7 +139,8 @@ def get_effective_config(user_id, group_id, task_id):
     service_secrets = {
         "ai": {"gemini_api_key", "openai_api_key"},
         "mysql": {"mysql_pass"},
-        "ejbca": {"cert_password"},
+        "ejbca": {"cert_password", "ejbca_login_p12", "ejbca_login_password"},     # ⚙ Cấu hình chung → Chứng thư số
+        "pbx": {"pbx_password"},                                                    # ⚙ Cấu hình chung → Tổng đài
     }
     for service in services:
         allowed_secrets.update(service_secrets.get(service, set()))
@@ -157,6 +158,10 @@ def get_effective_config(user_id, group_id, task_id):
                 "label": f"●●●● đã đặt (cập nhật {date_label})",
                 "source": _label,
             }
+    if values.get("staff_master"):
+        from web import common_config
+
+        common_config.apply_staff(values)        # ⚙ Cấu hình chung → Nhân sự: dựng lại danh bạ SML, acc Work 59, NV hậu kiểm, NV Xếp lịch
     return {
         "config": values,
         "secrets": secrets,

@@ -106,8 +106,8 @@ TASK = TaskSpec(
               "để tool bóc được máy lẻ NV, SĐT và giờ gọi – vd: 2025-10-01_09-15-30_0912345678_201.wav. "
               "Có SĐT thì tool tra thêm NKXL trên CCS bằng tài khoản của chính bạn.",
               options=(".wav", ".mp3", ".aac", ".ogg", ".flac"), maximum=100),
-        Param("profile_id", "Cấu hình chấm Task 7.1", "profile", None,
-              "Chọn bộ cấu hình chấm 7.1 của nhóm (sửa ở tab Cấu hình chấm)."),
+        Param("profile_id", "Cấu hình chấm", "profile", None,
+              "Chọn bộ cấu hình chấm của nhóm (sửa ở tab Cấu hình chấm)."),
         Param("file_info", "Thông tin file điền tay (không bắt buộc)", "textarea", "",
               "Chỉ cần khi file đã bị đổi tên (vd log1.wav) nên tool không bóc được NV / SĐT / giờ gọi từ tên file. "
               "Mỗi dòng 1 file: tên file | acc NV | SĐT | dd/mm/yyyy HH:MM – ô không biết để trống. "
@@ -117,12 +117,12 @@ TASK = TaskSpec(
     run=_run,
     description="Chấm các file ghi âm tự chọn theo cấu hình chấm 7.1 của nhóm, xuất Excel kết quả.",
     config_schema=(
-        ConfigField("cau_hinh_cham_profiles", "Kho cấu hình chấm Task 7.1", "json", [],
-                    "Danh sách hồ sơ chấm 7.1 của nhóm; hồ sơ Task 7 không bị thay đổi.", category="Cấu hình chấm"),
+        ConfigField("cau_hinh_cham_profiles", "Kho cấu hình chấm", "json", [],
+                    "Các bộ cấu hình chấm của nhóm cho task này; cấu hình của task 'Rà soát Log cuộc gọi & NKXL' không bị thay đổi.", category="Cấu hình chấm"),
         ConfigField("cau_hinh_cham_active_id", "Cấu hình chấm mặc định", "text", "",
-                    "Hồ sơ được chọn sẵn khi người trong nhóm mở Task 7.1.", category="Cấu hình chấm"),
+                    "Cấu hình chấm được chọn sẵn khi người trong nhóm mở task này.", category="Cấu hình chấm"),
         ConfigField("ai_model", "Mô hình AI", "select", "",
-                    "Để trống = dùng mô hình AI của Task 7.", category="AI"),
+                    "Để trống = dùng mô hình AI của task 'Rà soát Log cuộc gọi & NKXL'.", category="AI"),
     ),
     config_ui="task7",
 )

@@ -10,6 +10,7 @@ Task 2.1 - Số liệu HTKH Thứ 7 (Phòng 1): điền khối 'SỐ LIỆU HTKH
 import re
 import datetime
 import unicodedata
+import decimal
 import warnings
 import requests
 from io import BytesIO
@@ -728,3 +729,130 @@ def run_thong_ke_thu7(day, ccs_user, ccs_pass, mysql_cfg, staff_accs, log_callba
     else:
         log_callback("[Thứ 7] 👉 Nhớ điền NV Nghe / NV Gọi cho 2 ca (TB Nghe / TB XL tự tính khi có số).")
     return problems
+
+
+# ==================== ẢNH KHUNG KẾT QUẢ (gửi Vala) ====================
+def _xl_color(color) -> str:
+    """Màu openpyxl -> '#rrggbb' (bỏ màu theo theme / trong suốt)"""
+    try:
+        rgb = color.rgb if color is not None else None
+    except Exception:
+        return ""
+    if isinstance(rgb, str) and len(rgb) == 8 and rgb not in ("00000000",):
+        return "#" + rgb[2:]
+    return ""
+
+
+def _xl_text(cell, round_int=False) -> str:
+    v = cell.value
+    if v is None:
+        return ""
+    if round_int and isinstance(v, (int, float)) and not isinstance(v, bool):
+        # TB Nghe / TB XL trên ảnh: làm tròn tới số nguyên, .5 làm tròn LÊN (23.80 -> 24, 66.50 -> 67)
+        return str(int(decimal.Decimal(str(v)).quantize(decimal.Decimal("1"), rounding=decimal.ROUND_HALF_UP)))
+    fmt = str(cell.number_format or "")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if "%" in fmt:
+            digits = len(fmt.split(".")[1].rstrip("%")) if "." in fmt else 0
+            return f"{v * 100:.{digits}f}%"
+        if isinstance(v, float) and not v.is_integer():
+            digits = len(fmt.split(".")[1]) if "." in fmt and fmt.split(".")[1].isdigit() else 2
+            return f"{v:.{min(digits, 2)}f}"
+        return str(int(v))
+    if isinstance(v, datetime.datetime):
+        return f"{v:%d/%m/%Y}"
+    if isinstance(v, datetime.date):
+        return f"{v:%d/%m/%Y}"
+    return str(v)
+
+
+def block_html(ws, top, bottom, first_col, last_col, round_cols=()) -> str:
+    """HTML của vùng khối trên sheet: giữ ô gộp, màu nền, chữ đậm / màu chữ, căn lề, viền, độ rộng cột, chiều cao dòng"""
+    import html
+
+    merged_start, merged_skip = {}, set()
+    for rng in ws.merged_cells.ranges:
+        if rng.max_row < top or rng.min_row > bottom or rng.max_col < first_col or rng.min_col > last_col:
+            continue
+        r0, c0 = max(rng.min_row, top), max(rng.min_col, first_col)
+        r1, c1 = min(rng.max_row, bottom), min(rng.max_col, last_col)
+        merged_start[(r0, c0)] = (r1 - r0 + 1, c1 - c0 + 1)
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                if (r, c) != (r0, c0):
+                    merged_skip.add((r, c))
+    cols = []
+    for c in range(first_col, last_col + 1):
+        width = ws.column_dimensions[get_column_letter(c)].width or 10
+        cols.append(f'<col style="width:{int(width * 7 + 6)}px">')
+    rows = []
+    for r in range(top, bottom + 1):
+        height = ws.row_dimensions[r].height
+        cells = []
+        for c in range(first_col, last_col + 1):
+            if (r, c) in merged_skip:
+                continue
+            cell = ws.cell(r, c)
+            style = []
+            fill = _xl_color(cell.fill.fgColor) if cell.fill and cell.fill.fill_type == "solid" else ""
+            if fill:
+                style.append(f"background:{fill}")
+            font = cell.font
+            if font is not None:
+                if font.b:
+                    style.append("font-weight:700")
+                if font.i:
+                    style.append("font-style:italic")
+                fc = _xl_color(font.color)
+                if fc:
+                    style.append(f"color:{fc}")
+            align = cell.alignment
+            h = (align.horizontal or "") if align else ""
+            if h in ("center", "centerContinuous"):
+                style.append("text-align:center")
+            elif h == "right" or (not h and isinstance(cell.value, (int, float))):
+                style.append("text-align:right")
+            v = (align.vertical or "") if align else ""
+            style.append("vertical-align:" + {"top": "top", "bottom": "bottom"}.get(v, "middle"))
+            border = cell.border
+            for side in ("top", "right", "bottom", "left"):
+                b = getattr(border, side, None) if border else None
+                if b is not None and b.style:
+                    width = 2 if b.style in ("medium", "thick", "double") else 1
+                    style.append(f"border-{side}:{width}px solid {_xl_color(b.color) or '#000'}")
+            span = merged_start.get((r, c))
+            attrs = f' rowspan="{span[0]}" colspan="{span[1]}"' if span else ""
+            text = html.escape(_xl_text(cell, round_int=c in round_cols)).replace("\n", "<br>")
+            cells.append(f'<td{attrs} style="{";".join(style)}">{text}</td>')
+        rows.append(f'<tr style="height:{int((height or 21) * 1.33)}px">{"".join(cells)}</tr>')
+    return ("<!doctype html><html><head><meta charset='utf-8'><style>"
+            "body{margin:0;padding:12px;background:#fff;font:13px Arial,'Segoe UI',sans-serif;color:#000}"
+            "table{border-collapse:collapse;table-layout:fixed}"
+            "td{padding:2px 5px;border:1px solid #e3e3e3;overflow:hidden;white-space:pre-wrap;word-break:break-word}"
+            "</style></head><body><table id='blk'><colgroup>" + "".join(cols) + "</colgroup>"
+            + "".join(rows) + "</table></body></html>")
+
+
+def render_block_image(day, out_path, log_callback=print, include_helper=False) -> str:
+    """Tải lại sheet SAU khi điền -> chụp khối Thứ 7 'day' (khối trên cùng) thành ảnh PNG (Chrome ẩn, không clipboard).
+    Trả về đường dẫn ảnh. Khối trên cùng không phải ngày 'day' -> raise"""
+    ws = download_sheet(data_only=True)
+    blk = locate_top_block(ws)
+    if blk["date"] != day:
+        raise RuntimeError(f"Khối trên cùng của sheet là ngày {blk['date']:%d/%m/%Y}, không phải {day:%d/%m/%Y} - không chụp ảnh.")
+    first_col, last_col = blk["first_col"], blk["last_col"]       # khung kết quả chính (bỏ bảng phụ Nhánh 1 / 2 bên phải)
+    if include_helper and blk["helper"]:
+        first_col = min(first_col, blk["helper"]["label_col"])
+        last_col = max(last_col, blk["helper"]["last_col"])
+    round_cols = {blk["cols"][k] for k in ("tb nghe", "tb xl") if k in blk["cols"]}
+    html_text = block_html(ws, blk["top"], blk["bottom"], first_col, last_col, round_cols)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome", headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 2400, "height": 1200}, device_scale_factor=1.5)
+            page.set_content(html_text, wait_until="load")
+            page.locator("#blk").screenshot(path=str(out_path))
+        finally:
+            browser.close()
+    log_callback(f"[Thứ 7] Đã chụp ảnh khung kết quả ngày {day:%d/%m/%Y} trên sheet.")
+    return str(out_path)

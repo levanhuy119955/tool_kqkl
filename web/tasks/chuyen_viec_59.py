@@ -1,6 +1,6 @@
 """Web adapter for the continuous desktop Work 59 task."""
 
-from web.tasks import ConfigField, Param, RunResult, TaskSpec
+from web.tasks import Param, RunResult, TaskSpec
 
 
 def _run(ctx):
@@ -31,27 +31,5 @@ TASK = TaskSpec(
     params=(),
     run=_run,
     description="Giám sát và phân chia việc CCS Work 59 liên tục cho nhóm đã chọn.",
-    config_schema=(
-        ConfigField(
-            "work59_config",
-            "Cấu hình phân chia Work 59",
-            "json",
-            {"source_users": ["AnhLVb"], "target_users": ["AnhNHv", "ChienMTc", "PhuLV"], "interval_seconds": 60},
-            "Tài khoản hai bên phải khác nhau; chu kỳ quét từ 10 đến 3600 giây như tool desktop.",
-            category="Work 59",
-        ),
-        ConfigField(
-            "work59_all_accs",
-            "Danh sách tài khoản Work 59",
-            "json",
-            [
-                "AnhNHv", "ChienMTc", "PhuLV", "HungNHH", "AnhBTVd", "ThanhTTb",
-                "GiangNTLb", "ThuyTRT", "TuanTT", "VuNTe", "LongLQc", "DungNGTp",
-                "DiepLTd", "TaoDV", "AnhLVb", "HuyLV",
-            ],
-            "Danh sách CCS dùng để chọn tài khoản nguồn và đích.",
-            category="Work 59",
-        ),
-    ),
-    config_ui="work59",
+    config_ui="",           # acc / nguồn / đích / chu kỳ: ⚙ Cấu hình chung → Work 59
 )

@@ -29,7 +29,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from uvicorn.config import LOGGING_CONFIG
 
-from web import auth, config_store, db, notifications, permissions, security, settings
+from web import auth, common_config, config_store, db, duty_view, notifications, permissions, security, settings, task_overview
+from web import scheduler as scheduler_module
+from web.scheduler import scheduler
 from web.runner.manager import ContinuousRunConflict, run_manager
 from web.tasks import task_catalog
 
@@ -87,6 +89,8 @@ templates.env.filters["vn_datetime"] = _format_vietnam_datetime
 
 ADMIN_NOTICES = {
     "group_created": "Đã tạo nhóm mới. Quyền task của nhóm đang tắt theo mặc định.",
+    "group_renamed": "Đã đổi tên / mô tả nhóm.",
+    "group_deleted": "Đã xóa nhóm (thành viên, quyền, cấu hình, lịch hẹn giờ của nhóm). Lịch sử lượt chạy vẫn giữ.",
     "membership_updated": "Đã cập nhật nhóm cho người dùng.",
     "user_locked": "Đã khóa tài khoản người dùng.",
     "user_unlocked": "Đã mở khóa tài khoản người dùng.",
@@ -98,6 +102,9 @@ ADMIN_NOTICES = {
 }
 ADMIN_ERRORS = {
     "conflict": "Tên nhóm đã tồn tại. Hãy chọn tên khác.",
+    "group_busy": "Nhóm đang có lượt chạy / xếp hàng – dừng hoặc chờ xong rồi mới xóa được.",
+    "group_confirm": "Gõ đúng tên nhóm vào ô xác nhận rồi mới xóa được.",
+    "group_last": "Không xóa được nhóm cuối cùng – cần ít nhất 1 nhóm.",
     "not_found": "Không tìm thấy người dùng hoặc nhóm cần cập nhật. Tải lại trang và thử lại.",
     "invalid": "Dữ liệu không hợp lệ. Kiểm tra lại lựa chọn rồi thử lại.",
     "csrf_expired": "Phiên biểu mẫu đã hết hạn. Tải lại trang rồi thử lại.",
@@ -134,14 +141,14 @@ def _cleanup_desktop_import_plans():
 _DESKTOP_GROUP_KEYS = {
     "work59_config": ("_system", "work59_config"),
     "work59_all_accs": ("_system", "work59_all_accs"),
-    "daily_night_accs": ("bao_cao_ngay", "daily_night_accs"),
-    "daily_day_accs": ("bao_cao_ngay", "daily_day_accs"),
+    "daily_night_accs": ("_system", "daily_night_accs"),
+    "daily_day_accs": ("_system", "daily_day_accs"),
     "vala_relay": ("vala_relay", "vala_relay"),
     "task7_config": ("ra_soat_log_nkxl", "task7_config"),
     "task7_ext_map": ("ra_soat_log_nkxl", "task7_ext_map"),
     "tldu_staff": ("kiem_tra_tldu", "tldu_staff"),
     "tldu_shift_hours": ("kiem_tra_tldu", "tldu_shift_hours"),
-    "tldu_holidays": ("kiem_tra_tldu", "tldu_holidays"),
+    "tldu_holidays": ("_system", "tldu_holidays"),
     "tldu_params": ("kiem_tra_tldu", "tldu_params"),
     "tldu_breaks": ("kiem_tra_tldu", "tldu_breaks"),
     "tldu_unknown_smls": ("kiem_tra_tldu", "tldu_unknown_smls"),
@@ -185,7 +192,22 @@ def startup():
     notifications.cleanup_read_notifications()
     _apply_system_config()
     security.ensure_tls_certificate()
+    try:
+        moved = common_config.migrate_all()
+        if moved:
+            logging.getLogger("ppc_web").info("Chuyển sang Cấu hình chung: %s", moved)
+        listen = common_config.migrate_listen_queues()
+        if listen:
+            logging.getLogger("ppc_web").info("Tách 'ai nghe hàng đợi' của Kiểm tra tỷ lệ khỏi Nhân sự: nhóm %s", listen)
+        from web.tasks import cau_hinh_truc
+
+        steps = cau_hinh_truc.migrate_steps()
+        if steps:
+            logging.getLogger("ppc_web").info("Tự động cấu hình trực: gộp ô bật/tắt + chạy thật thành 1 ô / mục: %s", steps)
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không chuyển được cấu hình sang Cấu hình chung")
     run_manager.start()
+    scheduler.start()
     logging.getLogger("ppc_web").info("PPC Web is ready at https://<computer-name-or-IP>:%s", settings.PORT)
     logging.getLogger("ppc_web").info(
         "If approved by IT, open the firewall manually in elevated PowerShell: %s", _firewall_command(settings.PORT)
@@ -200,6 +222,7 @@ def _apply_system_config():
 
 @app.on_event("shutdown")
 def shutdown():
+    scheduler.shutdown()
     run_manager.shutdown()
 
 
@@ -1067,7 +1090,7 @@ def _run_access(user, run_id):
     run = run_manager.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Không tìm thấy lượt chạy.")
-    if run["user_id"] != user["id"] and not user["is_admin"]:
+    if run["user_id"] != user["id"] and not user["is_admin"] and user["id"] not in (run.get("share_user_ids") or []):
         raise HTTPException(status_code=403, detail="Bạn không có quyền xem lượt chạy này.")
     return run
 
@@ -1078,8 +1101,11 @@ def _run_json(run, queue_position=None):
     run["task_name"] = task.name if task else run["task_id"]
     run["supports_pause"] = task.supports_pause if task else False
     run["supports_screenshot"] = task.supports_screenshot if task else False
+    run["scheduled"] = bool(run.get("schedule_id"))
+    run["followup_of"] = run.get("parent_run_id")
+    run["quiet"] = bool((run.get("params") or {}).get("_quiet"))     # lượt rà soát định kỳ (Tự động cấu hình trực)
     run["status_label"] = {
-        "queued": "Đang chờ",
+        "queued": "Đang xếp hàng",
         "running": "Đang chạy",
         "waiting_input": "Chờ nhập",
         "paused": "Tạm dừng",
@@ -1098,7 +1124,7 @@ def _params_summary(params):
     hidden_params = {"profile_json", "file_path", "nkxl"}      # tham số nội bộ / dài (chấm thử task 7) không hiện ra danh sách
     shown = []
     for key, value in (params or {}).items():
-        if key in hidden_params:
+        if key in hidden_params or str(key).startswith("_"):     # "_retry_left", "_from_run": tham số nội bộ
             continue
         if isinstance(value, list):         # file tải lên: chỉ hiện số file + tên, không lộ đường dẫn máy chủ
             names = [Path(str(item)).name for item in value]
@@ -1261,11 +1287,14 @@ def notifications_page(request: Request, kind: str = "", page: int = 1):
 
 
 @app.get("/tasks/{task_id}", response_class=HTMLResponse)
-def task_page(request: Request, task_id: str, tab: str = "run"):
+def task_page(request: Request, task_id: str, tab: str = ""):
     user = _require_login(request)
-    tab = tab if tab in {"run", "history", "config", "scoring", "relaylog"} else "run"
+    if not tab:
+        # Tự động cấu hình trực: mở thẳng "Hôm nay & sắp tới" (link 🔔 ?run= vẫn mở tab Chạy để xem log lượt đó)
+        tab = "today" if task_id == "cau_hinh_truc" and not request.query_params.get("run") else "run"
+    tab = tab if tab in {"run", "history", "config", "scoring", "relaylog", "schedule", "today"} else "run"
     if (tab == "scoring" and task_id not in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71")) \
-            or (tab == "relaylog" and task_id != "vala_relay"):
+            or (tab == "relaylog" and task_id != "vala_relay") or (tab == "today" and task_id != "cau_hinh_truc"):
         tab = "run"
     entry = next(
         (
@@ -1281,6 +1310,8 @@ def task_page(request: Request, task_id: str, tab: str = "run"):
     if not entry:
         raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền xem task này.")
     spec = task_catalog().get(task_id)
+    if tab == "schedule" and not (spec and spec.schedule):
+        tab = "run"
     if tab == "config" and spec and not user["is_admin"]:
         with db.connect() as conn:
             can_edit = conn.execute(
@@ -1360,6 +1391,12 @@ def task_page(request: Request, task_id: str, tab: str = "run"):
         form_defaults=form_defaults,
         profile_options=profile_options,
         config_groups=config_groups,
+        schedule_groups=_schedule_groups(user, task_id) if tab == "schedule" else [],
+        common_used=bool(spec and _common_used(task_id)),
+        common_usage=common_config.summary_for_task(task_id, config_groups[0]["id"] if config_groups else None)
+        if tab == "config" else [],
+        common_group_id=config_groups[0]["id"] if config_groups else None,
+        overview=task_overview.for_task(task_id, config_groups[0]["id"] if config_groups else None),
     )
 
 
@@ -1814,6 +1851,350 @@ async def api_create_run(request: Request, task_id: str):
     return JSONResponse({"run": _run_json(run)}, status_code=202)
 
 
+def _schedule_groups(user, task_id):
+    """Nhóm xem được lịch: quản trị = mọi nhóm (nhóm mình là thành viên xếp trước, chọn sẵn); người dùng = nhóm được dùng task"""
+    if user["is_admin"]:
+        own = {group["id"] for group in permissions.user_groups(user["id"])}
+        groups = [{"id": group["id"], "name": group["name"]} for group in permissions.list_groups()]
+        return sorted(groups, key=lambda group: (group["id"] not in own, group["name"].casefold()))
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT g.id, g.name FROM groups g JOIN member_task_perms p ON p.group_id = g.id
+               WHERE p.user_id = ? AND p.task_id = ? AND p.can_use = 1 ORDER BY g.name""",
+            (user["id"], task_id),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _schedule_target(request, user, task_id, group_id):
+    task = _allowed_task(user, task_id)
+    if not task.schedule:
+        raise HTTPException(status_code=404, detail="Task này chưa hỗ trợ hẹn giờ.")
+    if not any(group["id"] == group_id for group in _schedule_groups(user, task_id)):
+        raise HTTPException(status_code=403, detail="Bạn không xem được lịch của nhóm này.")
+    return task
+
+
+def _schedule_run_as(saved, user) -> str:
+    """Acc thật sự dùng khi lịch chạy: ô 'Chạy bằng', trống = người lưu lịch gần nhất (chưa lưu = người đang xem)"""
+    if saved and saved.get("run_as_acc"):
+        return saved["run_as_acc"]
+    if saved and saved.get("updated_by"):
+        with db.connect() as conn:
+            row = conn.execute("SELECT acc FROM users WHERE id = ?", (saved["updated_by"],)).fetchone()
+        if row:
+            return row["acc"]
+    return user["acc"]
+
+
+def _schedule_payload(task, group_id, user):
+    saved = scheduler_module.get_schedule(task.id, group_id)
+    schedule = saved or scheduler_module.default_schedule(task, group_id)
+    recent = []
+    if saved:
+        with db.connect() as conn:
+            rows = conn.execute(
+                """SELECT r.id, r.status, r.created_at, r.summary, r.error, r.waiting_prompt_id, u.acc AS user_acc
+                   FROM runs r JOIN users u ON u.id = r.user_id
+                   WHERE r.schedule_id = ? ORDER BY r.id DESC LIMIT 10""",
+                (saved["id"],),
+            ).fetchall()
+        recent = [{**dict(row), "created_vn": _vietnam_datetime_text(row["created_at"])} for row in rows]
+    labels = task.schedule.fixed_labels or {}
+    fixed = [scheduler_module.param_label(task, key, labels[key] if key in labels else
+                                          {"yesterday": "hôm qua", "today": "hôm nay", "last_saturday": "Thứ 7 vừa rồi",
+                                           "last_month": "tháng trước"}.get(value, value))
+             for key, value in task.schedule.fixed_params.items() if not (key in labels and labels[key] is None)]
+    return {
+        "schedule": schedule,
+        "saved": bool(saved),
+        "can_edit": bool(user["is_admin"]),
+        "next_run": scheduler_module.next_run_text(schedule, task) if saved else "Chưa lưu lịch",
+        "task": {
+            "id": task.id, "name": task.name, "kind": task.kind, "note": task.schedule.note, "fixed": fixed,
+            "params": [
+                {"id": p.id, "label": p.label, "type": p.type, "default": p.default, "help": p.help,
+                 "options": list(p.options)}
+                for p in scheduler_module.editable_params(task)
+            ],
+        },
+        "recent_runs": recent,
+        "today": duty_view.schedule_today(task, saved),
+        "run_as_effective": _schedule_run_as(saved, user),
+        "weekdays": list(scheduler_module.WEEKDAY_LABELS),
+    }
+
+
+def _vietnam_datetime_text(value):
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value or "")
+    if moment.tzinfo:
+        moment = moment.astimezone(timezone(timedelta(hours=7)))
+    return moment.strftime("%d/%m/%Y %H:%M")
+
+
+# ==================== ⚙ Cấu hình chung của nhóm ====================
+def _common_used(task_id):
+    return any(tid == task_id for item in common_config.ITEMS for tid, _ in item["used_by"])
+
+
+def _common_groups(user):
+    """Nhóm xem được Cấu hình chung (quản trị: mọi nhóm; người dùng: nhóm mình là thành viên).
+    CHỈ QUẢN TRỊ được sửa – người khác xem để biết đang cấu hình thế nào (anh HuyLV chốt 23/10)."""
+    if user["is_admin"]:
+        own = {group["id"] for group in permissions.user_groups(user["id"])}
+        groups = [{"id": g["id"], "name": g["name"], "can_edit": True} for g in permissions.list_groups()]
+        return sorted(groups, key=lambda g: (g["id"] not in own, g["name"].casefold()))
+    return [{"id": g["id"], "name": g["name"], "can_edit": False} for g in permissions.user_groups(user["id"])]
+
+
+def _common_access(user, group_id, edit=False):
+    group = next((g for g in _common_groups(user) if g["id"] == group_id), None)
+    if not group:
+        raise HTTPException(status_code=403, detail="Bạn không thuộc nhóm này.")
+    if edit and not group["can_edit"]:
+        raise HTTPException(status_code=403, detail="Bạn chưa có quyền sửa cấu hình của nhóm này.")
+    return group
+
+
+def _common_links(group_id):
+    """Tab Liên kết & trạng thái: các task tự chạy / tự gọi nhau + dữ liệu ghi cho nhau dùng (chỉ xem)"""
+    catalog = task_catalog()
+    schedules = [s for s in scheduler_module.list_schedules() if s["group_id"] == group_id]
+    return {
+        "schedules": [{"task": s["task_name"], "task_id": s["task_id"], "enabled": s["enabled"],
+                       "next_run": s["next_run"], "last_note": s.get("last_note", "")} for s in schedules],
+        "flows": [
+            {"from": catalog["bao_cao_ngay"].name, "from_id": "bao_cao_ngay", "to": catalog["kiem_tra_tldu"].name, "to_id": "kiem_tra_tldu",
+             "when": "tỷ lệ đáp ứng ngày báo cáo < ngưỡng (tab Ngày lễ & mục tiêu)", "kind": "↪ tự gọi"},
+            {"from": catalog["thong_ke_thu7"].name, "from_id": "thong_ke_thu7", "to": catalog["kiem_tra_tldu"].name, "to_id": "kiem_tra_tldu",
+             "when": "tỷ lệ cả ngày Thứ 7 < ngưỡng", "kind": "↪ tự gọi"},
+            {"from": catalog["chuyen_viec_59"].name, "from_id": "chuyen_viec_59", "to": catalog["bao_cao_ngay"].name, "to_id": "bao_cao_ngay",
+             "when": "buổi tối mở nhận việc 59 cho acc nguồn → sáng hôm sau ngắt acc TRỰC ĐÊM về 0% + chia hồ sơ cho acc CA NGÀY",
+             "kind": "bàn giao"},
+            {"from": catalog["xep_lich"].name, "from_id": "xep_lich", "to": catalog["thong_ke_thu7"].name, "to_id": "thong_ke_thu7",
+             "when": "lịch Thứ 7 đã chốt → cột NV Nghe / NV Gọi", "kind": "dữ liệu"},
+            {"from": catalog["xep_lich"].name, "from_id": "xep_lich", "to": catalog["cau_hinh_truc"].name, "to_id": "cau_hinh_truc",
+             "when": "lịch Thứ 7 / CN đã chốt (phân việc Nghe) → cấu hình SML nghe 6801 / 6803, ca Chiều CCS, mở Work 59",
+             "kind": "dữ liệu"},
+            {"from": catalog["cau_hinh_truc"].name, "from_id": "cau_hinh_truc", "to": catalog["bao_cao_ngay"].name, "to_id": "bao_cao_ngay",
+             "when": "acc được mở Work 59 cuối tuần → sáng Thứ 2 ngắt 0% + chia hồ sơ cho acc ca ngày", "kind": "bàn giao"},
+        ],
+        "duty": _duty_state(group_id),
+    }
+
+
+def _duty_state(group_id):
+    from datetime import date
+
+    from web.tasks.cau_hinh_truc import load_state
+
+    state = load_state(group_id)
+    plan = (state.get("plan") or {}).get(date.today().isoformat()) or {}
+    return {"pending": state.get("pending_restore"), "w59_opened": state.get("w59_opened"),
+            "today": plan.get("events") or [], "made_at": plan.get("made_at", ""), "dry_run": plan.get("dry_run"),
+            "changes": [c for c in state.get("watch_changes") or [] if c.get("day") == date.today().isoformat()]}
+
+
+@app.get("/common-config")
+def common_config_page(request: Request):
+    """Trang ⚙ Cấu hình chung đã bỏ (26/10/2026): mỗi mục nằm trong tab Cấu hình của các task dùng nó.
+    Link cũ (?tab=pbx...) -> mở tab Cấu hình của 1 task dùng mục đó"""
+    _require_login(request)
+    target = {"pbx": "cau_hinh_truc", "work59": "bao_cao_ngay", "cert": "gia_han_cert", "le": "kiem_tra_tldu",
+              "links": "cau_hinh_truc"}.get(request.query_params.get("tab", ""), "kiem_tra_tldu")
+    tab = "today" if request.query_params.get("tab") == "links" else "config"
+    group = request.query_params.get("group_id", "")
+    return RedirectResponse(f"/tasks/{target}?tab={tab}" + (f"&group_id={group}" if group.isdigit() else ""), status_code=303)
+
+
+def _common_task_access(user, group_id, task_id, edit=False) -> dict:
+    """Phần dùng chung trong tab Cấu hình của 1 task: xem = được dùng task trong nhóm; sửa = quyền Sửa cấu hình task đó"""
+    if task_id not in task_catalog() or not common_config.task_items(task_id):
+        raise HTTPException(status_code=404, detail="Task này không dùng mục dùng chung nào.")
+    group, can_edit = _task_group_access(user, group_id, task_id, edit=edit)
+    return {**group, "can_edit": can_edit}
+
+
+@app.get("/api/common-config/{group_id}")
+def api_common_config(request: Request, group_id: int, task_id: str = ""):
+    user = _require_api_user(request)
+    group = _common_task_access(user, group_id, task_id) if task_id else _common_access(user, group_id)
+    data = common_config.load(group_id)
+    if not data["staff_saved"]:
+        data["staff_draft"] = common_config.draft_from_legacy(group_id)
+    return {"values": data, "items": common_config.items_for_ui(),
+            "staff_meta": {"depts": common_config.DEPTS, "statuses": common_config.STATUSES,
+                           "groups": common_config.WORK_GROUPS, "queues": common_config.QUEUES},
+            "tabs": [{"id": t, "label": label, "help": help_text}
+                     for t, label, help_text in (common_config.task_tabs(task_id) if task_id else common_config.TABS)],
+            "can_edit": group["can_edit"], "group": group}
+
+
+@app.post("/api/common-config/{group_id}/pbx-snapshot")
+async def api_common_pbx_snapshot(request: Request, group_id: int, task_id: str = ""):
+    """Nút 'Lấy từ tổng đài hiện tại': tạo lượt Tự động cấu hình trực (action snapshot) bằng tài khoản người bấm"""
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if task_id:
+        _common_task_access(user, group_id, task_id, edit=True)
+    else:
+        _common_access(user, group_id, edit=True)
+    task = task_catalog()["cau_hinh_truc"]
+    try:
+        run = run_manager.create_run(user, task, group_id, {"action": "Lấy cấu hình hiện tại của tổng đài", "day": "today",
+                                                              "session": "Sáng", "shift": "", "dry_run": True})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+
+@app.get("/api/common-config/{group_id}/pbx-snapshot")
+def api_common_pbx_snapshot_read(request: Request, group_id: int, task_id: str = ""):
+    user = _require_api_user(request)
+    if task_id:
+        _common_task_access(user, group_id, task_id)
+    else:
+        _common_access(user, group_id)
+    from web.tasks.cau_hinh_truc import SNAPSHOT_FILE, state_dir
+
+    try:
+        return json.loads((state_dir(group_id) / SNAPSHOT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="Chưa có kết quả lấy cấu hình – bấm 'Lấy từ tổng đài hiện tại' trước.") from exc
+
+
+@app.put("/api/common-config/{group_id}")
+async def api_common_config_save(request: Request, group_id: int, task_id: str = ""):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if task_id:
+        _common_task_access(user, group_id, task_id, edit=True)
+    else:
+        _common_access(user, group_id, edit=True)
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu không phải JSON hợp lệ.") from exc
+    try:
+        data, changed = common_config.save(group_id, payload, user, task_id=task_id or None)
+    except common_config.CommonConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"values": data, "notice": ("Đã lưu phần dùng chung – các task cùng dùng lấy giá trị mới từ lượt chạy sau."
+                                       if changed else "Không có gì thay đổi."),
+            "changed": changed}
+
+
+@app.get("/api/schedules")
+def api_schedules(request: Request):
+    user = _require_api_user(request)
+    if not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Chỉ quản trị xem danh sách mọi lịch hẹn giờ.")
+    return {"schedules": scheduler_module.list_schedules()}
+
+
+@app.get("/api/schedules/{task_id}")
+def api_schedule(request: Request, task_id: str, group_id: int):
+    user = _require_api_user(request)
+    task = _schedule_target(request, user, task_id, group_id)
+    return _schedule_payload(task, group_id, user)
+
+
+@app.put("/api/schedules/{task_id}")
+async def api_schedule_save(request: Request, task_id: str, group_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Chỉ quản trị được tạo / sửa lịch hẹn giờ.")
+    task = _schedule_target(request, user, task_id, group_id)
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Dữ liệu lịch không phải JSON hợp lệ.") from exc
+    try:
+        _, changes = scheduler_module.save_schedule(task, group_id, payload, user)
+    except scheduler_module.ScheduleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    data = _schedule_payload(task, group_id, user)
+    data["notice"] = "Đã lưu lịch hẹn giờ." + (f" Thay đổi: {'; '.join(changes)}." if changes else "")
+    warning = _schedule_config_warning(task, group_id, user, data["schedule"])
+    if warning:
+        data["notice"] += f" ⚠ {warning}"
+        data["warning"] = warning
+    return data
+
+
+def _schedule_config_warning(task, group_id, user, schedule):
+    """Cảnh báo sớm lúc lưu lịch: nhóm chưa có cấu hình mà lượt chạy chắc chắn cần (khỏi đợi tới giờ mới lỗi)"""
+    if task.id == "bao_cao_ngay" and schedule["params"].get("handover"):
+        config = config_store.get_effective_config(user["id"], group_id, task.id)["config"]
+        if not config.get("daily_night_accs") or not config.get("daily_day_accs"):
+            return ("Nhóm này chưa chọn acc trực đêm / acc ca ngày ở tab Cấu hình → Work 59 – lượt chạy sẽ lỗi. "
+                    "Chọn đúng nhóm, nhờ quản trị chọn acc, hoặc tắt 'Bàn giao Work 59'.")
+    return ""
+
+
+@app.post("/api/schedules/{task_id}/run-now")
+async def api_schedule_run_now(request: Request, task_id: str, group_id: int):
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Chỉ quản trị được bấm Chạy ngay 1 lượt.")
+    task = _schedule_target(request, user, task_id, group_id)
+    schedule = scheduler_module.get_schedule(task_id, group_id)
+    if not schedule:
+        raise HTTPException(status_code=400, detail="Bấm Lưu lịch trước rồi mới chạy ngay được.")
+    run = scheduler.fire(task, schedule, reason="bấm Chạy ngay 1 lượt", manual_by=user["acc"])
+    if not run:
+        latest = scheduler_module.get_schedule(task_id, group_id)
+        raise HTTPException(status_code=400, detail=latest.get("last_note") or "Không tạo được lượt.")
+    db.audit(user["id"], "schedule_run_now", task_id, f"Lượt #{run['id']}")
+    return JSONResponse({"run": _run_json(run), "notice": f"Đã tạo lượt #{run['id']} theo lịch."}, status_code=202)
+
+
+@app.get("/api/duty/groups/{group_id}/today")
+def api_duty_today(request: Request, group_id: int):
+    """Tab 📅 Hôm nay & sắp tới (Tự động cấu hình trực): các mốc hôm nay + trạng thái / kết quả, 7 ngày tới"""
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, "cau_hinh_truc")
+    data = duty_view.today_view(user, group_id)
+    data["links"] = [f for f in _common_links(group_id)["flows"] if "cau_hinh_truc" in (f["from_id"], f["to_id"])]
+    return data
+
+
+@app.post("/api/duty/groups/{group_id}/run-event")
+async def api_duty_run_event(request: Request, group_id: int):
+    """Bấm '▶ Chạy ngay' 1 mốc hôm nay: tạo lượt như bộ hẹn giờ (tài khoản của lịch), tới giờ không chạy lại"""
+    from datetime import date
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Chỉ quản trị được chạy ngay 1 mốc.")
+    payload = await _roster_payload(request)
+    task = task_catalog()["cau_hinh_truc"]
+    schedule = scheduler_module.get_schedule(task.id, group_id)
+    if not schedule:
+        raise HTTPException(status_code=400, detail="Chưa lưu lịch ⏰ Hẹn giờ của task này cho nhóm.")
+    today = date.today()
+    event = duty_view.find_event(group_id, today, str(payload.get("event_id") or ""))
+    if not event:
+        raise HTTPException(status_code=404, detail="Không còn mốc này trong kế hoạch hôm nay – tải lại trang.")
+    run = scheduler.fire(task, schedule, reason=f"bấm Chạy ngay mốc {event['time']} – {event.get('label', '')}",
+                         manual_by=user["acc"], params_override=event.get("params") or {}, event=True)
+    if not run:
+        latest = scheduler_module.get_schedule(task.id, group_id)
+        raise HTTPException(status_code=400, detail=latest.get("last_note") or "Không tạo được lượt.")
+    duty_view.mark_fired(schedule, today, event["id"], run["id"], user["acc"])
+    db.audit(user["id"], "duty_run_event", task.id, f"Mốc {event['id']} -> lượt #{run['id']}")
+    return JSONResponse({"run": _run_json(run), "notice": f"Đã tạo lượt #{run['id']} cho mốc {event['time']}."},
+                        status_code=202)
+
+
 @app.get("/api/tasks/{task_id}/profiles")
 def api_task_profiles(request: Request, task_id: str, group_id: int):
     user = _require_api_user(request)
@@ -2193,6 +2574,7 @@ def api_roster_state(request: Request, group_id: int, base: str = ""):
             "can_edit": can_edit,
             "base": monday.isoformat(),
             "weeks": roster.week_options(),
+            "latest_finalized": roster.latest_finalized(),
             "dates": roster.dates_to_json(dates),
             "day_labels": {d.isoformat(): xl.fmt_day(d) for d in dates["all"]},
             "holiday_dates": hol_days,
@@ -2207,6 +2589,7 @@ def api_roster_state(request: Request, group_id: int, base: str = ""):
             "finalized": None,
             "hours_mismatch": xl.hours_mismatch(cfg),
             "fetched_options": fetched,
+            "staff_from_common": common_config.load(group_id)["staff_saved"],
         }
         if finalized:
             draft, work, at = finalized
@@ -2405,8 +2788,31 @@ async def api_roster_finalize(request: Request, group_id: int):
         boost = {draft["dates"]["sat"].isoformat()} if draft["boost"] else set()
         xl.save_done(draft["cells"], work, boost_dates=boost)
         sessions = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
+        duty_lines = _duty_resync(user, group_id, cfg, draft, work)
     db.audit(user["id"], "roster_finalize", str(group_id), f"Chốt lịch tuần {monday:%d/%m/%Y}")
-    return {"notice": f"Đã chốt lịch tuần {monday:%d/%m/%Y}.", "sessions": sessions}
+    notice = f"Đã chốt lịch tuần {monday:%d/%m/%Y}."
+    if duty_lines:
+        notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
+    return {"notice": notice, "sessions": sessions}
+
+
+def _duty_resync(user, group_id, roster_cfg, draft, work) -> list:
+    """(Trong roster.runtime) ✔ Chốt lịch -> tính lại ngay mốc buổi Thứ 7 / CN của Tự động cấu hình trực
+    (hôm nay chỉ mốc chưa tới giờ; ngày đã qua bỏ qua). Lỗi không làm hỏng việc chốt lịch"""
+    import duty_auto
+    from web.tasks import cau_hinh_truc
+
+    try:
+        cfg = config_store.get_effective_config(user["id"], group_id, cau_hinh_truc.TASK_ID)["config"]
+        staff = [x for x in cfg.get("staff_master") or [] if isinstance(x, dict)]
+        by_day = {}
+        for day in (draft["dates"]["sat"], draft["dates"]["sun"]):
+            cells = {k: v for k, v in draft["cells"].items() if k[0] == day.isoformat()}
+            by_day[day.isoformat()] = duty_auto.session_plan(roster_cfg, cells, work, day, staff)
+        return cau_hinh_truc.resync_sessions(group_id, by_day, cfg)
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không cập nhật được mốc Tự động cấu hình trực sau khi chốt lịch")
+        return ["[!] chưa cập nhật được (xem server.log) – bấm Chạy tay 'Lập kế hoạch hôm nay' nếu chốt lịch cho hôm nay"]
 
 
 @app.post("/api/roster/groups/{group_id}/export/{kind}")
@@ -2833,9 +3239,9 @@ async def api_roster_holiday_stats_delete(request: Request, group_id: int, perio
 
 # ==================== Task 2.2 – Cài đặt (giống cửa sổ "⚙ Cài đặt 2.2" của tool desktop) ====================
 TLDU_TASK_ID = "kiem_tra_tldu"
-TLDU_ADVANCED_PARAMS = (
-    "threshold", "troi_sec", "break_tolerance_min", "hc_grace_min", "offline_alert_min",
-    "lookup_before_min", "lookup_after_min", "cluster_gap_min", "compare_days", "compare_weeks", "invoice_days",
+TLDU_ADVANCED_PARAMS = (       # chỉ tham số riêng của Kiểm tra tỷ lệ (ngưỡng, cao điểm hóa đơn: ⚙ Cấu hình chung)
+    "troi_sec", "break_tolerance_min", "hc_grace_min", "offline_alert_min",
+    "lookup_before_min", "lookup_after_min", "cluster_gap_min", "compare_days", "compare_weeks",
 )
 
 
@@ -2869,6 +3275,8 @@ def _tldu_settings(group_id):
         if isinstance(raw_unknown, list) else []
     return {
         "staff": staff, "hours": hours, "holidays": holidays, "params": params, "breaks": breaks, "unknown_smls": unknown,
+        "staff_from_common": bool(config.get(common_config.STAFF_KEY)),
+        "vala_recipients": str(config.get("tldu_vala_recipients") or ""),
         "queues": list(tl.QUEUES), "hc_key": tl.HC_KEY, "tapdoan_col": tl.TAPDOAN_COL,
         "shift_defs": [{"key": key, "name": name, "start": start, "end": end} for key, name, start, end in tl.SHIFT_DEFS],
     }
@@ -2925,22 +3333,7 @@ async def api_tldu_save_settings(request: Request, group_id: int):
         except ValueError as exc:
             errors.append(f"Giờ ca '{name}': {exc}")
     raw_params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
-    for key, label in (("sql_wd", "Thứ 2-6"), ("sql_sat", "Thứ 7"), ("sql_sun", "Chủ nhật"), ("sql_hol", "Ngày lễ")):
-        pair = raw_params.get(key)
-        if not (isinstance(pair, list) and len(pair) == 2):
-            errors.append(f"Giờ SQL {label}: cần đủ giờ bắt đầu và kết thúc.")
-            continue
-        try:
-            tl.parse_hhmm(pair[0])
-            tl.parse_hhmm(pair[1])
-            params[key] = [str(pair[0]).strip(), str(pair[1]).strip()]
-        except ValueError as exc:
-            errors.append(f"Giờ SQL {label}: {exc}")
-    try:
-        tl.parse_hhmm(raw_params.get("sql_wd_ca3_end"))
-        params["sql_wd_ca3_end"] = str(raw_params.get("sql_wd_ca3_end")).strip()
-    except ValueError as exc:
-        errors.append(f"Có trực tối – SQL tới: {exc}")
+    # Giờ SQL theo loại ngày, ngưỡng tỷ lệ đạt, cao điểm hóa đơn, ngày lễ: ⚙ Cấu hình chung của nhóm (không lưu ở đây)
     for key in TLDU_ADVANCED_PARAMS:
         try:
             value = float(str(raw_params.get(key, params[key])).strip().replace(",", "."))
@@ -2949,11 +3342,6 @@ async def api_tldu_save_settings(request: Request, group_id: int):
             params[key] = value if key == "threshold" else int(value)
         except (TypeError, ValueError) as exc:
             errors.append(f"Nâng cao – '{key}': {exc if str(exc) == 'không được âm' else 'phải là số'}")
-    # Ngày lễ
-    holidays = [str(item).strip() for item in (payload.get("holidays") or []) if str(item).strip()]
-    bad = [item for item in holidays if not re.match(r"^\d{1,2}/\d{1,2}(/\d{4})?$", item)]
-    if bad:
-        errors.append("Ngày lễ sai dạng (đúng: dd/mm hoặc dd/mm/yyyy): " + ", ".join(bad[:10]))
     # Giải lao
     raw_breaks = payload.get("breaks") if isinstance(payload.get("breaks"), dict) else {}
     keep = {person["acc"].lower() for person in staff}
@@ -2982,8 +3370,12 @@ async def api_tldu_save_settings(request: Request, group_id: int):
                                                      "errors": errors[:40]})
     saved = config_store.save_config(
         "group", str(group_id), TLDU_TASK_ID, user["id"],
-        values={tl.STAFF_KEY: staff, tl.SHIFT_HOURS_KEY: hours, tl.HOLIDAYS_KEY: holidays,
-                tl.PARAMS_KEY: params, tl.BREAKS_KEY: breaks},
+        # Có bảng Nhân sự: danh bạ dựng từ Nhân sự, ở đây chỉ lưu 'ai nghe chính hàng đợi nào' (danh sách riêng của task này)
+        values={**({common_config.LISTEN_KEY: {p["acc"].lower(): list(p["queues"]) for p in staff if p["queues"]}}
+                   if current.get("staff_from_common") else {tl.STAFF_KEY: staff}), tl.SHIFT_HOURS_KEY: hours,
+                tl.PARAMS_KEY: {k: v for k, v in params.items() if k not in common_config.RATE_FIELDS},
+                tl.BREAKS_KEY: breaks,
+                "tldu_vala_recipients": str(payload.get("vala_recipients") or "").strip()[:500]},
         note_prefix="Cài đặt 2.2",
     )
     no_sml = sum(1 for person in staff if not person["sml"])
@@ -3866,6 +4258,73 @@ def create_group(
         raise
     db.audit(user["id"], "create_group", name)
     return _admin_form_redirect("notice=group_created", section="groups", group_id=group_id)
+
+
+@app.post("/admin/groups/{group_id}/rename")
+def rename_group(
+    request: Request,
+    group_id: int,
+    name: str = Form(...),
+    description: str = Form(""),
+    csrf_token: str = Form(...),
+):
+    user = _require_login(request)
+    permissions.require_admin(user)
+    _require_csrf(user, csrf_token)
+    name = name.strip()
+    if not name or len(name) > 100 or len(description) > 500:
+        return _admin_form_redirect("error=invalid", section="groups", group_id=group_id)
+    with db.connect() as conn:
+        old = conn.execute("SELECT name, description FROM groups WHERE id = ?", (group_id,)).fetchone()
+        if not old:
+            return _admin_form_redirect("error=not_found", section="groups")
+        try:
+            conn.execute("UPDATE groups SET name = ?, description = ? WHERE id = ?", (name, description.strip(), group_id))
+        except Exception as exc:
+            if "UNIQUE constraint failed" in str(exc):
+                return _admin_form_redirect("error=conflict", section="groups", group_id=group_id)
+            raise
+    db.audit(user["id"], "rename_group", name, f"'{old['name']}' → '{name}'")
+    return _admin_form_redirect("notice=group_renamed", section="groups", group_id=group_id)
+
+
+@app.post("/admin/groups/{group_id}/delete")
+def delete_group(
+    request: Request,
+    group_id: int,
+    confirm_name: str = Form(""),
+    csrf_token: str = Form(...),
+):
+    """Xóa nhóm: thành viên, quyền task, cấu hình + bí mật cấp nhóm, lịch hẹn giờ (theo khóa ngoại). Lượt chạy cũ vẫn giữ
+    (cột nhóm để trống). Thư mục dữ liệu của nhóm trên máy chủ KHÔNG xóa (an toàn) – xóa tay nếu cần."""
+    user = _require_login(request)
+    permissions.require_admin(user)
+    _require_csrf(user, csrf_token)
+    with db.connect() as conn:
+        group = conn.execute("SELECT name FROM groups WHERE id = ?", (group_id,)).fetchone()
+        if not group:
+            return _admin_form_redirect("error=not_found", section="groups")
+        if confirm_name.strip() != group["name"]:
+            return _admin_form_redirect("error=group_confirm", section="groups", group_id=group_id)
+        if conn.execute("SELECT COUNT(*) AS n FROM groups").fetchone()["n"] <= 1:
+            return _admin_form_redirect("error=group_last", section="groups", group_id=group_id)
+        busy = conn.execute(
+            "SELECT 1 FROM runs WHERE group_id = ? AND status IN ('queued','running','paused','stopping') LIMIT 1",
+            (group_id,),
+        ).fetchone()
+        if busy:
+            return _admin_form_redirect("error=group_busy", section="groups", group_id=group_id)
+        conn.execute("DELETE FROM config_entries WHERE scope = 'group' AND scope_id = ?", (str(group_id),))
+        conn.execute("DELETE FROM secrets WHERE scope = 'group' AND scope_id = ?", (str(group_id),))
+        conn.execute("DELETE FROM groups WHERE id = ?", (group_id,))
+    db.audit(user["id"], "delete_group", group["name"], f"Xóa nhóm #{group_id}")
+    with db.connect() as conn:
+        roots = {row["id"] for row in conn.execute(
+            "SELECT id FROM users WHERE acc = ? COLLATE NOCASE AND status = 'active'", (settings.BOOTSTRAP_ADMIN,))}
+    notifications.notify(roots - {user["id"]}, "schedule_changed", f"🗑 {user['acc']} đã xóa nhóm '{group['name']}'",
+                         "Thành viên, quyền, cấu hình, lịch hẹn giờ của nhóm đã bị xóa; lịch sử lượt chạy vẫn giữ.",
+                         "/admin?section=groups", ("group", group_id))
+    return _admin_form_redirect("notice=group_deleted", section="groups")
 
 
 @app.post("/admin/users/{user_id}/groups")

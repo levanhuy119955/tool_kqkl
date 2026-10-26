@@ -19,6 +19,8 @@ class Param:
     minimum: int | None = None
     maximum: int | None = None
     options: tuple[str, ...] = ()
+    # Chỉ hiện ô này khi ô khác đang chọn 1 trong các giá trị: (id ô kia, (giá trị, ...)). Ẩn vẫn gửi giá trị mặc định.
+    show_if: tuple = ()
 
 
 @dataclass
@@ -26,6 +28,9 @@ class RunResult:
     summary: str
     problems: int = 0
     files: list[str] = field(default_factory=list)
+    # Việc cần gọi tiếp khi lượt này chạy XONG: [{"task_id", "params", "reason", "dedupe": [tên tham số so trùng]}]
+    # vd Báo cáo đầu ngày tỷ lệ < ngưỡng -> tự tạo lượt "Kiểm tra tỷ lệ đáp ứng thấp" cho đúng ngày đó
+    followups: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,25 @@ class ConfigField:
     help: str = ""
     options: tuple[str, ...] = ()
     category: str = "Cấu hình"
+
+
+@dataclass(frozen=True)
+class ScheduleSpec:
+    """Task hẹn giờ được (⏰). fixed_params: tham số luôn cố định khi chạy theo lịch (vd ngày báo cáo = hôm qua);
+    dedupe_params: đã có lượt chạy XONG cho cùng giá trị các tham số này (sau khi đổi 'hôm qua' ra ngày) -> không chạy trùng."""
+    default_days: tuple[int, ...] = (0, 1, 2, 3, 4, 5)     # 0 = Thứ 2 ... 6 = Chủ nhật
+    default_time: str = "08:00"
+    default_stop_time: str = ""                             # task chạy liên tục: giờ tắt
+    fixed_params: dict = field(default_factory=dict)
+    dedupe_params: tuple[str, ...] = ()
+    skip_holidays: bool = True
+    retry_count: int = 1
+    retry_minutes: int = 10
+    note: str = ""                                          # gợi ý hiện trên tab Hẹn giờ
+    # Mốc chạy thêm trong ngày do chính task lập ra: planner(group_id, ngày) -> [{"id", "time": "HH:MM", "label", "params"}]
+    planner: Any = None
+    # Chữ hiện thay cho giá trị tham số cố định trên tab Hẹn giờ (None = không hiện, vd tham số không dùng tới)
+    fixed_labels: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -56,6 +80,7 @@ class TaskSpec:
     config_ui: str = ""
     persist_keys: tuple[str, ...] = ()
     supports_screenshot: bool = False
+    schedule: ScheduleSpec | None = None
 
 
 @dataclass
@@ -72,6 +97,57 @@ class RunContext:
     ask_user: Callable[..., Any]
     group_id: int | None = None
     user_id: int | None = None
+
+
+# ===== Form "Gửi Vala" DÙNG CHUNG cho các task gửi kết quả qua Vala (Báo cáo đầu ngày, Số liệu HTKH Thứ 7...) =====
+# Cùng tên, cùng chú thích, cùng nhóm "Gửi Vala" -> tab Chạy / Cấu hình / Hẹn giờ của các task trông giống nhau.
+VALA_RECIPIENTS_HELP = ("Acc (vd HuyLV) hoặc ĐÚNG nguyên tên nhóm chat Vala, nhiều người cách nhau dấu ; "
+                        "(vd: HuyLV; Nhóm trực HTKH Phòng 1). Để trống = gửi cho chính người chạy.")
+
+
+def vala_params(send_help="Gửi kết quả qua Vala (lần đầu web sẽ hỏi mã OTP gửi về điện thoại của bạn).", default=True):
+    """2 tham số chạy: Gửi Vala (có / không) + Gửi tới (trống = theo tab Cấu hình)"""
+    return (
+        Param("send_vala", "Gửi Vala", "bool", default, send_help),
+        Param("vala_to", "Gửi tới (để trống = theo cấu hình)", "text", "",
+              "Acc hoặc ĐÚNG tên nhóm chat Vala, nhiều người cách nhau dấu ; (vd: HuyLV; Nhóm trực HTKH Phòng 1). "
+              "Để trống = dùng 'Người nhận Vala' ở tab Cấu hình; cấu hình cũng trống = gửi cho chính bạn.", required=False),
+    )
+
+
+def vala_config_field(key):
+    """Ô cấu hình 'Người nhận Vala' (nhóm 'Gửi Vala')"""
+    return ConfigField(key, "Người nhận Vala", "text", "", VALA_RECIPIENTS_HELP, category="Gửi Vala")
+
+
+def vala_recipients(ctx, config_key):
+    """Người nhận thực tế: ô 'Gửi tới' của lượt > cấu hình 'Người nhận Vala' > '' (= chính người chạy)"""
+    return str(ctx.params.get("vala_to") or ctx.cfg.get(config_key) or "").strip()
+
+
+def tldu_followup(day, rate_text, source_label):
+    """Tỷ lệ < ngưỡng dùng chung -> việc gọi tiếp 'Kiểm tra tỷ lệ đáp ứng thấp' cho đúng ngày (khung giờ tự động).
+    Trả về (danh sách followups, câu log). Không tính được tỷ lệ / đạt -> ([], câu log hoặc '')"""
+    import re
+
+    from task_kiem_tra_tldu import rate_threshold
+
+    match = re.search(r"(\d+(?:[.,]\d+)?)\s*%", str(rate_text or ""))
+    if not match:
+        return [], f"[↪] Không tính được tỷ lệ đáp ứng ({source_label}) -> không tự gọi Kiểm tra tỷ lệ đáp ứng thấp."
+    rate = float(match.group(1).replace(",", "."))
+    threshold = rate_threshold()
+    if rate >= threshold:
+        return [], ""
+    reason = f"Tỷ lệ đáp ứng {source_label} {rate:g}% < ngưỡng {threshold:g}%"
+    return [{
+        "task_id": "kiem_tra_tldu",
+        "params": {"day": day.isoformat(), "sql_from": "auto", "sql_to": "auto",
+                   "evening_forced": False, "check_even_if_ok": False, "send_vala": True, "vala_to": ""},
+        "reason": reason,
+        "dedupe": ["day"],
+        "retry": 2,
+    }], f"[↪] {reason} -> sẽ tự tạo lượt 'Kiểm tra tỷ lệ đáp ứng thấp' cho ngày {day:%d/%m/%Y}."
 
 
 def _run_thong_ke_loi(ctx: RunContext) -> RunResult:

@@ -21,6 +21,7 @@ from web.runner.worker import run_worker
 from web.tasks import task_catalog
 
 logger = logging.getLogger("ppc_web.runner")
+FOLLOWUP_RETRY_SECONDS = 15 * 60     # lượt tự gọi bị lỗi -> chạy lại sau 15 phút
 ACTIVE_STATUSES = ("running", "paused", "stopping")
 TERMINAL_STATUSES = ("completed", "failed", "stopped")
 CERT_TASK_IDS = ("kiem_tra_cert", "gia_han_cert", "export_cert_vpn")
@@ -133,7 +134,8 @@ class RunManager:
         self._run_configs.clear()
         self._run_credentials.clear()
 
-    def create_run(self, user, task, group_id, params, extra_secrets=None):
+    def create_run(self, user, task, group_id, params, extra_secrets=None, schedule_id=None, share_user_ids=None,
+                   parent_run_id=None):
         self.start()
         effective = config_store.get_effective_config(user["id"], group_id, task.id)
         if extra_secrets:
@@ -147,6 +149,15 @@ class RunManager:
             tldu_config = config_store.get_effective_config(user["id"], group_id, "kiem_tra_tldu")["config"]
             for key, value in tldu_config.items():
                 if key.startswith("tldu_") and key not in effective["config"]:
+                    effective["config"][key] = value
+            if "tldu_staff" in tldu_config:
+                # danh bạ SML dựng theo 'ai nghe hàng đợi' riêng của Kiểm tra tỷ lệ (không theo cột cũ của Nhân sự)
+                effective["config"]["tldu_staff"] = tldu_config["tldu_staff"]
+        if task.id in ("cau_hinh_truc", "thong_ke_thu7"):
+            # Lịch đã chốt (roster_done + roster_cfg) của Xếp lịch: Tự động cấu hình trực / NV Nghe – Gọi của Số liệu Thứ 7
+            roster_config = config_store.get_effective_config(user["id"], group_id, "xep_lich")["config"]
+            for key, value in roster_config.items():
+                if key.startswith("roster_") and key not in effective["config"]:
                     effective["config"][key] = value
         if task.id == "cham_thu_task7" or (task.id == "ra_soat_log_nkxl_71" and not effective["config"].get("ai_model")):
             # Chấm thử (và 7.1 chưa chọn mô hình riêng) dùng đúng mô hình AI mà task 7 của nhóm đang dùng
@@ -193,14 +204,18 @@ class RunManager:
                     )
             cursor = conn.execute(
                 """INSERT INTO runs
-                   (user_id, group_id, task_id, status, params_json, created_at)
-                   VALUES (?, ?, ?, 'queued', ?, ?)""",
+                   (user_id, group_id, task_id, status, params_json, created_at, schedule_id, share_json,
+                    parent_run_id)
+                   VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?)""",
                 (
                     user["id"],
                     group_id,
                     task.id,
                     json.dumps(params, ensure_ascii=False),
                     utc_now(),
+                    schedule_id,
+                    json.dumps(sorted({int(x) for x in share_user_ids or []})),
+                    parent_run_id,
                 ),
             )
             run_id = cursor.lastrowid
@@ -447,7 +462,7 @@ class RunManager:
     # Task chạy liên tục đọc lại cấu hình mỗi vòng (như desktop): sửa cấu hình khi đang chạy -> đẩy xuống lượt đang chạy
     LIVE_CONFIG_KEYS = {
         "chuyen_viec_59": (("work59_config", "work59_all_accs"), "Work 59"),
-        "vala_relay": (("vala_relay",), "Task 8"),
+        "vala_relay": (("vala_relay",), "chuyển hồ sơ Vala"),
     }
 
     def apply_live_task_config(self, task_id, scope, scope_id):
@@ -711,11 +726,14 @@ class RunManager:
                 summary=message["summary"],
                 problems=message["problems"],
             )
-            self._publish(run_id, message)
+            job["followups"] = message.get("followups") or []
+            self._publish(run_id, {key: value for key, value in message.items() if key != "followups"})
         elif message["type"] == "finished":
             status = message["status"]
             self._set_terminal(run_id, status, message.get("error", ""))
             job["finished"] = True
+            if status == "completed" and job.get("followups"):
+                self._spawn_followups(run_id, job["followups"])
         elif message["type"] == "prompt_request":
             self._create_prompt(run_id, message)
         elif message["type"] in {"prompt_cancelled", "prompt_expired"}:
@@ -1060,6 +1078,10 @@ class RunManager:
             item["params"] = {}
             item.pop("params_json", None)
         item.pop("pid", None)
+        try:
+            item["share_user_ids"] = [int(x) for x in json.loads(item.pop("share_json", None) or "[]")]
+        except (TypeError, ValueError, json.JSONDecodeError):
+            item["share_user_ids"] = []
         item["queue_position"] = queue_position
         if item.get("status") == "queued":
             item["queue_reason"] = self._queue_reason(item)
@@ -1189,10 +1211,98 @@ class RunManager:
                             "SELECT id FROM users WHERE is_admin = 1 AND status = 'active'"
                         ).fetchall()
                     )
-            notifications.notify(
-                recipients, kind, title, body,
-                f"/tasks/{run['task_id']}?run={run_id}", ("run", run_id),
-            )
+            if run.get("schedule_id"):
+                title = "⏰ " + title
+            elif run.get("parent_run_id"):
+                title = f"↪ {title} (tự gọi từ lượt #{run['parent_run_id']})"
+                if status == "failed":
+                    left = self._retry_followup(run)
+                    if left:
+                        body = f"{body} · Tự chạy lại sau {FOLLOWUP_RETRY_SECONDS // 60} phút (còn {left} lần)."
+            # Lượt "lặng" (vd rà soát định kỳ, kiểm tra sau mỗi việc): xong mà không có mục cần kiểm tra -> không 🔔
+            quiet = (status == "completed" and bool((run.get("params") or {}).get("_quiet"))
+                     and not (self.get_run(run_id) or {}).get("problems"))
+            if not quiet:
+                notifications.notify(
+                    recipients, kind, title, body,
+                    f"/tasks/{run['task_id']}?run={run_id}", ("run", run_id),
+                )
+            if not run.get("schedule_id") and status == "completed" and run.get("share_user_ids"):
+                try:
+                    from web.scheduler import notify_shared_files
+
+                    notify_shared_files({**run, "summary": self.get_run(run_id).get("summary")}, task_name)
+                except Exception:
+                    logger.exception("Shared-file notification failed for run %s", run_id)
+            if run.get("schedule_id"):
+                try:
+                    from web.scheduler import scheduler
+
+                    scheduler.run_finished({**run, "summary": self.get_run(run_id).get("summary"),
+                                            "error": str(error or "")}, status)
+                except Exception:
+                    logger.exception("Scheduler post-run hook failed for run %s", run_id)
+
+    # ------------------------------------------------------------------ lượt tự gọi (followup)
+    def _spawn_followups(self, source_run_id, items):
+        for item in items:
+            try:
+                self._create_followup(source_run_id, item, retry_of=None)
+            except Exception:
+                logger.exception("Không tạo được lượt tự gọi từ lượt %s", source_run_id)
+                self._append_log(source_run_id, "error",
+                                 f"[↪] Không tạo được lượt tự gọi {item.get('task_id')} – xem server.log.")
+
+    def _create_followup(self, source_run_id, item, retry_of=None):
+        """Tạo lượt tự gọi (cùng tài khoản, nhóm, người nhận file với lượt nguồn). Đã có lượt cùng task chạy XONG cho
+        cùng giá trị các tham số item['dedupe'] -> bỏ qua. Trả về lượt mới hoặc None"""
+        from web import scheduler as scheduler_module
+
+        catalog = task_catalog()
+        task = catalog.get(item.get("task_id"))
+        source = self.get_run(source_run_id)
+        if not task or not source:
+            return None
+        params = dict(item.get("params") or {})
+        params.setdefault("_retry_left", int(item.get("retry", 2)))
+        params["_from_run"] = source_run_id
+        dup = scheduler_module.find_completed_run(task, source["group_id"], params, list(item.get("dedupe") or []))
+        if dup:
+            self._append_log(source_run_id, "info",
+                             f"[↪] {item.get('reason', '')} → KHÔNG tạo lượt {task.name}: đã có lượt #{dup['id']} "
+                             f"({dup['acc']}) chạy xong cho cùng ngày.")
+            return None
+        with db.connect() as conn:
+            user = conn.execute("SELECT * FROM users WHERE id = ? AND status = 'active'", (source["user_id"],)).fetchone()
+        if not user:
+            return None
+        run = self.create_run(dict(user), task, source["group_id"], params,
+                              share_user_ids=source.get("share_user_ids") or [], parent_run_id=source_run_id)
+        what = f"chạy lại sau lỗi lượt #{retry_of}" if retry_of else item.get("reason", "")
+        self._append_log(source_run_id, "warning", f"[↪] {what} → đã tạo lượt #{run['id']} · {task.name}.")
+        db.audit(source["user_id"], "run_followup", task.id, f"Lượt #{run['id']} từ lượt #{source_run_id}: {what}"[:900])
+        return run
+
+    def _retry_followup(self, run):
+        """Lượt tự gọi bị lỗi (vd MySQL timeout) -> 15 phút sau tạo lại, tối đa _retry_left lần"""
+        params = dict(run.get("params") or {})
+        left = int(params.get("_retry_left") or 0)
+        if left <= 0 or not run.get("parent_run_id"):
+            return None
+        params["_retry_left"] = left - 1
+        item = {"task_id": run["task_id"], "params": params, "dedupe": ["day"], "retry": left - 1}
+        source_id = run["parent_run_id"]
+
+        def again():
+            try:
+                self._create_followup(source_id, item, retry_of=run["id"])
+            except Exception:
+                logger.exception("Không tạo lại được lượt tự gọi sau lỗi lượt %s", run["id"])
+
+        timer = threading.Timer(FOLLOWUP_RETRY_SECONDS, again)
+        timer.daemon = True
+        timer.start()
+        return left
 
     def _kill_process_tree(self, pid):
         if not pid:

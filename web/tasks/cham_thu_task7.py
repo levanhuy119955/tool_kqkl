@@ -77,7 +77,7 @@ def _run(ctx):
 
 TASK = TaskSpec(
     id="cham_thu_task7",
-    name="Chấm thử cấu hình Task 7",
+    name="Chấm thử cấu hình chấm",
     menu="Chấm log",
     kind="report",
     services=("ai",),

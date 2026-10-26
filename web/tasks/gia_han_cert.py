@@ -34,7 +34,7 @@ def _run(ctx):
     list_file.write_text(text + "\n", encoding="utf-8")
     names = task.read_renew_list(str(list_file))
     if not names:
-        raise ValueError("Danh sách gia hạn trống – chọn file .txt kết quả task 1, hoặc dán username (mỗi dòng 1 người).")
+        raise ValueError("Danh sách gia hạn trống – chọn file .txt tải về từ task 'Kiểm tra hạn chứng thư số', hoặc dán username (mỗi dòng 1 người).")
     preview = ", ".join(names[:15]) + (f"… (+{len(names) - 15})" if len(names) > 15 else "")
     answer = ctx.ask_user(
         "confirm",
@@ -72,7 +72,7 @@ TASK = TaskSpec(
     supports_screenshot=True,
     params=(
         Param("list_file", "1. File danh sách (.txt)", "files", None,
-              "Chọn file Cert_Sap_Het_Han_30_Ngay_….txt tải về từ task 1 (sửa bớt dòng trong file nếu không gia hạn hết). "
+              "Chọn file Cert_Sap_Het_Han_30_Ngay_….txt tải về từ task 'Kiểm tra hạn chứng thư số' (sửa bớt dòng trong file nếu không gia hạn hết). "
               "Tool tự bỏ dòng tiêu đề / dòng kẻ, lấy cột Username.",
               required=False, options=(".txt",), maximum=1),
         Param("usernames", "2. Hoặc dán username (không bắt buộc)", "textarea", "",
@@ -82,5 +82,5 @@ TASK = TaskSpec(
     ),
     run=_run,
     description="Cấp cert mới (Add End Entity + Enroll), xuất .zip (.cer + .key + Pass.txt) rồi xóa username cũ trên EJBCA.",
-    config_schema=LOGIN_CONFIG,
+    config_schema=(),       # chứng thư đăng nhập EJBCA + mật khẩu: ⚙ Cấu hình chung → Chứng thư số
 )

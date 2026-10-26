@@ -203,7 +203,7 @@
                       </td>
                       {% for field, own, grp in [("use", t.own_use, t.group_use), ("edit", t.own_edit, t.group_edit)] %}
                       <td>
-                        <select name="{{ field }}_{{ t.id }}" title="{{ 'Quyền Dùng (chạy task)' if field == 'use' else 'Quyền Sửa cấu hình nhóm của task' }} riêng cho {{ item.acc }}">
+                        <select name="{{ field }}_{{ t.id }}" title="{{ 'Quyền Dùng (thấy và chạy task)' if field == 'use' else 'Quyền Sửa cấu hình: cho mở tab Cấu hình. Xếp lịch / Kiểm tra tỷ lệ / Chấm log sửa được cho cả nhóm; task khác chỉ lưu cấu hình Cá nhân' }} riêng cho {{ item.acc }}">
                           <option value="group" {% if own is none %}selected{% endif %}>Theo nhóm → {{ "Có" if grp else "Không" }}</option>
                           <option value="1" {% if own == 1 %}selected{% endif %}>Riêng: luôn cho phép</option>
                           <option value="0" {% if own == 0 %}selected{% endif %}>Riêng: luôn chặn</option>
@@ -281,7 +281,6 @@
                  aria-label="Mô tả nhóm" title="Ghi chú ngắn để quản trị dễ phân biệt nhóm; không ảnh hưởng quyền.">
           <button type="submit" title="Tạo nhóm mới. Các quyền task ban đầu đều tắt và cần được cấp riêng.">Tạo nhóm</button>
         </form>
-        <p class="feature-placeholder group-placeholder">Đổi tên và xóa nhóm cần API riêng; chưa khả dụng.</p>
       </aside>
 
       <div class="group-content">
@@ -290,10 +289,37 @@
           <div><h3>{{ selected_group.name }}</h3><p>{{ selected_group.description or "Không có mô tả" }}</p></div>
           <div class="group-heading-actions">
             <span class="count-badge">{{ selected_group.member_ids | length }} thành viên</span>
-            <button type="button" disabled title="Chưa có API đổi tên nhóm">Đổi tên</button>
-            <button type="button" disabled title="Chưa có API xóa nhóm">Xóa nhóm</button>
+            <button type="button" data-group-dialog-open="rename" title="Đổi tên / mô tả nhóm {{ selected_group.name }}. Thành viên, quyền, cấu hình giữ nguyên.">✏ Đổi tên</button>
+            <button type="button" class="danger-text" data-group-dialog-open="delete" title="Xóa hẳn nhóm {{ selected_group.name }}: thành viên, quyền, cấu hình, lịch hẹn giờ của nhóm. Lịch sử lượt chạy vẫn giữ.">🗑 Xóa nhóm</button>
           </div>
         </div>
+        <dialog class="group-dialog" data-group-dialog="rename">
+          <form method="post" action="/admin/groups/{{ selected_group.id }}/rename">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <h3>Đổi tên nhóm</h3>
+            <label>Tên nhóm<input name="name" required maxlength="100" value="{{ selected_group.name }}" title="Tên mới, không trùng nhóm khác. Vd Phòng 1 - HTKH."></label>
+            <label>Mô tả<input name="description" maxlength="500" value="{{ selected_group.description or '' }}" title="Ghi chú ngắn (không bắt buộc)."></label>
+            <p class="muted">Thành viên, quyền task, cấu hình, lịch hẹn giờ của nhóm giữ nguyên.</p>
+            <div class="dialog-actions">
+              <button type="button" class="button-secondary" data-group-dialog-close>Hủy</button>
+              <button type="submit" class="button-primary">Lưu</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog class="group-dialog" data-group-dialog="delete">
+          <form method="post" action="/admin/groups/{{ selected_group.id }}/delete">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <h3>Xóa nhóm “{{ selected_group.name }}”?</h3>
+            <p>Sẽ xóa hẳn: <strong>{{ selected_group.member_ids | length }} thành viên</strong> khỏi nhóm (tài khoản vẫn còn), quyền task,
+              <strong>toàn bộ cấu hình + bí mật của nhóm</strong> (cấu hình task, mục dùng chung: Nhân sự, Tổng đài...), lịch hẹn giờ.
+              Lịch sử lượt chạy vẫn giữ. <strong>Không hoàn tác được.</strong></p>
+            <label>Gõ đúng tên nhóm để xác nhận<input name="confirm_name" required autocomplete="off" placeholder="{{ selected_group.name }}" title="Gõ chính xác: {{ selected_group.name }}"></label>
+            <div class="dialog-actions">
+              <button type="button" class="button-secondary" data-group-dialog-close>Hủy</button>
+              <button type="submit" class="button-danger">🗑 Xóa nhóm</button>
+            </div>
+          </form>
+        </dialog>
         <section class="member-summary">
           <div>
             <h4>Thành viên</h4><p>Thay đổi thành viên trong mục Người dùng.</p>
@@ -333,7 +359,7 @@
                   <td data-label="Dùng"><input type="checkbox" name="use_task" value="{{ task_id }}" class="permission-use"
                     {% if perm.get('can_use') %}checked{% endif %} data-help-key="admin.permission.use" title="Cho phép thành viên nhóm {{ selected_group.name }} mở và chạy {{ task_name }}."></td>
                   <td data-label="Sửa cấu hình"><input type="checkbox" name="edit_task" value="{{ task_id }}" class="permission-edit"
-                    {% if perm.get('can_edit_config') %}checked{% endif %} data-help-key="admin.permission.edit" title="Cho phép thành viên nhóm {{ selected_group.name }} sửa cấu hình của {{ task_name }}."></td>
+                    {% if perm.get('can_edit_config') %}checked{% endif %} data-help-key="admin.permission.edit" title="Nhóm {{ selected_group.name }} – {{ task_name }}: Cho mở tab Cấu hình. Xếp lịch / Kiểm tra tỷ lệ / Chấm log: sửa được cho cả nhóm; task khác: chỉ lưu cấu hình Cá nhân. Cần bật cả 'Dùng'."></td>
                 </tr>
                 {% endfor %}
                 </tbody>
@@ -444,7 +470,7 @@
       <div><h2 id="audit-title">Nhật ký</h2><p>Dòng thời gian thao tác quản trị, đăng nhập và thay đổi quyền.</p></div>
       <button type="button" class="help-button" data-help-topic="admin.audit" title="Giải thích nội dung và cách dùng nhật ký">?</button>
     </div>
-    <div class="feature-notice"><strong>Nhật ký giao diện chưa được triển khai.</strong> Màn hình này chưa đọc dữ liệu hoặc hiển thị chi tiết có thể chứa thông tin nhạy cảm.</div>
+    <div class="feature-notice"><strong>Đang làm – chưa xem được nhật ký ở đây.</strong> Thao tác quản trị vẫn được ghi lại trên máy chủ; cần tra cứu thì báo người phụ trách web.</div>
     <div class="filter-row">
       <label>Người dùng<select disabled title="Lọc nhật ký theo người dùng khi tính năng sẵn sàng"><option>Tất cả người dùng</option></select></label>
       <label>Loại việc<select disabled title="Lọc nhật ký theo thao tác khi tính năng sẵn sàng"><option>Tất cả thao tác</option></select></label>
