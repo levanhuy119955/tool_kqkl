@@ -184,6 +184,22 @@
       target.scrollIntoView({behavior: "smooth", block: "start"});
     });
   });
+  // Số ở các ô Tổng quan đếm tăng dần khi mở trang (máy bật "giảm chuyển động" thì hiện luôn)
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    document.querySelectorAll("[data-count-up]").forEach((node) => {
+      const target = Number.parseInt(node.textContent.trim(), 10);
+      if (!Number.isFinite(target) || target <= 0) return;
+      const started = performance.now();
+      const duration = Math.min(900, 350 + target * 60);
+      const step = (now) => {
+        const t = Math.min(1, (now - started) / duration);
+        node.textContent = String(Math.round(target * (1 - Math.pow(1 - t, 3))));
+        if (t < 1) window.requestAnimationFrame(step);
+      };
+      node.textContent = "0";
+      window.requestAnimationFrame(step);
+    });
+  }
   document.querySelector("[data-metric-prompts]")?.addEventListener("click", () => {
     document.querySelector(".topbar [data-prompt-open]")?.click();
   });
@@ -842,9 +858,35 @@
     marker.setAttribute("aria-hidden", "true");
     marker.textContent = level === "success" ? "✓" : level === "warning" ? "!" : level === "error" ? "×" : "•";
     const text = document.createElement("span");
-    text.textContent = record.text;
+    const raw = record.text.replace(/^\n+/, "");
+    text.textContent = raw;
     line.append(time, marker, text);
-    log.append(line);
+    // Dòng "── ..." mở 1 khung riêng (vd. từng thư của task Gán thư); "=====" (tổng kết) đóng khung.
+    let block = log.lastElementChild?.classList.contains("log-block") && !log.lastElementChild.dataset.closed
+      ? log.lastElementChild : null;
+    if (/^\s*──\s/.test(raw)) {
+      if (block) block.dataset.closed = "1";
+      block = document.createElement("section");
+      block.className = "log-block";
+      line.classList.add("log-block-head");
+      text.textContent = raw.replace(/^\s*──\s*/, "");
+      log.append(block);
+    } else if (/^\s*(=====|··)/.test(raw) && block) {     // "··" = dòng gộp ngoài khung (vd thư bỏ qua)
+      block.dataset.closed = "1";
+      block = null;
+    }
+    (block || log).append(line);
+    if (block) {
+      if (level === "error" || level === "warning") block.classList.add(`has-${level}`);
+      const result = raw.match(/^\s*=>\s*(.*)$/);
+      if (result) {
+        line.classList.add("log-block-result");
+        const r = result[1];
+        const kind = /^LỖI/.test(r) ? "error" : /^(Đã gán|Tạo HS)/.test(r) ? "ok" : /^Chạy thử/.test(r) ? "dry"
+          : /^Thư rác/.test(r) ? "spam" : /^(Điểm thấp|Không)/.test(r) ? "manual" : "";
+        if (kind) block.dataset.result = kind;
+      }
+    }
     const count = logPanel.querySelector(`[data-log-count="${level}"]`);
     if (count) count.textContent = String(Number(count.textContent || 0) + 1);
     logPanel.querySelector("[data-log-line-count]").textContent = String(log.querySelectorAll(".log-line").length);
@@ -2959,6 +3001,7 @@
         (data.notifications || []).forEach((notice) => {
           const row = notificationElement("button", `notification-row${notice.read_at ? "" : " is-unread"}`);
           row.type = "button";
+          row.dataset.kind = notice.kind || "";        // chỉ để tô màu theo loại (CSS)
           row.dataset.ppcTitle = `${notice.title}. ${notice.body || ""}`;
           row.append(notificationElement("span", "notification-row-icon", notificationIcon[notice.kind] || "•"));
           const copy = notificationElement("span", "notification-row-copy");

@@ -72,8 +72,10 @@ def _main_closed(page) -> bool:
         return True
 
 
-def login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event):
-    """Đăng nhập rồi CHỜ tới khi thấy menu CCS (có thể phải nhập OTP tay). Không vào được -> raise"""
+def login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name="Phân công làm việc"):
+    """Đăng nhập rồi CHỜ tới khi thấy menu CCS (có thể phải nhập OTP tay). Không vào được -> raise.
+    menu_name: menu dùng để nhận ra đã vào CCS – tài khoản khác quyền có thể không có 'Phân công làm việc'
+    (vd tài khoản chỉ xử lý thư: dùng 'Thư Chưa xác định')"""
     try:
         page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user, timeout=10000)
         page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
@@ -85,7 +87,7 @@ def login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event):
     except Exception as e:
         log_callback(f"[Work 59] [!] Không tự điền được form đăng nhập ({str(e).splitlines()[0][:80]}) - hãy đăng nhập tay trên Chrome.")
 
-    menu = page.get_by_role("link", name="Phân công làm việc")
+    menu = page.get_by_role("link", name=menu_name)
     hidden = chrome_hidden()
     wait_sec = 30 if hidden else LOGIN_WAIT_SEC       # Chrome ẩn: không ai nhập tay / OTP được -> không chờ lâu
     start, hinted = time.time(), hidden
@@ -101,6 +103,14 @@ def login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event):
             log_callback(f"[Work 59] Chưa vào được CCS. Nếu cần OTP / đăng nhập tay, hãy làm trên cửa sổ Chrome (chờ tối đa {LOGIN_WAIT_SEC // 60} phút)...")
             hinted = True
         page.wait_for_timeout(1000)
+    try:
+        on_login = page.get_by_role("button", name="Đăng nhập").is_visible()
+    except Exception:
+        on_login = True
+    if not on_login:
+        # đã qua trang đăng nhập (MK đúng) nhưng không thấy menu -> tài khoản không có quyền menu đó, KHÔNG phải sai MK
+        raise RuntimeError(f"Đã đăng nhập CCS bằng {ccs_user} nhưng không thấy menu '{menu_name}' – tài khoản này chưa "
+                           "được phân quyền menu đó trên CCS.")
     if hidden:
         raise RuntimeError("Không đăng nhập được CCS (sai tài khoản/mật khẩu, hoặc CCS đòi nhập OTP / đăng nhập tay). "
                            "Nếu cần nhập tay: bỏ tick 'Chạy Chrome ẩn' trong ⚙ Cài đặt chung rồi chạy lại.")

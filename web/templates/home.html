@@ -11,35 +11,38 @@
   {% if user.is_admin %}<a class="button-primary" href="/admin">Mở Quản trị</a>{% endif %}
 </section>
 {% else %}
-<div class="dashboard-heading">
-  <div>
+<div class="dashboard-heading dashboard-hero">
+  <div class="hero-copy">
     <p class="eyebrow">TỔNG QUAN</p>
-    <h1>Chào {{ user.display_name }}</h1>
+    <h1>Chào {{ user.display_name }} <span class="hero-wave" aria-hidden="true">👋</span></h1>
     <p class="dashboard-subtitle">
       {{ groups | map(attribute='name') | join(', ') if groups else 'Chưa thuộc nhóm' }}
       <span class="meta-separator">·</span>
       <time data-today>Hôm nay</time>
     </p>
   </div>
-  <svg class="heading-decoration icon" aria-hidden="true"><use href="#icon-overview"></use></svg>
+  <div class="hero-art" aria-hidden="true">
+    <span class="hero-orb hero-orb-1"></span><span class="hero-orb hero-orb-2"></span><span class="hero-orb hero-orb-3"></span>
+    <svg class="icon hero-icon"><use href="#icon-overview"></use></svg>
+  </div>
 </div>
 
 <section class="metric-grid" aria-label="Tình hình lượt chạy">
   <a class="metric-card metric-link" href="#running-runs" data-metric-target="running-runs" title="Bấm để xem các lượt của bạn đang chạy / tạm dừng / xếp hàng (ngay bên dưới).">
     <span class="metric-icon metric-blue"><svg class="icon"><use href="#icon-play"></use></svg></span>
-    <div><span class="metric-label">Đang chạy</span><strong class="metric-value" data-metric-running>{{ running_count }}</strong></div>
+    <div><span class="metric-label">Đang chạy</span><strong class="metric-value" data-metric-running data-count-up>{{ running_count }}</strong></div>
   </a>
   <button type="button" class="metric-card metric-link" data-metric-prompts title="Bấm để mở 🔔 và trả lời yêu cầu (vd nhập mã OTP Vala).">
     <span class="metric-icon metric-amber"><svg class="icon"><use href="#icon-bell"></use></svg></span>
-    <div><span class="metric-label">Chờ bạn nhập</span><strong class="metric-value {% if waiting_count %}text-danger{% endif %}">{{ waiting_count|default(0) }}</strong></div>
+    <div><span class="metric-label">Chờ bạn nhập</span><strong data-count-up class="metric-value {% if waiting_count %}text-danger{% endif %}">{{ waiting_count|default(0) }}</strong></div>
   </button>
   <a class="metric-card metric-link" href="#done-today" data-metric-target="done-today" title="Bấm để xem danh sách lượt hoàn tất hôm nay, mở log / tải file.">
     <span class="metric-icon metric-green"><svg class="icon"><use href="#icon-task"></use></svg></span>
-    <div><span class="metric-label">Xong hôm nay</span><strong class="metric-value">{{ completed_count }}</strong></div>
+    <div><span class="metric-label">Xong hôm nay</span><strong data-count-up class="metric-value">{{ completed_count }}</strong></div>
   </a>
   <a class="metric-card metric-link" href="#failed-today" data-metric-target="failed-today" title="Bấm để xem các lượt lỗi hôm nay và lý do lỗi.">
     <span class="metric-icon metric-red"><svg class="icon"><use href="#icon-task"></use></svg></span>
-    <div><span class="metric-label">Lỗi hôm nay</span><strong class="metric-value {% if error_count|default(0) > 0 %}text-danger{% endif %}">{{ error_count|default(0) }}</strong></div>
+    <div><span class="metric-label">Lỗi hôm nay</span><strong data-count-up class="metric-value {% if error_count|default(0) > 0 %}text-danger{% endif %}">{{ error_count|default(0) }}</strong></div>
   </a>
 </section>
 
@@ -133,8 +136,11 @@
     </div>
     <button type="button" class="help-button" data-help-topic="task" title="Cách mở task, chạy lượt và xem lịch sử">?</button>
   </div>
-  <div class="quick-grid">
-    {% for category in tasks %}
+  {% for category in tasks %}
+  {% set cat_class = {'Chứng thư số': 'cat-cert', 'Báo cáo': 'cat-report', 'CCS': 'cat-ccs', 'Chấm log': 'cat-audio', 'Lịch trực': 'cat-calendar', 'Vala': 'cat-chat'}.get(category.name, 'cat-other') %}
+  <div class="quick-group {{ cat_class }}">
+    <h3 class="quick-group-title"><span class="quick-group-dot"></span>{{ category.name }}<span class="quick-group-count">{{ category.tasks | length }}</span></h3>
+    <div class="quick-grid">
       {% for task in category.tasks %}
       <a class="quick-card" id="quick-{{ task.id }}" href="/tasks/{{ task.id }}" title="Mở {{ task.name }} để nhập tham số, chạy hoặc xem lịch sử.">
         <span class="quick-icon">
@@ -144,11 +150,13 @@
           <strong>{{ task.name }}</strong>
           <span><svg class="icon"><use href="#icon-clock"></use></svg> {{ task.last_run }}</span>
         </div>
-        {% if task.available %}<span class="status-light status-{{ task.status }}" title="Trạng thái task: {{ task.status }}."{% else %}<span class="phase-badge" title="Task này sẽ được triển khai ở đợt sau.">{% if task.phase == 1 %}Sắp có{% else %}Đợt {{ task.phase }}{% endif %}{% endif %}</span>
+        {% if task.available %}<span class="status-light status-{{ task.status }}" title="Trạng thái task: {{ task.status }}."></span>{% else %}<span class="phase-badge" title="Task này sẽ được triển khai ở đợt sau.">{% if task.phase == 1 %}Sắp có{% else %}Đợt {{ task.phase }}{% endif %}</span>{% endif %}
+        <svg class="icon quick-arrow" aria-hidden="true"><use href="#icon-chevron"></use></svg>
       </a>
       {% endfor %}
-    {% endfor %}
+    </div>
   </div>
+  {% endfor %}
 </section>
 {% endif %}
 {% endblock %}

@@ -185,6 +185,9 @@
     if (data.task.kind === "continuous") {
       stopIn = el("input", "sch-time"); stopIn.type = "time"; stopIn.value = s.stop_time || "";
       when.append(row("Giờ tắt", stopIn, "Task chạy liên tục: tới giờ này tự Dừng. Ví dụ 21:30."));
+    } else if (data.task.end_time_help) {
+      stopIn = el("input", "sch-time"); stopIn.type = "time"; stopIn.value = s.stop_time || data.task.default_end || "";
+      when.append(row("Giờ kết thúc", stopIn, data.task.end_time_help));
     }
     const hol = toggle(s.skip_holidays, "Bỏ qua");
     when.append(row("Ngày lễ", hol.wrap, "Bật = ngày lễ thì không chạy. Danh sách ngày lễ: tab Cấu hình → Ngày lễ & mục tiêu (dùng chung) của Kiểm tra tỷ lệ / Báo cáo đầu ngày / Xếp lịch."));

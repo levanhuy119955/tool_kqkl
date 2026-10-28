@@ -143,3 +143,55 @@ hàng đợi 6801 / 6803 (giống nhau trên 2 server), có nút **"Lấy từ t
 - Thêm mục 4a (duty_step_ext59, mặc định Chạy thử): ca tối mở nhận việc Work 59 100% cho người trực PHÒNG 1 (Phòng 2 không),
   cùng lượt với mục 4 (bước 3/3, sau phần tổng đài; lỗi CCS chỉ báo, không hỏng phần tổng đài). Ghi vào w59_opened (trừ acc
   ca ngày) -> sáng hôm sau Báo cáo đầu ngày (08:00 T2–T7) ngắt 0% + chia hồ sơ cho acc ca ngày; ca tối Thứ 7 -> Thứ 2 xử lý.
+
+### 7.10 Tách mốc Ca 4 khỏi ca Chiều + quy tắc Work 59 khi có Gọi đi (chốt 27/10)
+- Thứ 7 / CN: 3 mốc riêng, mỗi mốc trước giờ ca N phút: Sáng (7h30) · Ca 4 (12h) · Chiều (13h). Trước đây Ca 4 gộp vào
+  Chiều -> mốc Chiều chạy 11:30, gỡ người ca Sáng (vd ThanhTTb) + thêm ca chiều CCS + mở Work 59 khi ca Sáng còn làm.
+- Mốc Ca 4: CHỈ THÊM người Nghe Ca 4 (kể cả chế độ Ghi đè), mở Work 59 cho người Nghe Ca 4 Phòng 1.
+- Mốc Chiều: gỡ NV Phòng 1 ca Chiều không Nghe, hàng đợi giữ người Nghe Ca 4, thêm ca chiều CCS, mở Work 59 người Nghe ca Chiều.
+- Work 59: buổi chiều hôm đó (ca Chiều + Ca 4) có người được phân Gọi đi -> KHÔNG mở cho nhóm Nghe; không ai Gọi đi mới mở.
+
+### 7.11 Mốc "Sau ca Chiều" + chỉ còn 1 người trực (chốt 27/10)
+- Ca Chiều hết (17h) thì người Gọi đi ca Chiều cũng hết ca, chỉ còn Ca 4 (12h-20h) -> mốc mới "Sau ca Chiều" trước giờ hết
+  ca Chiều N phút (vd 16:30): mở Work 59 cho người Nghe Ca 4 (Phòng 1). Hàng đợi chỉ thêm, không gỡ ai.
+  Không tạo mốc khi: buổi chiều không ai Gọi đi (đã mở từ mốc Ca 4) · Ca 4 còn người Gọi đi (trừ khi Ca 4 chỉ 1 người).
+- Nguyên tắc: lúc nào chỉ còn 1 người trực thì người đó vừa Nghe vừa nhận Work 59, kể cả được phân Gọi đi.
+  Áp dụng: sau ca Chiều Ca 4 chỉ 1 người; ngày không có ca Chiều mà Ca 4 chỉ 1 người (mốc Ca 4).
+  Ca tối kéo dài: mục 4 + 4a đã thêm SML + mở Work 59 cho mọi người Phòng 1 trực ca tối.
+- Ca tối: acc trên lịch CCS chưa có trong Nhân sự -> log + 🔔 báo "chưa có trong Nhân sự" (trước đây bỏ qua im lặng).
+
+### 7.12 Ngày lễ tự động (chốt 27/10)
+- Ngày có lịch trực lễ đã ✔ Chốt (Xếp lịch → Lịch trực Lễ), kể cả lễ rơi vào Thứ 7 / CN. Nhóm riêng ở tab Cấu hình "Ngày lễ":
+  L1 hàng đợi theo ca lễ · L2 giờ tổng đài theo giờ ca · L3 Work 59 · ô "Ngày Tết: cả 9201/9202". Chưa lưu = Chạy thử.
+  Dùng chung: server tổng đài, số phút chạy trước, mục 4 ca kéo dài, mục 5 trả lại buổi sáng.
+- Mốc: giờ tổng đài (trước giờ mở N phút) · Ca 3 lễ 8h (thêm Nghe, gỡ NV Phòng 1 không Nghe; Ca 3 không ai Gọi đi ->
+  mở Work 59 cả nhóm Nghe Ca 3, có người Gọi đi thì không mở – anh HuyLV chốt 27/10) · Ca 4 lễ 12h (chỉ thêm, Work 59 người Nghe Ca 4) · Sau Ca 3 lễ 17h (Work 59 Ca 4 khi Ca 3 có người Gọi đi).
+  Luật Gọi đi tính người Gọi ở Ca 3 + Ca 4 lễ; luật chỉ còn 1 người -> Nghe + Work 59.
+- Giờ tổng đài = ca sớm nhất bắt đầu → ca muộn nhất hết − 1 phút (8h + 21h -> 08:00–20:59), sửa dòng nhóm giờ của thứ đó.
+- Tết Nguyên đán (âm lịch tháng Chạp / Giêng hoặc tên đợt có "Nguyên đán"): thêm/gỡ SML trên cả 6801, 6803 + hàng đợi Tết.
+  Trước lần sửa đầu, tool lưu danh sách đang có của hàng đợi Tết; mục 5 sáng hôm sau trả đúng danh sách đó.
+- ✔ Chốt lịch lễ -> tính lại ngay các mốc ngày lễ (như chốt lịch tuần).
+- Nhập CCS (lịch tuần + lịch lễ): bỏ qua ngày đã qua, ghi chú trong bảng xem trước.
+
+### 7.13 Ca xếp thêm (loại 'khác') Thứ 7 / CN vào mốc theo giờ bắt đầu (27/10)
+- Vd Trực kỹ thuật CN 8h-16h, Ca 3 Thứ 7: bắt đầu trước 12h -> mốc Sáng · 12h -> mốc Ca 4 · từ 13h -> mốc Chiều
+  (trước đây không có mốc nào -> người Nghe không được thêm vào hàng đợi). Ca tối kéo dài vẫn theo mục 4.
+- Không có ca Chiều mà ca sáng còn làm sau 12h (Trực kỹ thuật CN tới 16h): Ca 4 chưa tính "chỉ còn 1 người"; người Gọi đi
+  ca sáng chặn Work 59 tới khi hết ca; hết ca sáng -> mốc "Sau ca Sáng" mở Work 59 người Nghe Ca 4 (1 người: Nghe + 59).
+
+### 7.14 Tính mốc theo THỜI GIAN, không theo loại ngày (anh HuyLV chốt 27/10 – thay 7.10 / 7.11 / 7.13)
+- Thứ 7 / CN / ngày lễ (lịch đã chốt): mỗi lúc có ca bắt đầu hoặc hết là 1 mốc (trước N phút), mã 'mHHMM'.
+  Giờ ca = dòng ca CCS của ca ở tab Ca trực (không đọc được thì theo tên ca, rồi theo loại ca).
+- Tại mốc: ai ĐANG trực + việc được phân. Ca bắt đầu: thêm người Nghe, gỡ NV Phòng 1 của ca đó không Nghe, ca Chiều thêm
+  người Nghe lên dòng ca CCS. Work 59: lúc đó không ai đang trực được phân Gọi đi -> mở cho người Nghe Phòng 1 đang trực;
+  có người Gọi đi -> chưa mở, tới lúc người Gọi đi hết ca thì mốc đó mở. Chỉ còn 1 người -> Nghe + Work 59.
+  Có người Gọi đi vào ca -> NGẮT (0%) Work 59 cả nhóm đang được mở (kể cả người đã hết ca); người Gọi đi hết ca -> mở
+  lại. Không ai Gọi đi -> mở cho toàn bộ nhóm Nghe. Acc ca ngày không bị ngắt. Ghi lại w59_opened vẫn giữ -> sáng ngày
+  làm việc kế tiếp Báo cáo đầu ngày ngắt + chia hồ sơ. Người được thêm Nghe vì chỉ còn 1 mình (vd đang Gọi đi) -> có
+  người khác vào ca thì trả về đúng việc (gỡ khỏi hàng đợi).
+  Ca tối (loại evening) chỉ tính "ai đang trực"; hàng đợi / Work 59 ca tối theo mục 4 / 4a.
+- Ca không nhập CCS (vd Thứ 7 hành chính sáng 8h-12h) lấy giờ theo TÊN ca (dòng CCS có thể là của ca khác).
+- Log mỗi mốc: từng người đang trực (ca, việc được phân) + câu "Quy tắc Work 59" giải thích vì sao mở / ngắt / không mở.
+- Test (scratchpad): test_timeline.py (các trường hợp), test_e2e_day.py (Thứ 7 trọn ngày trên tổng đài giả),
+  test_e2e_tet.py (ngày Tết: giờ + 4 hàng đợi + trả lại).
+- Thứ 2-6: chưa áp dụng (giờ hành chính cả phòng đi làm, lịch trực không có người làm hành chính -> không biết ai Gọi đi).

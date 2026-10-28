@@ -25,9 +25,17 @@
   </form>
   <div class="notification-list notification-full-list">
     {% for item in notifications %}
-    <a class="notification-row{% if not item.read_at %} is-unread{% endif %}" href="{{ item.link or '/notifications' }}"
+    {% set k = item.kind or '' %}
+    {% set tone, glyph = ('ok', '✓') if k in ('run_finished', 'user_approved', 'user_unlocked') else
+                         ('err', '!') if k in ('run_failed', 'run_hung', 'user_locked') else
+                         ('stop', '■') if k in ('run_stopped', 'admin_stopped_run') else
+                         ('time', '⏰') if k.startswith('schedule') else
+                         ('file', '📎') if k == 'run_files' else
+                         ('user', '👤') if k.startswith('user') else
+                         ('cfg', '⚙') if k.startswith('config') else ('info', '🔔') %}
+    <a class="notification-row nk-{{ tone }}{% if not item.read_at %} is-unread{% endif %}" href="{{ item.link or '/notifications' }}"
        data-notification-read="{{ item.id }}">
-      <span class="notification-row-icon" aria-hidden="true">●</span>
+      <span class="notification-row-icon" aria-hidden="true">{{ glyph }}</span>
       <span class="notification-row-copy"><strong>{{ item.title }}</strong><span>{{ item.body }}</span><time>{{ item.created_at | vn_datetime }}</time></span>
       {% if not item.read_at %}<span class="notification-unread-dot" aria-label="Chưa đọc">●</span>{% endif %}
     </a>

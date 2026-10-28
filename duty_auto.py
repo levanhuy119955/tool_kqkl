@@ -10,8 +10,33 @@ import datetime
 
 import pbx
 
-SESSIONS = {"sang": ("Sáng", ("early", "am")), "chieu": ("Chiều", ("pm", "ca4"))}
+SESSIONS = {"sang": ("Sáng", ("early", "am")), "ca4": ("Ca 4", ("ca4",)), "chieu": ("Chiều", ("pm",)),
+            "sau_chieu": ("Sau ca Chiều", ())}
 DAY_KIND = {5: "sat", 6: "sun"}
+
+
+def roster_kind(roster_cfg, draft_cells, day: datetime.date) -> str:
+    """'hol' nếu lịch đã chốt ngày đó là lịch trực lễ (có người ở ca ngày lễ), không thì sat / sun / '' (Thứ 2-6)"""
+    iso = day.isoformat()
+    if any(s.get("days") == "hol" and draft_cells.get((iso, s["id"])) for s in roster_cfg.get("shifts", [])):
+        return "hol"
+    return DAY_KIND.get(day.weekday(), "")
+
+
+def holiday_hours(roster_cfg, draft_cells, day: datetime.date):
+    """Giờ mở tổng đài ngày lễ theo giờ các ca có người: (giờ bắt đầu sớm nhất, giờ hết muộn nhất – 1 phút) 'HH:MM'
+    (ca hết 21:00 -> 20:59 như giờ tổng đài thường). Không có ca nào đọc được giờ -> None"""
+    import task_xep_lich as xl
+
+    iso, spans = day.isoformat(), []
+    for s in roster_cfg.get("shifts", []):
+        if s.get("days") == "hol" and draft_cells.get((iso, s["id"])):
+            h = xl.shift_hours(s)
+            if h:
+                spans.append(h)
+    if not spans:
+        return None
+    return _hm(min(a for a, _ in spans)), _hm(min(max(b for _, b in spans), 24 * 60) - 1)
 
 
 def _hm(minutes) -> str:
@@ -32,43 +57,128 @@ def staff_index(staff_master) -> dict:
 
 
 def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master) -> dict:
-    """{'sang' / 'chieu': {label, start 'HH:MM', shifts:[ids], people:[acc], nghe:[acc], not_nghe_p1:[acc],
-    pm_rows:[{row, dist, accs}]}} cho 1 ngày Thứ 7 / CN của lịch đã chốt. Ngày thường -> {}"""
+    """Các mốc tự cấu hình 1 ngày Thứ 7 / CN / ngày lễ theo lịch ĐÃ CHỐT – tính theo THỜI GIAN, không theo loại ngày
+    (anh HuyLV chốt 27/10): tại mỗi thời điểm có ca bắt đầu / hết, xét những ai ĐANG trực lúc đó + việc được phân:
+      - ca bắt đầu: người Nghe -> thêm vào hàng đợi; NV Phòng 1 của ca đó không Nghe -> gỡ; ca Chiều (loại pm) -> thêm
+        người Nghe vào dòng ca trên CCS
+      - Work 59: lúc đó KHÔNG ai đang trực được phân Gọi đi -> mở cho người Nghe Phòng 1 đang trực (chưa mở trước đó);
+        có người Gọi đi -> không mở (tới khi người Gọi đi hết ca -> mốc lúc hết ca mở)
+      - chỉ còn 1 người trực -> người đó vừa Nghe vừa nhận Work 59 (kể cả được phân Gọi đi)
+      - Work 59 đã mở: có người Gọi đi vào ca -> ngắt (0%) người đang trực đã mở; còn lại giữ tới sáng hôm sau
+        (Báo cáo đầu ngày ngắt + chia hồ sơ)
+    Ca tối (loại evening, thường hết sau giờ đóng tổng đài) chỉ tính vào 'ai đang trực'; hàng đợi + Work 59 của ca tối do
+    mục 4 / 4a (lịch trực CCS) làm.
+    -> {mã mốc 'mHHMM': {label, start 'HH:MM' (thời điểm), when, legacy ('sang'/'ca4'/'chieu'/'sau_chieu'), shifts:[id ca
+       bắt đầu], people:[đang trực], nghe:[cần có trong hàng đợi], not_nghe_p1:[gỡ], w59:[mở mới], w59_close:[ngắt], goi_pm:[Gọi đi đang trực
+       khi có người Nghe chưa mở được], add_only, lone, pm_rows:[{row, dist, accs, shift}], hol}}. Thứ 2-6 -> {}"""
     import task_xep_lich as xl
 
-    kind = DAY_KIND.get(day.weekday())
+    kind = roster_kind(roster_cfg, draft_cells, day)
     if not kind:
         return {}
+    hol = kind == "hol"
     iso = day.isoformat()
     people = staff_index(staff_master)
-    out = {}
-    for key, (label, kinds) in SESSIONS.items():
-        shifts = [s for s in roster_cfg.get("shifts", []) if s.get("days") == kind and s.get("kind") in kinds]
-        accs, nghe, starts, pm_rows = [], [], [], []
-        for s in shifts:
-            cell = draft_cells.get((iso, s["id"])) or []
-            if not cell:
-                continue
-            hours = xl.shift_hours(s)
-            if hours:
-                starts.append(hours[0])
-            row_nghe = []
-            for acc in cell:
-                if acc.lower() not in {a.lower() for a in accs}:
-                    accs.append(acc)
-                primary = xl._work_of(work or {}, roster_cfg, acc, iso, s["id"])["primary"]
-                if primary == "nghe":
-                    row_nghe.append(acc)
-                    if acc.lower() not in {a.lower() for a in nghe}:
-                        nghe.append(acc)
-            if key == "chieu" and s.get("kind") == "pm" and s.get("ccs_row") and row_nghe:
-                pm_rows.append({"row": s["ccs_row"], "dist": s.get("ccs_dist") or "", "accs": row_nghe, "shift": s["name"]})
-        if not accs:
+
+    def p1(accs):
+        return [a for a in accs if (people.get(a.lower()) or {}).get("dept", "p1") == "p1"]
+
+    def uniq(accs):
+        seen, out = set(), []
+        for a in accs:
+            if a.lower() not in seen:
+                seen.add(a.lower())
+                out.append(a)
+        return out
+
+    entries = []
+    for s in roster_cfg.get("shifts", []):
+        cell = draft_cells.get((iso, s["id"])) or [] if s.get("days") == kind else []
+        hours = (xl.shift_hours(s) or xl.BAND_HOURS.get(s.get("kind"))) if cell else None
+        if not hours:
             continue
+        roles = {acc: xl._work_of(work or {}, roster_cfg, acc, iso, s["id"])["primary"] for acc in cell}
+        entries.append({"shift": s, "start": hours[0], "end": hours[1], "roles": roles,
+                        "evening": s.get("kind") == "evening", "name": s.get("name") or s["id"]})
+    day_entries = [e for e in entries if not e["evening"]]
+    all_accs = uniq(a for e in entries for a in e["roles"])
+    if not day_entries:
+        return {}
+    last = max(e["end"] for e in day_entries)
+    points = sorted({e["start"] for e in day_entries} | {e["end"] for e in entries if e["end"] < last})
+    legacy_of = {"early": "sang", "am": "sang", "ca4": "ca4", "pm": "chieu"}
+    role_name = {"nghe": "Nghe", "goi": "Gọi đi", "mail": "Mail", "chat": "Chat"}
+    opened, queued, lone_added, out = set(), set(), set(), {}
+    for t in points:
+        here = [e for e in entries if e["start"] <= t < e["end"]]
+        if not here:
+            continue
+        starting = [e for e in here if e["start"] == t and not e["evening"]]
+        accs = uniq(a for e in here for a in e["roles"])
+        day_accs = uniq(a for e in here if not e["evening"] for a in e["roles"])
+        nghe = uniq(a for e in here if not e["evening"] for a, r in e["roles"].items() if r == "nghe")
+        goi = uniq(a for e in here for a, r in e["roles"].items() if r == "goi")
+        lone = len(accs) == 1 and bool(day_accs)
+        close, back = [], []
+        if lone:
+            want, blocked = p1(day_accs), []
+            nghe = uniq(nghe + day_accs)
+            roles = {r for e in here for x, r in e["roles"].items() if x == day_accs[0]}
+            rule = (f"Chỉ 1 người đang trực ({day_accs[0]}) → vừa Nghe vừa nhận Work 59"
+                    + (f" (dù được phân {', '.join(role_name.get(r, r) for r in sorted(roles))})" if "nghe" not in roles else ""))
+        elif goi:
+            # có người Gọi đi -> ngắt Work 59 cả nhóm Nghe đang được mở (anh HuyLV 27/10)
+            want, blocked = [], goi if p1(nghe) else []
+            close = [a for a in sorted(opened)]
+            close = [next((x for x in all_accs if x.lower() == a), a) for a in close]
+            rule = (f"Có người được phân Gọi đi đang trực ({', '.join(goi)}) → nhóm Nghe KHÔNG nhận Work 59"
+                    + (f"; ngắt người đang mở: {', '.join(close)}" if close else ""))
+        else:
+            want, blocked = p1(nghe), []
+            rule = (f"Không ai được phân Gọi đi → mở Work 59 cho cả nhóm Nghe Phòng 1 đang trực: "
+                    f"{', '.join(want) or 'không có'}")
+        if not lone and lone_added:
+            # trước đó chỉ 1 người (không phải Nghe) được thêm vào hàng đợi -> giờ có người khác -> trả về đúng việc được phân
+            back = [a for a in all_accs if a.lower() in lone_added and a.lower() not in {x.lower() for x in nghe}]
+            lone_added.clear()
+        new = [a for a in want if a.lower() not in opened]
+        if new and any(a.lower() in opened for a in want):
+            rule += f" (đã mở từ trước: {', '.join(a for a in want if a.lower() in opened)})"
+        lone_add = lone and not starting and any(a.lower() not in queued for a in day_accs)   # 1 người Gọi -> thêm Nghe
+        if not starting and not new and not lone_add and not close and not back:
+            continue
+        opened.update(a.lower() for a in new)
+        opened.difference_update(a.lower() for a in close)
+        if lone:
+            lone_added.update(a.lower() for a in day_accs if a.lower() not in
+                              {x.lower() for e in here for x, r in e["roles"].items() if r == "nghe"})
+        queued.update(a.lower() for a in nghe)
         nghe_low = {a.lower() for a in nghe}
-        not_nghe_p1 = [a for a in accs if a.lower() not in nghe_low and (people.get(a.lower()) or {}).get("dept", "p1") == "p1"]
-        out[key] = {"label": label, "start": _hm(min(starts)) if starts else "", "shifts": [s["id"] for s in shifts],
-                    "people": accs, "nghe": nghe, "not_nghe_p1": not_nghe_p1, "pm_rows": pm_rows}
+        not_nghe = p1(uniq([a for e in starting for a in e["roles"] if a.lower() not in nghe_low] + back))
+        present = [{"acc": a, "shift": e["name"], "role": role_name.get(r, r or "?"), "evening": e["evening"]}
+                   for e in here for a, r in e["roles"].items()]
+        ending = [e for e in entries if e["end"] == t]
+        if starting:
+            label = ", ".join(uniq(e["name"] for e in starting))
+            when = f"ca bắt đầu {_hm(t)}"
+            legacy = next((legacy_of[e["shift"].get("kind")] for e in starting if e["shift"].get("kind") in legacy_of),
+                          "sang" if t < 12 * 60 else "ca4" if t < 13 * 60 else "chieu")
+        else:
+            label = "Hết " + ", ".join(uniq(e["name"] for e in ending))
+            when = (f"{', '.join(uniq(e['name'] for e in ending))} hết {_hm(t)}, còn "
+                    f"{', '.join(uniq(e['name'] for e in here)) or 'không ai'}")
+            legacy = "sau_chieu"
+        pm_rows = []
+        for e in starting:
+            row_nghe = [a for a, r in e["roles"].items() if r == "nghe"]
+            if e["shift"].get("kind") == "pm" and e["shift"].get("ccs_row") and row_nghe:
+                pm_rows.append({"row": e["shift"]["ccs_row"], "dist": e["shift"].get("ccs_dist") or "", "accs": row_nghe,
+                                "shift": e["shift"]["name"]})
+        out[f"m{t // 60:02d}{t % 60:02d}"] = {
+            "label": label, "start": _hm(t), "when": when, "legacy": legacy,
+            "shifts": [e["shift"]["id"] for e in starting], "people": accs, "nghe": nghe, "not_nghe_p1": not_nghe,
+            "w59": new, "w59_close": close, "goi_pm": blocked if not new else [], "add_only": not starting, "lone": lone,
+            "pm_rows": pm_rows, "hol": hol, "present": present, "rule": rule, "back": back}
     return out
 
 
@@ -97,7 +207,8 @@ def smls_of(accs, staff_master) -> list:
 
 def extended_shifts(ccs_roster: list, normal_rows: dict, day: datetime.date, staff_master) -> list:
     """Ca trong lịch trực CCS kết thúc SAU giờ tổng đài bình thường của thứ đó.
-    -> [{label, start 'HH:MM', end 'HH:MM', accs, p1:[acc], p2:[acc], row_id, normal_finish}]"""
+    -> [{label, start 'HH:MM', end 'HH:MM', accs, p1:[acc], p2:[acc], unknown:[acc], row_id, normal_finish}]
+    unknown = acc không có trong Nhân sự (không biết phòng -> không thêm, chỉ báo)"""
     people = staff_index(staff_master)
     weekday = day.weekday()
     row_id = next((rid for rid, row in (normal_rows or {}).items() if pbx.row_covers(row, weekday)), None)
@@ -112,10 +223,11 @@ def extended_shifts(ccs_roster: list, normal_rows: dict, day: datetime.date, sta
             continue
         p1 = [a for a in r["accs"] if (people.get(a.lower()) or {}).get("dept") == "p1"]
         p2 = [a for a in r["accs"] if (people.get(a.lower()) or {}).get("dept") == "p2"]
+        unknown = [a for a in r["accs"] if a.lower() not in people]
         if not p1 and not p2:
             continue                        # không có NV của cả 2 phòng -> không xử lý
         out.append({"label": r["label"], "start": _hm(_minutes(r["start"])), "end": _hm(end), "accs": list(r["accs"]),
-                    "p1": p1, "p2": p2, "row_id": row_id, "normal_finish": _hm(normal_finish)})
+                    "p1": p1, "p2": p2, "unknown": unknown, "row_id": row_id, "normal_finish": _hm(normal_finish)})
     return out
 
 

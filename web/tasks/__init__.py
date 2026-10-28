@@ -31,6 +31,9 @@ class RunResult:
     # Việc cần gọi tiếp khi lượt này chạy XONG: [{"task_id", "params", "reason", "dedupe": [tên tham số so trùng]}]
     # vd Báo cáo đầu ngày tỷ lệ < ngưỡng -> tự tạo lượt "Kiểm tra tỷ lệ đáp ứng thấp" cho đúng ngày đó
     followups: list[dict] = field(default_factory=list)
+    # lượt không làm gì đáng xem (vd Gán thư quét lặp 15 phút mà không có thư mới) -> lượt do HẸN GIỜ tạo, chạy xong bình
+    # thường thì máy chủ tự xóa khỏi danh sách lượt (lượt người dùng bấm tay luôn giữ)
+    discard: bool = False
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,10 @@ class ScheduleSpec:
     default_days: tuple[int, ...] = (0, 1, 2, 3, 4, 5)     # 0 = Thứ 2 ... 6 = Chủ nhật
     default_time: str = "08:00"
     default_stop_time: str = ""                             # task chạy liên tục: giờ tắt
+    # task chạy lặp trong ngày (planner): khác rỗng -> tab Hẹn giờ hiện ô 'Giờ kết thúc' (lưu vào stop_time) với chú thích này
+    end_time_help: str = ""
+    # mốc planner tới giờ mà lượt trước của task (cùng nhóm) chưa xong -> bỏ mốc đó, không tạo lượt mới xếp hàng chồng
+    skip_if_running: bool = False
     fixed_params: dict = field(default_factory=dict)
     dedupe_params: tuple[str, ...] = ()
     skip_holidays: bool = True

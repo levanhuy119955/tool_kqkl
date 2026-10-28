@@ -344,11 +344,12 @@
     // ---- 4. Hoàn tất ----
     const doneSec = el("section", "task-panel rs-section");
     doneSec.append(el("h2", "", "4. Chốt, xuất, nhập CCS"));
-    doneSec.append(help("Thứ tự thường dùng: kiểm tra bản nháp → 🖼 Tải ảnh gửi NV → ✔ Chốt lịch (lưu để cân đối các lần sau) → ⬆ Nhập lên CCS."));
+    doneSec.append(help("Thứ tự thường dùng: kiểm tra bản nháp → 🖼 Tải ảnh gửi NV (Thứ 7 – CN và ca Thứ 2 – 6 là 2 ảnh riêng) → ✔ Chốt lịch (lưu để cân đối các lần sau) → ⬆ Nhập lên CCS."));
     const actions = el("div", "rs-actions");
     const runStatus = el("div", "rs-run-status");
     actions.append(
       button("🖼 Tải ảnh Thứ 7 – CN", "button-secondary", "Ảnh lịch Thứ 7 + Chủ nhật để gửi NV qua Vala / Zalo.", (e) => exportFile("image", e.currentTarget)),
+      button("🖼 Tải ảnh ca Thứ 2 – 6", "button-secondary", "Ảnh RIÊNG các ca ngày thường tuần sau (trực sớm, Ca 3, Ca 4, Ca 5, Ca 6...) – mỗi dòng 1 ca, mỗi cột 1 ngày; ca không có ai thì bỏ.", (e) => exportFile("image_wd", e.currentTarget)),
       button("📄 Tải Excel", "button-secondary", "Bảng nháp cả tuần ra Excel (ca × ngày).", (e) => exportFile("excel", e.currentTarget)),
       button("✔ Chốt lịch", "button-primary", "Lưu bản nháp + phân việc làm lịch chính thức của tuần (ghi đè lần chốt trước của các ngày này).", (e) => finalize(e.currentTarget)),
       button("⬆ Nhập lên CCS", "button-secondary", "Thêm người vào các ô ca trực trên CCS 'Tạo lịch làm việc' (chỉ thêm, không xóa người đã có). Chạy bằng tài khoản của bạn.", (e) => pushCcs(e.currentTarget, runStatus)),
@@ -758,6 +759,12 @@
     filter.addEventListener("input", () => {
       const q = lower(filter.value.trim());
       list.querySelectorAll(".rs-pick").forEach((lab) => { lab.hidden = q && !lab.dataset.search.includes(q); });
+      // Ẩn tiêu đề nhóm không còn ai khớp
+      list.querySelectorAll(".rs-pick-title").forEach((t) => {
+        let n = t.nextElementSibling, any = false;
+        while (n && !n.classList.contains("rs-pick-title")) { any = any || !n.hidden; n = n.nextElementSibling; }
+        t.hidden = !any;
+      });
     });
     dlg.append(list);
     const acts = el("div", "rs-actions");
@@ -927,6 +934,17 @@
     Object.entries(s).forEach(([name, v]) => {
       box.append(el("div", "", `Thứ 7 buổi ${name}: ${v.nghe.length} NV Nghe (${v.nghe.join(", ") || "–"}) · ${v.goi.length} NV Gọi (${v.goi.join(", ") || "–"})`));
     });
+    // Nghỉ phép Thứ 7 / CN (mục Nghỉ phép) – người thuộc nhóm đi làm tuần này ghi rõ để biết vì sao thiếu người
+    const d = state.data;
+    const group = new Set((state.draft.group || []).map(lower));
+    [d.dates.sat, d.dates.sun].forEach((iso) => {
+      const off = d.leave?.[iso] || [];
+      if (!off.length || d.holiday_dates.includes(iso)) return;
+      const line = el("div", "rs-leave-note",
+        `Nghỉ phép ${d.day_labels[iso]}: ${off.length} NV (${off.map((a) => (iso === d.dates.sat && group.has(lower(a)) ? `${a} – nhóm đi làm tuần này` : a)).join(", ")})`);
+      line.title = "Theo mục Nghỉ phép ở trên – người nghỉ không được xếp vào ca ngày đó. Bỏ nghỉ phép ở mục Nghỉ phép rồi 🎲 Xếp tự động nếu cần xếp lại.";
+      box.append(line);
+    });
   };
 
   const reassignWork = async (keep) => {
@@ -971,7 +989,7 @@
       const response = await api(groupPath(`/export/${kind}`), {method: "POST", body: draftPayload(), raw: true});
       const blob = await response.blob();
       const name = (response.headers.get("content-disposition") || "").match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i)?.[1]
-        || (kind === "image" ? "Lich_truc.png" : "Lich_truc.xlsx");
+        || (kind === "excel" ? "Lich_truc.xlsx" : "Lich_truc.png");
       const a = el("a");
       a.href = URL.createObjectURL(blob);
       a.download = decodeURIComponent(name);
@@ -1042,6 +1060,117 @@
       });
     });
     hol.work = next;
+  };
+  // ---- Kéo thả phân việc ngày lễ (giống Kéo thả Thứ 7 – CN) ----
+  const holChanged = () => { hol.dirty = true; holSyncWork(); renderPlan(); holCheck(); };
+  const holAdd = (acc, key, fromKey, copy) => {
+    const [iso, sid] = key.split("|");
+    if ((hol.cells[key] || []).some((a) => lower(a) === lower(acc))) return;
+    const other = Object.entries(hol.cells).find(([k, accs]) => k.startsWith(`${iso}|`) && k !== key && (copy || k !== fromKey)
+      && !k.endsWith("|le_reserve") && sid !== "le_reserve" && accs.some((a) => lower(a) === lower(acc)));
+    const otherName = other && hol.data.rows.find((r) => r.id === other[0].split("|")[1])?.name;
+    if (other && !window.confirm(`${acc} đã có '${otherName}' cùng ngày (2 ca lễ trùng giờ 12h-17h). Vẫn xếp?`)) return;
+    hol.cells[key] = [...(hol.cells[key] || []), acc];
+    if (fromKey && fromKey !== "pool" && !copy) {
+      hol.cells[fromKey] = (hol.cells[fromKey] || []).filter((a) => lower(a) !== lower(acc));
+      const [fIso, fSid] = fromKey.split("|");
+      const old = hol.work[`${lower(acc)}|${fIso}|${fSid}`];
+      if (old && fIso === iso && sid !== "le_reserve") hol.work[`${lower(acc)}|${iso}|${sid}`] = {...old};   // chuyển ca trong ngày: giữ phân việc
+    }
+    holChanged();
+  };
+  const holRemove = (acc, key) => {
+    hol.cells[key] = (hol.cells[key] || []).filter((a) => lower(a) !== lower(acc));
+    holChanged();
+  };
+  const holChip = (acc, key, iso, sid) => {
+    const chip = el("div", "rs-drag");
+    chip.draggable = true;
+    chip.title = "Kéo sang ca khác để chuyển (giữ Ctrl khi thả = sao chép)";
+    chip.addEventListener("dragstart", (e) => { dragInfo = {acc, from: key}; e.dataTransfer.effectAllowed = "copyMove"; e.dataTransfer.setData("text/plain", acc); chip.classList.add("is-dragging"); });
+    chip.addEventListener("dragend", () => { chip.classList.remove("is-dragging"); dragInfo = null; });
+    const name = el("strong", "", acc);
+    if (sid !== "le_reserve" && hol.dup.some((dd) => dd === `${iso}: ${lower(acc)}`)) chip.classList.add("is-conflict");
+    chip.append(name);
+    if (sid !== "le_reserve") {
+      const wk = `${lower(acc)}|${iso}|${sid}`;
+      const w = hol.work[wk] || (hol.work[wk] = {primary: configPrimary(acc), extras: []});
+      const sel = el("select");
+      sel.title = "Việc chính (chỉ việc NV được tick ở tab Cấu hình → Nhân sự)";
+      allowedGroups(acc).forEach((g) => sel.add(new Option(groupLabel(g), g, false, g === w.primary)));
+      if (!allowedGroups(acc).includes(w.primary)) sel.add(new Option(groupLabel(w.primary), w.primary, true, true));
+      sel.addEventListener("change", () => { w.primary = sel.value; w.extras = w.extras.filter((g) => g !== sel.value); hol.dirty = true; renderPlan(); });
+      const tog = (g, label) => {
+        const can = allowedGroups(acc).includes(g) || w.extras.includes(g);
+        const b = button(label, `rs-tog${w.extras.includes(g) ? " is-on" : ""}`, can ? `Bật / tắt kiêm ${groupLabel(g)}` : `${acc} chưa được tick ${groupLabel(g)} ở tab Cấu hình → Nhân sự`, () => {
+          w.extras = w.extras.includes(g) ? w.extras.filter((x) => x !== g) : [...w.extras, g];
+          hol.dirty = true; renderPlan();
+        });
+        b.disabled = !can || w.primary === g;
+        return b;
+      };
+      chip.append(sel, tog("chat", "+Chat"), tog("mail", "+Mail"));
+    }
+    chip.append(button("✖", "rs-x", `Bỏ ${acc} khỏi ca`, () => holRemove(acc, key)));
+    return chip;
+  };
+  const holBoard = (iso, h) => {
+    const d = state.data;
+    const sec = el("div", "rs-board-day");
+    sec.append(el("h3", "", h.day_labels[iso] || iso));
+    const board = el("div", "rs-board");
+    const shiftCfg = (sid) => d.cfg.shifts.find((s) => s.id === sid);
+    h.rows.forEach((row) => {
+      const key = `${iso}|${row.id}`;
+      const accs = hol.cells[key] || [];
+      const col = el("div", "rs-col");
+      const head = el("div", "rs-col-head", row.name);
+      head.append(el("span", "rs-badge", String(accs.length)));
+      col.append(head);
+      const list = el("div", "rs-col-list");
+      accs.forEach((acc) => list.append(holChip(acc, key, iso, row.id)));
+      col.append(list);
+      dropZone(col, (info, copy) => holAdd(info.acc, key, info.from, copy));
+      const add = el("div", "rs-col-add");
+      const pick = el("select");
+      pick.add(new Option("＋ thêm người…", ""));
+      const inCell = new Set(accs.map(lower));
+      [...(shiftCfg(row.id)?.staff || []), ...d.cfg.staff.map((x) => x.acc)]
+        .filter((a, i, arr) => arr.findIndex((b) => lower(b) === lower(a)) === i && !inCell.has(lower(a)))
+        .forEach((a) => pick.add(new Option(a, a)));
+      pick.title = "Chọn người để thêm vào ca này (người được tick trực lễ đứng trước)";
+      pick.addEventListener("change", () => { if (pick.value) holAdd(pick.value, key, "pool", true); });
+      add.append(pick);
+      col.append(add);
+      board.append(col);
+    });
+    // Người được tick trực lễ (tab Ca trực) chưa có ca ngày này
+    const busy = new Set(Object.entries(hol.cells).filter(([k]) => k.startsWith(`${iso}|`)).flatMap(([, a]) => a.map(lower)));
+    const ticked = h.rows.flatMap((r) => shiftCfg(r.id)?.staff || [])
+      .filter((a, i, arr) => arr.findIndex((b) => lower(b) === lower(a)) === i && !busy.has(lower(a)));
+    const pool = el("div", "rs-col rs-col-pool");
+    const ph = el("div", "rs-col-head", "Chưa có ca");
+    ph.title = "Người được tick trực lễ ở tab Ca trực nhưng chưa có ca ngày này. Kéo thẻ từ ca vào đây để bỏ khỏi ca.";
+    ph.append(el("span", "rs-badge", String(ticked.length)));
+    pool.append(ph);
+    const plist = el("div", "rs-col-list");
+    ticked.forEach((acc) => {
+      const chip = el("div", "rs-drag rs-drag-pool", acc);
+      chip.draggable = true;
+      chip.title = "Kéo vào cột ca để thêm";
+      chip.addEventListener("dragstart", (e) => { dragInfo = {acc, from: "pool"}; e.dataTransfer.effectAllowed = "copyMove"; e.dataTransfer.setData("text/plain", acc); });
+      chip.addEventListener("dragend", () => { dragInfo = null; });
+      plist.append(chip);
+    });
+    if (!ticked.length) plist.append(el("span", "rs-muted", "Không còn ai."));
+    pool.append(plist);
+    dropZone(pool, (info) => { if (info.from !== "pool") holRemove(info.acc, info.from); });
+    const trash = el("div", "rs-col rs-col-pool rs-col-trash");
+    trash.append(el("div", "rs-col-head", "🗑 Bỏ khỏi ca"), el("div", "rs-col-list rs-muted", "Kéo thẻ vào đây để bỏ người khỏi ca."));
+    dropZone(trash, (info) => { if (info.from !== "pool") holRemove(info.acc, info.from); });
+    board.append(pool, trash);
+    sec.append(board);
+    return sec;
   };
   const loadHoliday = async () => {
     hol.data = await api(groupPath("/holiday"));
@@ -1268,33 +1397,14 @@
     };
     h3.append(button("🎲 Chọn lại người kiêm", "button-secondary small-button", "Giữ việc chính, chọn lại người kiêm Chat / Mail.", rewk(true)),
       button("↺ Lấy lại theo cấu hình", "button-secondary small-button", "Việc chính theo cấu hình NV, chọn lại người kiêm.", rewk(false)));
-    s3.append(h3, help("Hiện trên ảnh lịch lễ, KHÔNG nhập lên CCS. Số người kiêm Chat / Mail theo 2 ca lễ ở tab Cấu hình."));
+    s3.append(h3, help("Kéo thẻ tên sang cột ca khác để chuyển người (giữ Ctrl khi thả = sao chép). Kéo từ cột 'Chưa có ca' vào ca "
+      + "để thêm; kéo ra cột đó hoặc '🗑 Bỏ khỏi ca' để bỏ. Trên mỗi thẻ: ô việc chính, +Chat / +Mail = kiêm thêm (bấm để bật / tắt). "
+      + "Phân việc hiện trên ảnh lịch lễ và dùng cho tự động cấu hình trực ngày lễ (người Nghe / Gọi đi), KHÔNG nhập lên CCS. "
+      + "Dòng Dự phòng không phân việc."));
     holSyncWork();
-    const wt = el("table", "rs-table rs-work");
-    const whr = el("tr");
-    ["Ngày", "Ca", "NV", "Việc chính", "+ Mail", "+ Chat"].forEach((t) => whr.append(el("th", "", t)));
-    wt.append(whr);
-    Object.keys(hol.work).sort((a, b) => a.split("|")[1].localeCompare(b.split("|")[1]) || a.localeCompare(b)).forEach((wk) => {
-      const [accLow, iso, sid] = wk.split("|");
-      const acc = (hol.cells[`${iso}|${sid}`] || []).find((a) => lower(a) === accLow) || accLow;
-      const w = hol.work[wk];
-      const tr = el("tr");
-      tr.append(el("td", "", h.day_labels[iso] || iso), el("td", "", h.rows.find((r) => r.id === sid)?.name || sid), el("td", "", acc));
-      const sel = el("select");
-      allowedGroups(acc).forEach((g) => sel.add(new Option(groupLabel(g), g, false, g === w.primary)));
-      if (!allowedGroups(acc).includes(w.primary)) sel.add(new Option(groupLabel(w.primary), w.primary, true, true));
-      sel.addEventListener("change", () => { w.primary = sel.value; w.extras = w.extras.filter((g) => g !== sel.value); hol.dirty = true; renderPlan(); });
-      const td = el("td"); td.append(sel); tr.append(td);
-      ["mail", "chat"].forEach((g) => {
-        const cell = el("td");
-        const cb = el("input"); cb.type = "checkbox"; cb.checked = w.extras.includes(g); cb.disabled = w.primary === g;
-        cb.addEventListener("change", () => { w.extras = cb.checked ? [...new Set([...w.extras, g])] : w.extras.filter((x) => x !== g); hol.dirty = true; });
-        cell.append(cb); tr.append(cell);
-      });
-      wt.append(tr);
-    });
-    const wrap3 = el("div", "rs-table-wrap"); wrap3.append(wt);
-    s3.append(wrap3);
+    const board3 = el("div", "rs-table-wrap");
+    plan.days.forEach((x) => board3.append(holBoard(x.date, h)));
+    s3.append(board3);
     root.append(s3);
 
     // ---- 4. Chốt / ảnh / CCS ----

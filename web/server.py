@@ -1292,9 +1292,10 @@ def task_page(request: Request, task_id: str, tab: str = ""):
     if not tab:
         # Tự động cấu hình trực: mở thẳng "Hôm nay & sắp tới" (link 🔔 ?run= vẫn mở tab Chạy để xem log lượt đó)
         tab = "today" if task_id == "cau_hinh_truc" and not request.query_params.get("run") else "run"
-    tab = tab if tab in {"run", "history", "config", "scoring", "relaylog", "schedule", "today"} else "run"
+    tab = tab if tab in {"run", "history", "config", "scoring", "relaylog", "schedule", "today", "gtxsum"} else "run"
     if (tab == "scoring" and task_id not in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71")) \
-            or (tab == "relaylog" and task_id != "vala_relay") or (tab == "today" and task_id != "cau_hinh_truc"):
+            or (tab == "relaylog" and task_id != "vala_relay") or (tab == "today" and task_id != "cau_hinh_truc") \
+            or (tab == "gtxsum" and task_id != "gan_thu_chua_xac_dinh"):
         tab = "run"
     entry = next(
         (
@@ -1310,6 +1311,9 @@ def task_page(request: Request, task_id: str, tab: str = ""):
     if not entry:
         raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền xem task này.")
     spec = task_catalog().get(task_id)
+    # Xếp lịch trực: tab 'Lập lịch tuần' là bảng xếp lịch, không có khung log -> link 🔔 / 'Xem' (?run=) mở tab Lịch sử
+    if tab == "run" and request.query_params.get("run") and spec and spec.config_ui == "roster":
+        tab = "history"
     if tab == "schedule" and not (spec and spec.schedule):
         tab = "run"
     if tab == "config" and spec and not user["is_admin"]:
@@ -1912,6 +1916,7 @@ def _schedule_payload(task, group_id, user):
         "next_run": scheduler_module.next_run_text(schedule, task) if saved else "Chưa lưu lịch",
         "task": {
             "id": task.id, "name": task.name, "kind": task.kind, "note": task.schedule.note, "fixed": fixed,
+            "end_time_help": task.schedule.end_time_help, "default_end": task.schedule.default_stop_time,
             "params": [
                 {"id": p.id, "label": p.label, "type": p.type, "default": p.default, "help": p.help,
                  "options": list(p.options)}
@@ -2815,13 +2820,34 @@ def _duty_resync(user, group_id, roster_cfg, draft, work) -> list:
         return ["[!] chưa cập nhật được (xem server.log) – bấm Chạy tay 'Lập kế hoạch hôm nay' nếu chốt lịch cho hôm nay"]
 
 
+def _duty_resync_holiday(user, group_id, roster_cfg, plan, cells, work) -> list:
+    """(Trong roster.runtime) ✔ Chốt lịch trực lễ -> tính lại ngay mốc ngày lễ của Tự động cấu hình trực"""
+    import duty_auto
+    from web.tasks import cau_hinh_truc
+
+    try:
+        cfg = config_store.get_effective_config(user["id"], group_id, cau_hinh_truc.TASK_ID)["config"]
+        staff = [x for x in cfg.get("staff_master") or [] if isinstance(x, dict)]
+        by_day, rosters = {}, {}
+        for x in plan.get("days") or []:
+            day = datetime.fromisoformat(x["date"]).date()
+            day_cells = {k: v for k, v in cells.items() if k[0] == x["date"]}
+            by_day[x["date"]] = duty_auto.session_plan(roster_cfg, day_cells, work, day, staff)
+            if by_day[x["date"]]:
+                rosters[x["date"]] = (roster_cfg, day_cells, work)
+        return cau_hinh_truc.resync_sessions(group_id, by_day, cfg, rosters=rosters)
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không cập nhật được mốc Tự động cấu hình trực sau khi chốt lịch lễ")
+        return ["[!] chưa cập nhật được (xem server.log)"]
+
+
 @app.post("/api/roster/groups/{group_id}/export/{kind}")
 async def api_roster_export(request: Request, group_id: int, kind: str):
-    """📄 Excel / 🖼 Ảnh Thứ 7 - CN của bản nháp đang xem (tải về)"""
+    """📄 Excel / 🖼 Ảnh Thứ 7 - CN (image) / 🖼 Ảnh ca Thứ 2-6 (image_wd) của bản nháp đang xem (tải về)"""
     import task_xep_lich as xl
     from web import roster
 
-    if kind not in {"excel", "image"}:
+    if kind not in {"excel", "image", "image_wd"}:
         raise HTTPException(status_code=404, detail="Không có kiểu xuất này.")
     user = _require_api_user(request)
     await _require_api_csrf(request, user)
@@ -2836,11 +2862,17 @@ async def api_roster_export(request: Request, group_id: int, kind: str):
         if kind == "excel":
             path = str(roster.export_dir(group_id) / f"Lich_truc_{sat:%Y%m%d}_{stamp}.xlsx")
             xl.export_excel(cfg, draft, draft["cells"], path)
+        elif kind == "image_wd":
+            html = xl.build_weekday_image_html(cfg, draft, draft["cells"])
+            if not html:
+                raise HTTPException(status_code=400, detail="Bản nháp chưa có ai ở các ca Thứ 2 – Thứ 6.")
         else:
             html = xl.build_image_html(cfg, draft, draft["cells"], work)
-    if kind == "image":
+    if kind in ("image", "image_wd"):
         # Vẽ ảnh ngoài khóa (Chrome mất vài giây) – không dùng dữ liệu cấu hình nữa
-        path = str(roster.export_dir(group_id) / f"Lich_truc_T7_CN_{sat:%Y%m%d}_{stamp}.png")
+        name = (f"Lich_truc_T2_T6_{draft['dates']['wd'][0]:%Y%m%d}" if kind == "image_wd"
+                else f"Lich_truc_T7_CN_{sat:%Y%m%d}")
+        path = str(roster.export_dir(group_id) / f"{name}_{stamp}.png")
         await asyncio.to_thread(_roster_render_png, html, path)
     for old in roster.export_dir(group_id).iterdir():        # dọn file xuất quá 2 ngày
         try:
@@ -2848,7 +2880,7 @@ async def api_roster_export(request: Request, group_id: int, kind: str):
                 old.unlink()
         except OSError:
             pass
-    media = "image/png" if kind == "image" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    media = "image/png" if kind != "excel" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return FileResponse(path, filename=Path(path).name, media_type=media)
 
 
@@ -2865,6 +2897,19 @@ def _roster_render_png(html, path, width=1040):
             browser.close()
 
 
+def _drop_past_items(items) -> tuple:
+    """Nhập CCS: bỏ các ô của ngày ĐÃ QUA (trước hôm nay) – lịch quá khứ không ghi lên CCS (tránh sửa lịch đã làm,
+    lệch số liệu / đối chiếu). Hôm nay vẫn nhập. -> (ô còn lại, câu ghi chú hoặc '')"""
+    import task_xep_lich as xl
+
+    today = datetime.now().date()
+    past = sorted({it["date"] for it in items if it["date"] < today})
+    if not past:
+        return items, ""
+    return ([it for it in items if it["date"] >= today],
+            f"Bỏ qua ngày đã qua (không nhập lịch quá khứ lên CCS): {', '.join(f'{xl.fmt_day(d)}/{d.year}' for d in past)}.")
+
+
 @app.post("/api/roster/groups/{group_id}/push-preview")
 async def api_roster_push_preview(request: Request, group_id: int):
     import task_xep_lich as xl
@@ -2879,6 +2924,8 @@ async def api_roster_push_preview(request: Request, group_id: int):
     with roster.runtime(user["id"], group_id):
         cfg = xl.load_cfg()
         items, notes = xl.push_items(cfg, draft["cells"], work)
+        items, past_note = _drop_past_items(items)
+        notes = ([past_note] if past_note else []) + list(notes)
         conflicts = xl.find_conflicts(cfg, draft["cells"])
     preview = [{"date": it["date"].isoformat(), "day": xl.fmt_day(it["date"]), "row": it["row"], "dist": it["dist"],
                 "accs": it["accs"], "shift": it["shift"]} for it in sorted(items, key=lambda x: (x["date"], x["row"]))]
@@ -2901,8 +2948,9 @@ async def api_roster_push(request: Request, group_id: int):
     with roster.runtime(user["id"], group_id):
         cfg = xl.load_cfg()
         items, _notes = xl.push_items(cfg, draft["cells"], work)
+        items, past_note = _drop_past_items(items)
     if not items:
-        raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS.")
+        raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS." + (f" {past_note}" if past_note else ""))
     plan = {"label": f"tuần {monday:%d/%m/%Y}", "by": user["acc"], "at": datetime.now().isoformat(),
             "replace": bool(payload.get("replace")),
             "items": [dict(it, date=it["date"].isoformat()) for it in items]}
@@ -3179,9 +3227,15 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
                 raise HTTPException(status_code=409, detail={"message": "Có người làm cả 2 ca lễ cùng ngày (trùng giờ 12h-17h).", "errors": dup})
             xl.save_done(cells, work)
             n = sum(len(v) for (d, s), v in cells.items() if s != xl.HOL_RESERVE_ID)
-            return {"notice": f"Đã chốt lịch trực lễ {plan.get('title', '')} ({n} lượt, kèm phân việc)."}
+            notice = f"Đã chốt lịch trực lễ {plan.get('title', '')} ({n} lượt, kèm phân việc)."
+            duty_lines = _duty_resync_holiday(user, group_id, cfg, plan, cells, work)
+            if duty_lines:
+                notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
+            return {"notice": notice}
         if action in {"push-preview", "push"}:
             items, notes = xl.holiday_push_items(cfg, cells)
+            items, past_note = _drop_past_items(items)
+            notes = ([past_note] if past_note else []) + list(notes)
         if action == "image":
             html, width = xl.build_holiday_image_html(cfg, plan, cells, work)
     if action == "push-preview":
@@ -3190,7 +3244,7 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
                 "notes": notes, "conflicts": dup}
     if action == "push":
         if not items:
-            raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS.")
+            raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS. " + " ".join(notes[:1]))
         plan_file = {"label": f"lịch trực lễ {plan.get('title', '')}", "by": user["acc"], "at": datetime.now().isoformat(),
                      "replace": bool(payload.get("replace")),
                      "items": [dict(it, date=it["date"].isoformat()) for it in items]}
@@ -3381,6 +3435,81 @@ async def api_tldu_save_settings(request: Request, group_id: int):
     no_sml = sum(1 for person in staff if not person["sml"])
     return {"version": saved["version"],
             "notice": f"Đã lưu cài đặt 2.2: {len(staff)} người trong danh bạ" + (f" ({no_sml} người chưa có SML)." if no_sml else ".")}
+
+
+# ==================== Gán thư chưa xác định – tab 📊 Tổng kết (đọc nhật ký từng thư gan_thu_log.jsonl) ====================
+def _gtx_dir(group_id):
+    return settings.DATA_ROOT / "groups" / str(int(group_id)) / "gan_thu_chua_xac_dinh"
+
+
+@app.get("/api/gan-thu/groups/{group_id}/summary")
+def api_gan_thu_summary(request: Request, group_id: int, date_from: str = "", date_to: str = "", result: str = "",
+                        show_spam: bool = False, hide_dry: bool = False):
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, "gan_thu_chua_xac_dinh")
+    import task_gan_thu as g
+    from web.tasks.gan_thu_chua_xac_dinh import MAX_ATTEMPTS, RESULT_LABEL
+
+    start, end = _vala_relay_days(date_from, date_to)
+    entries = g.read_journal(_gtx_dir(group_id) / g.JOURNAL_FILE)
+
+    def in_range(entry):
+        try:
+            day = datetime.fromisoformat(entry.get("at", "")).date()
+        except ValueError:
+            return False
+        return not ((start and day < start) or (end and day > end))
+
+    picked = [e for e in entries if in_range(e)]
+    kinds = ("assigned", "created", "dry", "manual", "error", "spam")
+
+    def kind(entry):
+        r = entry.get("result", "")
+        if r in ("no_info", "ambiguous", "low_score"):
+            return "manual"
+        return r if r in kinds else "error"
+
+    totals = {k: 0 for k in kinds}
+    by_day, runs = {}, set()
+    for e in picked:
+        k = kind(e)
+        totals[k] += 1
+        runs.add(e.get("run"))
+        day = e.get("at", "")[:10]
+        by_day.setdefault(day, {k2: 0 for k2 in kinds})[k] += 1
+    rows = []
+    for e in reversed(picked):              # mới nhất lên đầu
+        if len(rows) >= 2000:
+            break
+        if e.get("result") == "spam" and not show_spam:
+            continue
+        if hide_dry and e.get("result") == "dry":
+            continue
+        if result and kind(e) != result:
+            continue
+        rows.append({**e, "label": RESULT_LABEL.get(e.get("result"), e.get("result", "")), "kind": kind(e)})
+    # thư đang chờ NV xử lý tay: trạng thái MỚI NHẤT của từng thư (không lọc ngày) – đã nhắn hay chưa
+    try:
+        state = json.loads((_gtx_dir(group_id) / g.STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    pending = []
+    for mid, m in (state.get("mails") or {}).items():
+        r = m.get("result")
+        if r in ("no_info", "ambiguous", "low_score") or (r == "error" and m.get("attempts", 1) >= MAX_ATTEMPTS):
+            pending.append({"mail_id": mid, "subject": m.get("subject", ""), "sender": m.get("sender", ""),
+                            "recv": m.get("recv", ""), "label": RESULT_LABEL.get(r, r), "note": m.get("note", ""),
+                            "at": m.get("at", ""), "notified": m.get("notified") or ""})
+    pending.sort(key=lambda x: x["at"], reverse=True)
+    last = entries[-1] if entries else None
+    return {
+        "totals": totals, "runs": len(runs),
+        "by_day": [{"day": d, **v} for d, v in sorted(by_day.items(), reverse=True)],
+        "rows": rows, "pending": pending[:300],
+        "last": {"at": last.get("at", ""), "run": last.get("run")} if last else None,
+        "results": [["assigned", "Đã gán"], ["created", "Tạo HS mới + gán"], ["manual", "Cần NV xử lý tay"],
+                    ["error", "Lỗi (đang thử lại)"], ["dry", "Chạy thử"], ["spam", "Thư rác"]],
+    }
 
 
 # ==================== Task 8 – Nhật ký chuyển & Thống kê (giống tab của cửa sổ Task 8 trên desktop) ====================

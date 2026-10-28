@@ -1101,7 +1101,7 @@ def _read_week_grid(page, monday: datetime.date) -> dict:
     raise RuntimeError(f"Không đọc được bảng lịch tuần có ngày {want}.")
 
 
-def open_ccs_session(p, ccs_user, ccs_pass, log, stop_event=None):
+def open_ccs_session(p, ccs_user, ccs_pass, log, stop_event=None, menu_name="Phân công làm việc"):
     """Mở Chrome + đăng nhập CCS -> (browser, page)"""
     from app_config import chrome_hidden, chrome_args
     from ccs_common import open_ccs, host_label
@@ -1109,7 +1109,7 @@ def open_ccs_session(p, ccs_user, ccs_pass, log, stop_event=None):
     browser = p.chromium.launch(channel="chrome", headless=chrome_hidden(), args=chrome_args())
     page = browser.new_context(ignore_https_errors=True).new_page()
     host = open_ccs(page, log)
-    login_ccs(page, ccs_user, ccs_pass, log, stop_event, None)
+    login_ccs(page, ccs_user, ccs_pass, log, stop_event, None, menu_name=menu_name)
     log(f"[CCS] ✔ Đăng nhập thành công ({host_label(host)}).")
     return browser, page
 
@@ -1860,7 +1860,11 @@ def fmt_hours(h) -> str:
 
 
 def shift_hours(shift: dict):
-    """Giờ thật của ca: theo dòng ca CCS (đúng nhất), không có thì theo tên ca"""
+    """Giờ thật của ca: theo dòng ca CCS (đúng nhất), không có thì theo tên ca. Ca KHÔNG nhập CCS (vd Thứ 7 hành chính
+    sáng 8h-12h – lịch chung của công ty) -> theo tên ca trước: dòng ca CCS của ca này không dùng, có thể còn để dòng
+    của ca khác (vd 'AC (Thứ 7: 7h30-11h30)' của trực sớm – anh HuyLV 27/10)"""
+    if shift.get("push", True) is False:
+        return parse_hours(shift.get("name")) or parse_hours(shift.get("ccs_row"))
     return parse_hours(shift.get("ccs_row")) or parse_hours(shift.get("name"))
 
 
@@ -1873,6 +1877,19 @@ def hours_mismatch(cfg: dict) -> list:
             out.append(f"Ca '{s['name']}': tên ghi {fmt_hours(a)} nhưng dòng ca CCS '{s['ccs_row']}' là {fmt_hours(b)} - "
                        "sửa tên ca ở tab Ca trực cho đúng (ảnh lấy giờ theo dòng ca CCS).")
     return out
+
+
+def _short_name(name: str) -> str:
+    """Tên ca bỏ giờ (giờ ghi riêng theo dòng ca CCS): 'Ca 5 (Thứ 7, CN: 20h00 - 24h)' -> 'Ca 5 (Thứ 7, CN)'"""
+    t = _HOURS_RE.sub("", name)
+    t = re.sub(r"\s*[:\-–,]\s*\)", ")", t)              # '(CN: )' -> '(CN)'
+    t = re.sub(r"\(\s*\)", "", t).strip(" -–·,:")
+    return t or name
+
+
+def is_adhoc_shift(shift: dict) -> bool:
+    """Ca anh tự thêm ở tab Ca trực (id 'ca<số>'), xếp tay khi phát sinh – khác các ca có sẵn xoay vòng (t7_, cn_, t26_, le_)"""
+    return not str(shift.get("id", "")).startswith(("t7_", "cn_", "t26_", "le_"))
 
 
 def build_image_html(cfg: dict, draft: dict, cells: dict, work: dict = None) -> str:
@@ -1926,9 +1943,14 @@ def build_image_html(cfg: dict, draft: dict, cells: dict, work: dict = None) -> 
     # Ca có giờ thật khác giờ của dải cùng loại (vd Chủ nhật 8h-16h so với dải Sáng 8h-12h):
     #   - ngày đó chỉ có ca lệch giờ này trong dải -> vẫn chung dải, tiêu đề dải TÁCH theo cột (Thứ 7 '8h – 12h' | CN '8h – 16h')
     #   - ngày đó còn ca khác cùng loại có người -> vẽ dải riêng ghi đúng giờ (để 2 giờ khác nhau không chung 1 ô)
+    # Ca phát sinh (anh tự thêm ở tab Ca trực, xếp tay: Ca 3, Ca 5, Ca 6, trực kỹ thuật...) -> dải RIÊNG ghi đúng tên ca,
+    # không gộp vào dải chung (Tối / Ca 4...) để nhìn ra ngay
+    adhoc = {sid for sid, s in shifts.items() if s["days"] in ("sat", "sun") and is_adhoc_shift(s)}
     odd = {}
     for sid, s in shifts.items():
         h = shift_hours(s)
+        if sid in adhoc:
+            continue
         if s["days"] in ("sat", "sun") and s["kind"] in BAND_HOURS and sid != SAT_AM_ID and h and h != BAND_HOURS[s["kind"]]:
             odd[sid] = h
     merged, sep = {}, {}
@@ -1936,7 +1958,7 @@ def build_image_html(cfg: dict, draft: dict, cells: dict, work: dict = None) -> 
         for dk, d in (("sat", sat), ("sun", sun)):
             o = [sid for sid in odd if shifts[sid]["kind"] == kind and shifts[sid]["days"] == dk]
             normal_used = any(cells.get((d.isoformat(), sid)) for sid, s in shifts.items()
-                              if s["kind"] == kind and s["days"] == dk and sid not in odd)
+                              if s["kind"] == kind and s["days"] == dk and sid not in odd and sid not in adhoc)
             if len(o) == 1 and not normal_used:
                 if cells.get((d.isoformat(), o[0])):
                     merged[(kind, dk)] = odd[o[0]]
@@ -1950,7 +1972,7 @@ def build_image_html(cfg: dict, draft: dict, cells: dict, work: dict = None) -> 
 
     def collect(day, kind, skip=()):
         return [(a, day.isoformat(), sid) for sid, s in shifts.items() if s["days"] == day_kind(day) and s["kind"] == kind
-                and sid not in sep for a in cells.get((day.isoformat(), sid), []) if a.lower() not in skip]
+                and sid not in sep and sid not in adhoc for a in cells.get((day.isoformat(), sid), []) if a.lower() not in skip]
 
     bands = []      # (tiêu đề, [(tên dòng, html thứ 7, html CN)])
     is_full = lambda e: e[0].lower() in pm_sat
@@ -1976,7 +1998,7 @@ def build_image_html(cfg: dict, draft: dict, cells: dict, work: dict = None) -> 
                 continue
             d = sat if s["days"] == "sat" else sun
             ents = [(a, d.isoformat(), sid) for a in cells.get((d.isoformat(), sid), [])]
-            name = re.sub(r"\(\s*\)", "", _HOURS_RE.sub("", s["name"])).strip(" -–·,")
+            name = _short_name(s["name"])
             single = kind in ("ca4", "evening") and len(ents) <= 1
             add_band(f"{name} · {fmt_hours(h)}", ents if s["days"] == "sat" else [], ents if s["days"] == "sun" else [],
                      split_groups=not single, row_name="Nghe + care chat tất cả các kênh", **kw)
@@ -1998,10 +2020,19 @@ def build_image_html(cfg: dict, draft: dict, cells: dict, work: dict = None) -> 
         add_band(band_title(kind), se, su, split_groups=max(len(se), len(su)) > 1, row_name="Nghe + care chat tất cả các kênh")
         add_odd(kind)
     for sid, s in shifts.items():
-        if s["kind"] == "other" and s["days"] in ("sat", "sun"):
+        if s["kind"] == "other" and s["days"] in ("sat", "sun") and sid not in adhoc:
             d = sat if s["days"] == "sat" else sun
             ents = [(a, d.isoformat(), sid) for a in cells.get((d.isoformat(), sid), [])]
             add_band(s["name"], ents if s["days"] == "sat" else [], ents if s["days"] == "sun" else [], split_groups=False)
+    # Ca phát sinh: mỗi ca 1 dải 'Tên ca · giờ', theo giờ bắt đầu; 1 người -> nghe + care chat tất cả các kênh
+    for sid in sorted(adhoc, key=lambda x: (shift_hours(shifts[x]) or (24 * 60, 0))[0]):
+        s = shifts[sid]
+        d = sat if s["days"] == "sat" else sun
+        ents = [(a, d.isoformat(), sid) for a in cells.get((d.isoformat(), sid), [])]
+        h = shift_hours(s)
+        name = _short_name(s["name"])
+        add_band(f"{name} · {fmt_hours(h)}" if h else s["name"], ents if s["days"] == "sat" else [],
+                 ents if s["days"] == "sun" else [], split_groups=len(ents) > 1, row_name="Nghe + care chat tất cả các kênh")
 
     lead = draft.get("lead") or "?"
     lead_txt = f"{_esc(lead)}" + (f" ({_esc(draft['lead_note'].replace('thay', 'làm thay'))})" if draft.get("lead_note") else "")
@@ -2052,6 +2083,48 @@ th{{background:#0c447c;color:#ffffff;font-weight:600;font-size:14px}}
 <span class="tag boost">tăng cường</span> tuần này không đến lượt, đi làm tăng cường ·
 <span class="tag note">PT xếp ca chiều</span> làm cả ngày, sáng Gọi đi - phụ trách xếp ca chiều trên CCS cuối buổi sáng ·
 Ca 4 / ca tối chỉ có 1 người thì người đó nghe + care chat tất cả các kênh</div>
+</div></body></html>"""
+
+
+def build_weekday_image_html(cfg: dict, draft: dict, cells: dict) -> str:
+    """Ảnh riêng các ca Thứ 2-6 (tách khỏi ảnh Thứ 7 - CN cho dễ nhìn): mỗi dòng 1 ca (sắp theo giờ bắt đầu), mỗi cột 1 ngày.
+    Ca cả tuần không có ai thì bỏ. Trả về "" nếu không có ai"""
+    days = list(draft["dates"]["wd"])
+    shifts = [s for s in cfg["shifts"] if s["days"] == "wd"
+              and any(cells.get((d.isoformat(), s["id"])) for d in days)]
+    if not shifts:
+        return ""
+    shifts.sort(key=lambda s: (shift_hours(s) or (24 * 60, 0))[0])
+    names = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"]
+    head = "".join(f"<th>{names[d.weekday()]} · {d:%d/%m}</th>" for d in days)
+    body = []
+    for s in shifts:
+        h = shift_hours(s)
+        title = _short_name(s["name"])
+        lab = f'<b>{_esc(title)}</b>' + (f'<div class="hrs">{_esc(fmt_hours(h))}</div>' if h else "")
+        tds = []
+        for d in days:
+            accs = cells.get((d.isoformat(), s["id"])) or []
+            tds.append("<td>" + ("".join(f'<div class="nm">{_esc(a)}</div>' for a in accs)
+                                 or '<span class="none">–</span>') + "</td>")
+        body.append(f'<tr><td class="lbl">{lab}</td>{"".join(tds)}</tr>')
+    wk = days[0].isocalendar()[1]
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
+body{{margin:0;background:#ffffff;font-family:'Segoe UI',Arial,sans-serif;color:#1f2937}}
+#roster{{width:980px;padding:22px 26px;background:#ffffff}}
+h1{{font-size:21px;margin:0 0 14px;color:#0c447c;font-weight:600}}
+table{{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}}
+th,td{{border:1px solid #cbd5e1;padding:7px 8px;vertical-align:top;text-align:left}}
+th{{background:#0c447c;color:#ffffff;font-weight:600;font-size:14px}}
+.lbl{{background:#e6f1fb;color:#0c447c}} .lbl b{{font-weight:600;font-size:13.5px}}
+.hrs{{color:#475569;font-size:12px;margin-top:2px}}
+.nm{{background:#f1f5f9;border-radius:6px;padding:4px 7px;margin-bottom:4px;font-weight:600;color:#111827}}
+.none{{color:#94a3b8}}
+</style></head><body><div id="roster">
+<h1>Lịch trực ca ngày thường · Tuần {wk} (Thứ 2 {days[0]:%d/%m} – Thứ 6 {days[-1]:%d/%m/%Y}) · Phòng 1</h1>
+<table><colgroup><col style="width:20%"><col span="5" style="width:16%"></colgroup>
+<thead><tr><th>Ca</th>{head}</tr></thead>
+<tbody>{''.join(body)}</tbody></table>
 </div></body></html>"""
 
 

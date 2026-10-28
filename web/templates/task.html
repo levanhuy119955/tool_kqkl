@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ task.name if task else task_entry.name }} · PPC Web{% endblock %}
 {% block content %}
-<div class="dashboard-heading task-heading">
+{% set cat_class = {'Chứng thư số': 'cat-cert', 'Báo cáo': 'cat-report', 'CCS': 'cat-ccs', 'Chấm log': 'cat-audio', 'Lịch trực': 'cat-calendar', 'Vala': 'cat-chat'}.get(task.menu if task else '', 'cat-other') %}
+<div class="dashboard-heading task-heading {{ cat_class }}">
   <div>
     <p class="eyebrow">{{ task.menu if task else 'TASK' }}</p>
     <h1>{{ task.name if task else task_entry.name }}
@@ -43,6 +44,9 @@
   {% endif %}
   {% if task and task.schedule %}
   <a href="/tasks/{{ task_entry.id }}?tab=schedule" class="{% if selected_tab == 'schedule' %}is-active{% endif %}" title="Hẹn giờ task tự chạy: ngày, giờ, chạy lại khi lỗi, tài khoản chạy, gửi file kết quả. Chỉ quản trị sửa.">⏰ Hẹn giờ</a>
+  {% endif %}
+  {% if task and task.id == 'gan_thu_chua_xac_dinh' %}
+  <a href="/tasks/{{ task_entry.id }}?tab=gtxsum" class="{% if selected_tab == 'gtxsum' %}is-active{% endif %}" title="Tổng kết các thư tool đã xử lý: đã gán, tạo hồ sơ mới, cần NV xử lý tay, lỗi – theo ngày và từng thư. Ghi ngay sau từng thư nên server dừng giữa lượt vẫn có số liệu tới lúc đó.">📊 Tổng kết</a>
   {% endif %}
   {% if task and task.id == 'vala_relay' %}
   <a href="/tasks/{{ task_entry.id }}?tab=relaylog" class="{% if selected_tab == 'relaylog' %}is-active{% endif %}" title="Nhật ký các hồ sơ đã chuyển / chỉ like / lỗi và thống kê theo ngày, theo acc nhận việc.">Nhật ký chuyển & Thống kê</a>
@@ -238,6 +242,11 @@
   </div>
 </section>
 {% include "partials/run_log_panel.html" %}
+{% elif selected_tab == 'gtxsum' %}
+<section class="task-panel t7-history vr-log" data-gtx-summary
+         data-groups='{{ groups | tojson }}'>
+  <div class="empty-state">Đang tải tổng kết…</div>
+</section>
 {% elif selected_tab == 'relaylog' %}
 <section class="task-panel t7-history vr-log" data-vala-relay-log
          data-groups='{{ groups | tojson }}'>

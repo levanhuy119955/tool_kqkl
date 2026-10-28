@@ -199,7 +199,7 @@
       c.failed.forEach((x) => body.append(el("div", "dt-result dt-err", `Lượt rà soát ${x.time} lỗi: ${x.run?.error || ""}`)));
       row.append(body);
       row.append(el("div", "dt-acts"));
-      row.title = "Chỉ đọc 2 server, so với lần trước; có người sửa tay thì ghi lại (không sửa, không gửi 🔔). Danh sách từng lượt: tab Lịch sử.";
+      row.title = "Chỉ đọc 2 server, so với lần trước; có người sửa tay thì ghi lại + gửi Vala (không sửa lại). Danh sách từng lượt: tab Lịch sử.";
       list.append(row);
     }
     today.append(list);

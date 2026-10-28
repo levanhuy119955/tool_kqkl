@@ -9,17 +9,31 @@
   ('audit', 'Nhật ký', '#icon-admin-audit')
 ] %}
 <div class="admin-page">
-  <div class="page-heading admin-heading">
-    <div>
-      <p class="eyebrow">QUẢN LÝ HỆ THỐNG</p>
-      <h1>Quản trị PPC Web</h1>
-      <p class="page-description">Quản lý tài khoản, phân quyền và theo dõi hoạt động.</p>
-      <svg class="heading-decoration icon" aria-hidden="true"><use href="#icon-admin-settings"></use></svg>
+  {% set pending_n = users | selectattr('status', 'equalto', 'pending') | list | length %}
+  <div class="admin-hero">
+    <div class="hero-art" aria-hidden="true"><span class="hero-orb hero-orb-1"></span><span class="hero-orb hero-orb-2"></span></div>
+    <div class="admin-hero-copy">
+      <p class="eyebrow">Quản lý hệ thống</p>
+      <h1><span class="admin-hero-mark"><svg class="icon"><use href="#icon-admin-settings"></use></svg></span>Quản trị PPC Web</h1>
+      <p>Quản lý tài khoản, phân quyền và theo dõi hoạt động.</p>
+    </div>
+    <div class="admin-hero-stats">
+      <a class="admin-stat" href="/admin?section=users" title="Tổng số tài khoản – bấm để mở mục Người dùng">
+        <span class="admin-stat-icon"><svg class="icon"><use href="#icon-admin-users"></use></svg></span>
+        <span><small>Tài khoản</small><strong>{{ users | length }}</strong></span></a>
+      <a class="admin-stat{% if pending_n %} is-alert{% endif %}" href="/admin?section=users" title="Tài khoản đang chờ cấp nhóm và quyền">
+        <span class="admin-stat-icon"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+        <span><small>Chờ cấp quyền</small><strong>{{ pending_n }}</strong></span></a>
+      <a class="admin-stat" href="/admin?section=groups" title="Số nhóm – bấm để mở mục Nhóm và quyền">
+        <span class="admin-stat-icon"><svg class="icon"><use href="#icon-admin-groups"></use></svg></span>
+        <span><small>Nhóm</small><strong>{{ groups | length }}</strong></span></a>
+      <a class="admin-stat" href="/admin?section=runs" title="Lượt đang chạy / tối đa chạy cùng lúc – bấm để mở mục Lượt chạy">
+        <span class="admin-stat-icon"><svg class="icon"><use href="#icon-play"></use></svg></span>
+        <span><small>Đang chạy</small><strong>{{ run_data.active }}<em>/{{ run_data.maximum }}</em></strong></span></a>
     </div>
     <div class="admin-heading-actions">
       <button type="button" class="help-button" data-admin-help="{{ section }}"
               title="Mở hướng dẫn mục {{ dict(users='Người dùng', groups='Nhóm và quyền', settings='Cấu hình hệ thống', runs='Lượt chạy', audit='Nhật ký')[section] }}.">? Hướng dẫn</button>
-      <a class="button-link secondary-link" href="/" title="Quay lại trang Tổng quan">← Trang chủ</a>
     </div>
   </div>
 
@@ -355,7 +369,7 @@
                 {% for task_id, task_name, task_menu in tasks if task_menu == menu_name %}
                 {% set perm = selected_group.permissions.get(task_id, {}) %}
                 <tr>
-                  <td data-label="Task"><span>{{ task_name }}</span>{% if task_phases[task_id] > 1 %}<small class="phase-label">Đợt {{ task_phases[task_id] }}</small>{% endif %}</td>
+                  <td data-label="Task"><span>{{ task_name }}</span></td>
                   <td data-label="Dùng"><input type="checkbox" name="use_task" value="{{ task_id }}" class="permission-use"
                     {% if perm.get('can_use') %}checked{% endif %} data-help-key="admin.permission.use" title="Cho phép thành viên nhóm {{ selected_group.name }} mở và chạy {{ task_name }}."></td>
                   <td data-label="Sửa cấu hình"><input type="checkbox" name="edit_task" value="{{ task_id }}" class="permission-edit"

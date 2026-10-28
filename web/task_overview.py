@@ -78,6 +78,16 @@ OVERVIEW = {
         "inputs": [(None, "Vala – box chat theo dõi"), (None, "CCS – NV xử lý chính của hồ sơ")],
         "outputs": [(None, "Vala – tin chuyển tiếp cho NV")],
     },
+    "gan_thu_chua_xac_dinh": {
+        "what": "Thư Chưa xác định (Work 126 – thư CCS không tự gán được vào hồ sơ KH): bỏ qua thư rác, tìm hồ sơ KH theo MST / "
+                "SĐT / email trong thư (nhiều hồ sơ -> chấm điểm: ICD đang mở, sản phẩm, tên, ICD gần nhất; không ra -> tạo hồ sơ "
+                "mới bằng email) rồi 'Gán thư & Chuyển' sang Work 126.",
+        "run": "⏰ Tab Hẹn giờ: ngày, giờ bắt đầu, giờ kết thúc; giữa đó chạy lại mỗi N phút (tab Cấu hình). Mỗi thư chỉ xét 1 lần. "
+               "Gán thư / Tạo hồ sơ mới: Chạy thử hoặc Chạy thật riêng (tab Cấu hình).",
+        "inputs": [(None, "CCS – Quản lý thư → Thư Chưa xác định (Work 126, Thư thường)"), (None, "CCS – hồ sơ KH, ICD, NKXL")],
+        "outputs": [(None, "CCS – thư được gán vào hồ sơ KH, chuyển sang Work 126 cho tool Mail AI xử lý tiếp"),
+                    (None, "Vala – tin tổng kết mỗi lượt có thư được xử lý")],
+    },
     "hau_kiem_icd": {
         "what": "Hậu kiểm ICD HTKH Phòng 1: lấy mẫu ICD trên CCS, dùng AI đối chiếu trạng thái / tình huống, xuất Excel để rà soát.",
         "run": "Chạy tay khi cần hậu kiểm.",

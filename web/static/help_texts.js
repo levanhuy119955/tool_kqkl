@@ -233,6 +233,15 @@
         ],
         examples: [["File log1.wav đã đổi tên", "log1.wav | ThanhTTb | 0978988803 | 18/09/2026 10:37"]]
       },
+      "task.gan_thu_chua_xac_dinh": {
+        title: "Gán thư chưa xác định",
+        paragraphs: [
+          "Thư Chưa xác định = thư CCS không tự gán được vào hồ sơ KH (không ra hồ sơ nào, hoặc ra nhiều hồ sơ). Tool bỏ qua thư rác (không có chữ Việt có dấu, MST, SĐT hay tên sản phẩm Bkav – NV tự xóa), còn lại bóc MST / SĐT / email trong thư rồi tìm hồ sơ trong cửa sổ 'Hỗ trợ' (Tìm HSKH + Tìm Thông tin đăng ký).",
+          "1 hồ sơ → gán luôn. Nhiều hồ sơ → mở từng hồ sơ chấm điểm (ICD đang mở, sản phẩm thư nhắc tới, số / tên khớp, nội dung giống ICD gần đây; ngang điểm → hồ sơ có ICD gần nhất). Không ra hồ sơ nào → tạo hồ sơ mới bằng email KH. Rồi bấm 'Gán thư & Chuyển' → thư sang Work 126 cho tool Mail AI.",
+          "Mỗi thư chỉ xét 1 lần; thư lỗi thử lại tối đa 3 lượt. Log ghi từng bước + bảng điểm từng hồ sơ để kiểm tra lại."
+        ],
+        examples: [["Lần đầu dùng", "Giữ Chạy thử ở tab Cấu hình → chạy vài lượt → đọc log 'sẽ gán vào …' → đúng thì chuyển Chạy thật"], ["Sửa cấu hình xong muốn xét lại", "Tick 'Xét lại cả thư đã xét ở lượt trước'"]]
+      },
       "task.vala_relay": {
         title: "Tiếp nhận chat Vala → chuyển hồ sơ cho NV",
         paragraphs: [

@@ -393,6 +393,16 @@ class RunManager:
                 continue
         return output
 
+    def _discard_if_scheduled(self, run_id):
+        """task báo lượt không có gì đáng xem (RunResult.discard) -> CHỈ lượt do hẹn giờ tạo thì xóa khỏi danh sách"""
+        try:
+            with db.connect() as conn:
+                row = conn.execute("SELECT schedule_id FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if row and row["schedule_id"]:
+                self.delete_runs([run_id])
+        except Exception:
+            logger.exception("Không tự xóa được lượt rỗng %s", run_id)
+
     def delete_runs(self, run_ids):
         """Xóa hẳn các lượt ĐÃ KẾT THÚC (dòng CSDL + log + file kết quả + ảnh chụp). Lượt đang chạy / xếp hàng bị bỏ qua.
         Trả về danh sách mã lượt đã xóa."""
@@ -727,13 +737,16 @@ class RunManager:
                 problems=message["problems"],
             )
             job["followups"] = message.get("followups") or []
-            self._publish(run_id, {key: value for key, value in message.items() if key != "followups"})
+            job["discard"] = bool(message.get("discard"))
+            self._publish(run_id, {key: value for key, value in message.items() if key not in ("followups", "discard")})
         elif message["type"] == "finished":
             status = message["status"]
             self._set_terminal(run_id, status, message.get("error", ""))
             job["finished"] = True
             if status == "completed" and job.get("followups"):
                 self._spawn_followups(run_id, job["followups"])
+            if status == "completed" and job.get("discard"):
+                self._discard_if_scheduled(run_id)
         elif message["type"] == "prompt_request":
             self._create_prompt(run_id, message)
         elif message["type"] in {"prompt_cancelled", "prompt_expired"}:

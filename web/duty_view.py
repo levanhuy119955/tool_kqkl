@@ -12,7 +12,8 @@ from web import scheduler as scheduler_module
 
 TASK_ID = "cau_hinh_truc"
 WEEKDAYS = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
-KIND_LABEL = {"ss": "Buổi Thứ 7 / CN", "ext": "Ca kéo dài", "ca": "Ca 4", "chk": "Rà soát", "ver": "Kiểm tra lại",
+KIND_LABEL = {"ss": "Buổi Thứ 7 / CN", "ext": "Ca kéo dài", "ca": "Ca 4", "ca59": "Work 59 Ca 4", "hol": "Ngày lễ",
+              "chk": "Rà soát", "ver": "Kiểm tra lại",
               "pre": "Báo trước", "plan": "Lập kế hoạch"}
 
 
@@ -123,7 +124,8 @@ def _sessions_from_roster(user_id, group_id, days, cfg) -> dict:
                 out[day.isoformat()] = None
                 continue
             kind = xl.day_kind(day)
-            cells = {(day.isoformat(), s["id"]): list(rec.get(s["id"], [])) for s in rcfg["shifts"] if s["days"] == kind}
+            cells = {(day.isoformat(), s["id"]): list(rec.get(s["id"], [])) for s in rcfg["shifts"]
+                     if s["days"] in (kind, "hol")}
             work = {xl.work_key(a, day.isoformat(), sid): xl._saved_work(w)
                     for sid, m in (rec.get("_work") or {}).items() for a, w in m.items()}
             sessions = duty_auto.session_plan(rcfg, cells, work, day, staff)

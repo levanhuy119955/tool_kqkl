@@ -202,6 +202,11 @@ def save_schedule(task, group_id, data, admin):
             raise ScheduleError("Task chạy liên tục cần giờ tắt dạng HH:MM, vd 21:30.")
         if stop_time and _parse_time(stop_time) <= _parse_time(run_time):
             raise ScheduleError("Giờ tắt phải sau giờ chạy (trong cùng ngày).")
+    elif spec.end_time_help:
+        if stop_time and not _parse_time(stop_time):
+            raise ScheduleError("Giờ kết thúc phải dạng HH:MM, vd 17:30.")
+        if stop_time and _parse_time(stop_time) <= _parse_time(run_time):
+            raise ScheduleError("Giờ kết thúc phải sau giờ bắt đầu (trong cùng ngày).")
     else:
         stop_time = ""
     try:
@@ -565,6 +570,17 @@ class Scheduler:
         except (TypeError, ValueError):
             return {}
 
+    @staticmethod
+    def _active_run_id(task, schedule):
+        """lượt của task + nhóm này đang chờ / chạy / tạm dừng (nếu có)"""
+        with db.connect() as conn:
+            row = conn.execute(
+                """SELECT id FROM runs WHERE task_id = ? AND group_id = ?
+                   AND status IN ('queued','running','paused','stopping','waiting_input') ORDER BY id LIMIT 1""",
+                (task.id, schedule["group_id"]),
+            ).fetchone()
+        return row["id"] if row else None
+
     def _handle_events(self, task, schedule, now):
         """Mốc trong ngày do task lập (vd Tự động cấu hình trực: trước giờ ca 30 phút). Tới giờ -> tạo lượt; lỗi -> chạy lại
         sau retry_minutes (tối đa retry_count lần); quá 2 tiếng mà server không chạy -> bỏ (đã quá giờ ca)"""
@@ -587,6 +603,12 @@ class Scheduler:
                     continue
                 if now - moment > timedelta(hours=2):
                     fired[ev["id"]] = {"skipped": "quá giờ (server không chạy lúc tới mốc)"}
+                    changed = True
+                    continue
+                busy = self._active_run_id(task, schedule) if task.schedule.skip_if_running else None
+                if busy:
+                    # lượt quét lặp (vd Gán thư mỗi 15 phút): lượt trước chưa xong -> bỏ mốc này, không xếp hàng chồng
+                    fired[ev["id"]] = {"skipped": f"lượt #{busy} trước đó chưa xong"}
                     changed = True
                     continue
                 run = self.fire(task, schedule, now, reason=f"mốc {ev['time']} – {ev.get('label', ev['id'])}",

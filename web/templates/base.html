@@ -4,6 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}PPC Web{% endblock %}</title>
+  <script>
+    /* đặt sáng / tối trước khi vẽ trang (app.js đặt lại đúng giá trị này) -> không nháy màu khi tải trang */
+    (function () {
+      var t = "";
+      try { t = localStorage.getItem("ppc-web-theme") || ""; } catch (e) { t = ""; }
+      if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-csrf="{{ user.csrf_token if user else '' }}" data-is-admin="{{ 'true' if user and user.is_admin else 'false' }}"
@@ -37,7 +46,7 @@
     <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
       <a class="sidebar-brand" href="/" title="Mở trang Tổng quan để xem lượt chạy và task của bạn.">
         <span class="brand-mark"><svg class="icon"><use href="#icon-overview"></use></svg></span>
-        <span>PPC Web</span>
+        <span class="brand-text"><span>PPC Web</span><small>Phòng 1 · HTKH</small></span>
       </a>
       <nav class="sidebar-nav">
         <a class="nav-item {% if request.url.path == '/' %}is-active{% endif %}" href="/" title="Mở Tổng quan để xem số liệu và các lượt của bạn.">
@@ -50,14 +59,16 @@
             {% for category in nav_tasks %}
             {% set has_active = category.tasks | selectattr('id', 'equalto', request.url.path.split('/')[-1] if request.url.path.startswith('/tasks/') else '') | list | length > 0 %}
             {% set running = category.tasks | selectattr('status', 'in', ['running', 'paused', 'waiting_input', 'queued']) | list | length %}
-            <details class="nav-category" data-nav-category="{{ category.name }}" {% if has_active %}open data-has-active{% endif %}>
+{% set cat_class = {'Chứng thư số': 'cat-cert', 'Báo cáo': 'cat-report', 'CCS': 'cat-ccs', 'Chấm log': 'cat-audio', 'Lịch trực': 'cat-calendar', 'Vala': 'cat-chat'}.get(category.name, 'cat-other') %}
+            <details class="nav-category {{ cat_class }}" data-nav-category="{{ category.name }}" {% if has_active %}open data-has-active{% endif %}>
               <summary title="Bấm để mở / thu gọn nhóm {{ category.name }}. Ví dụ: mở 'Báo cáo' để thấy Báo cáo ngày, Thống kê lỗi…">
-                <svg class="icon nav-category-icon"><use href="{% if category.name == 'Chứng thư số' %}#icon-certificate{% elif category.name == 'Báo cáo' %}#icon-report{% elif category.name == 'CCS' %}#icon-ccs{% elif category.name == 'Chấm log' %}#icon-audio{% elif category.name == 'Lịch trực' %}#icon-calendar{% else %}#icon-chat{% endif %}"></use></svg>
+                <span class="nav-category-chip"><svg class="icon nav-category-icon"><use href="{% if category.name == 'Chứng thư số' %}#icon-certificate{% elif category.name == 'Báo cáo' %}#icon-report{% elif category.name == 'CCS' %}#icon-ccs{% elif category.name == 'Chấm log' %}#icon-audio{% elif category.name == 'Lịch trực' %}#icon-calendar{% else %}#icon-chat{% endif %}"></use></svg></span>
                 <span class="nav-category-name">{{ category.name }}</span>
                 {% if running %}<span class="nav-category-running" title="{{ running }} task trong nhóm này đang có lượt chạy / chờ của bạn">{{ running }}</span>{% endif %}
                 <span class="nav-category-count" title="Số task trong nhóm">{{ category.tasks | length }}</span>
                 <svg class="icon nav-category-chevron"><use href="#icon-chevron"></use></svg>
               </summary>
+              <div class="nav-category-body">
               {% for task in category.tasks %}
               <a class="nav-task {% if request.url.path == '/tasks/' ~ task.id %}is-active{% endif %}" href="/tasks/{{ task.id }}" title="{{ task.name }}{% if not task.available %} — {% if task.phase == 1 %}Sắp có{% else %}Đợt {{ task.phase }}{% endif %}{% else %} — Mở trang task để chạy hoặc xem lịch sử của bạn{% endif %}">
                 <svg class="icon"><use href="{% if category.name == 'Chứng thư số' %}#icon-certificate{% elif category.name == 'Báo cáo' %}#icon-report{% elif category.name == 'CCS' %}#icon-ccs{% elif category.name == 'Chấm log' %}#icon-audio{% elif category.name == 'Lịch trực' %}#icon-calendar{% else %}#icon-chat{% endif %}"></use></svg>
@@ -69,6 +80,7 @@
                 {% endif %}
               </a>
               {% endfor %}
+              </div>
             </details>
             {% endfor %}
           </div>
@@ -156,6 +168,7 @@
   <script src="/static/task7_editor.js" defer></script>
   <script src="/static/tldu_editor.js" defer></script>
   <script src="/static/vala_relay_log.js" defer></script>
+  <script src="/static/gan_thu_summary.js" defer></script>
   <script src="/static/roster.js" defer></script>
   <script src="/static/schedule.js" defer></script>
   <script src="/static/duty_today.js" defer></script>

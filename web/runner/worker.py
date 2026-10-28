@@ -53,8 +53,19 @@ def _parse_params(task, raw_params):
     return parsed
 
 
+# Dòng kết quả "=> ..." (vd. từng thư của task Gán thư) không có ký hiệu [+]/[!]/[-] -> tính theo nhãn kết quả
+_LOG_RESULT_RE = (
+    ("error", re.compile(r"^\s*=>\s*LỖI")),
+    ("success", re.compile(r"^\s*=>\s*(?:Đã gán|Tạo HS mới)")),
+    ("warning", re.compile(r"^\s*=>\s*(?:Không tìm được|Không phân định được|Điểm thấp)")),
+)
+
+
 def _severity(message):
     text = str(message)
+    for level, pattern in _LOG_RESULT_RE:
+        if pattern.match(text):
+            return level
     if _LOG_ERROR_RE.search(text):
         return "error"
     if _LOG_WARN_RE.search(text):
@@ -251,6 +262,7 @@ def run_worker(
                 "problems": max(0, int(result.problems)),
                 "files": [_sanitize_log(Path(name).name, secret_values.values())[:255] for name in result.files],
                 "followups": [item for item in (result.followups or []) if isinstance(item, dict)][:5],
+                "discard": bool(getattr(result, "discard", False)),
             }
         )
         message_queue.put({"type": "finished", "status": "stopped" if stop_event.is_set() else "completed"})
