@@ -141,3 +141,11 @@ Ví dụ khách gửi thư A rồi thư B, sinh ra ICD-A và ICD-B. Tool mở IC
 
 - **Không chạy thật cả 2 bản cùng lúc** trên cùng hàng đợi 126: hai bản sẽ tranh nhau xử lý một hồ sơ. Chạy thử bản web thì không sao vì chỉ đọc.
 - Nếu bản web và bản desktop dùng **cùng tài khoản CCS** cùng lúc, CCS có thể đá phiên đăng nhập của nhau. Khi chạy thử song song, nên cho bản web dùng tài khoản khác, hoặc kiểm tra xem CCS có cho đăng nhập 2 nơi không.
+
+## 11. Quyết định của anh HuyLV (30/10/2026)
+
+- **KH chưa xác minh SĐT** (CCS chặn Ghi lại): tool bấm "Xác minh giữ SĐT" cho **tất cả** các số trong khung "Xác minh Thông tin Số điện thoại di động" rồi Ghi lại lần nữa. Vẫn bị chặn thì chuyển NV (có ảnh chụp lúc CCS từ chối).
+- **Người giữ ICD cũ không có trong danh sách chọn người xử lý** (vd tài khoản CA-12T): giữ như hiện tại, **chuyển NV**.
+- **KH gửi nhiều thư gia hạn (nhiều hồ sơ) khi đã có ICD cũ**: **mỗi thư một ICD liên kết**, NV tự gộp (không gộp tự động).
+- ICD khác gắn **đúng thư đã xử lý** (cùng 1 thư, 2 ICD): đóng trùng bằng KXL, không tạo ICD liên kết lần nữa.
+- Phiên CCS hết hạn sau ~35–45 phút: tool đăng nhập lại mỗi 30 phút; không mở được trang hàng đợi thì báo lỗi, không coi là hàng đợi trống.
