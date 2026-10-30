@@ -124,6 +124,7 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
             want, blocked = p1(day_accs), []
             nghe = uniq(nghe + day_accs)
             roles = {r for e in here for x, r in e["roles"].items() if x == day_accs[0]}
+            why = "chỉ 1 người trực"
             rule = (f"Chỉ 1 người đang trực ({day_accs[0]}) → vừa Nghe vừa nhận Work 59"
                     + (f" (dù được phân {', '.join(role_name.get(r, r) for r in sorted(roles))})" if "nghe" not in roles else ""))
         elif goi:
@@ -131,10 +132,12 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
             want, blocked = [], goi if p1(nghe) else []
             close = [a for a in sorted(opened)]
             close = [next((x for x in all_accs if x.lower() == a), a) for a in close]
+            why = f"có người Gọi đi: {', '.join(goi)}"
             rule = (f"Có người được phân Gọi đi đang trực ({', '.join(goi)}) → nhóm Nghe KHÔNG nhận Work 59"
                     + (f"; ngắt người đang mở: {', '.join(close)}" if close else ""))
         else:
             want, blocked = p1(nghe), []
+            why = "không ai Gọi đi"
             rule = (f"Không ai được phân Gọi đi → mở Work 59 cho cả nhóm Nghe Phòng 1 đang trực: "
                     f"{', '.join(want) or 'không có'}")
         if not lone and lone_added:
@@ -178,7 +181,7 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
             "label": label, "start": _hm(t), "when": when, "legacy": legacy,
             "shifts": [e["shift"]["id"] for e in starting], "people": accs, "nghe": nghe, "not_nghe_p1": not_nghe,
             "w59": new, "w59_close": close, "goi_pm": blocked if not new else [], "add_only": not starting, "lone": lone,
-            "pm_rows": pm_rows, "hol": hol, "present": present, "rule": rule, "back": back}
+            "pm_rows": pm_rows, "hol": hol, "present": present, "rule": rule, "why": why, "back": back}
     return out
 
 

@@ -134,7 +134,7 @@ Bấm để mở tab Cấu hình của task này (Ctrl + bấm = mở tab mới)
     ["groups:goi", "Gọi", "Việc làm được: Gọi đi. Dùng cho: Xếp lịch, Số liệu Thứ 7 (NV Gọi)."],
     ["groups:mail", "Mail", "Việc làm được: Mail. Dùng cho: Xếp lịch (người làm chính Mail không tính NV Nghe / Gọi)."],
     ["groups:chat", "Chat", "Việc làm được: Chat. Dùng cho: Xếp lịch."],
-    ["work59", "Work 59", "Có trong danh sách acc Work 59. Dùng cho: Work 59 (chọn nguồn / đích), Báo cáo đầu ngày (đếm tồn), Số liệu Thứ 7. Acc trực đêm / ca ngày chọn ở tab Work 59."],
+    ["work59", "Work 59", "Có trong danh sách acc Work 59. Dùng cho: Work 59 (chọn nguồn / đích), Báo cáo đầu ngày (đếm tồn), Số liệu Thứ 7. Acc ngắt buổi sáng / ca ngày chọn ở tab Work 59."],
     ["hau_kiem", "Hậu kiểm", "Có trong danh sách NV hậu kiểm. Dùng cho: Hậu kiểm ICD (mỗi lần bốc ngẫu nhiên 6 người)."],
   ];
   const staffFilter = {q: "", dept: "", status: "working"};
@@ -345,10 +345,10 @@ Bấm để mở tab Cấu hình của task này (Ctrl + bấm = mở tab mới)
 
     const hand = card("daily_night_accs");
     const handPick = el("div", "cc-pickers");
-    const night = {name: "Acc TRỰC ĐÊM", list: () => state.daily_night_accs};
+    const night = {name: "Acc ngắt buổi sáng", list: () => state.daily_night_accs};
     const day = {name: "Acc CA NGÀY", list: () => state.daily_day_accs};
     handPick.append(
-      accPicker("1. Acc TRỰC ĐÊM (ngắt về 0%)", itemById("daily_night_accs").tooltip, night.list, () => [day], (acc, on) => {
+      accPicker("1. Acc ngắt Work 59 buổi sáng (về 0%)", itemById("daily_night_accs").tooltip, night.list, () => [day], (acc, on) => {
         state.daily_night_accs = toggle(state.daily_night_accs, acc, on);
         if (on) state.daily_day_accs = toggle(state.daily_day_accs, acc, false);
       }),

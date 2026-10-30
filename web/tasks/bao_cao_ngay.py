@@ -1,7 +1,7 @@
 """Web adapter cho Task 2 – Báo cáo số liệu HTKH đầu ngày (task_bao_cao_ngay.run_bao_cao_ngay).
 
 Tham số giống thẻ 2 của tool desktop: Ngày (mặc định hôm qua), Bàn giao Work 59, Gửi Vala (tới ai), Trực tối.
-Acc trực đêm / ca ngày + người nhận Vala ở tab Cấu hình (giống '⚙ Cài đặt acc' của desktop).
+Acc ngắt buổi sáng / ca ngày + người nhận Vala ở tab Cấu hình (giống '⚙ Cài đặt acc' của desktop).
 OTP Vala hỏi trên web của người chạy; dùng tài khoản Bkav của người chạy.
 """
 
@@ -39,10 +39,10 @@ def _run(ctx):
             weekend_w59 = []
         if weekend_w59:
             ctx.log(f"[Bàn giao 59] Acc được mở Work 59 cuối tuần / ca tối (Tự động cấu hình trực): {', '.join(weekend_w59)} "
-                    "-> ngắt 0% + chia hồ sơ cùng acc trực đêm.")
+                    "-> ngắt 0% + chia hồ sơ cùng các acc ngắt buổi sáng.")
             night = night + weekend_w59
     if handover and (not night or not day):
-        raise ValueError("Chưa chọn acc trực đêm / acc ca ngày ở tab Cấu hình → Work 59, hoặc bỏ tick 'Bàn giao Work 59'.")
+        raise ValueError("Chưa chọn acc ngắt buổi sáng / acc ca ngày ở tab Cấu hình → Work 59, hoặc bỏ tick 'Bàn giao Work 59'.")
     mysql_cfg = None
     mysql_password = load_secret("mysql_pass")
     if mysql_password:
@@ -99,7 +99,7 @@ TASK = TaskSpec(
     params=(
         Param("report_date", "Ngày báo cáo", "date", "yesterday", "Mặc định là hôm qua. Ví dụ: chạy sáng 20/10 thì báo cáo ngày 19/10."),
         Param("handover", "Bàn giao Work 59", "bool", True,
-              "Ngắt 59 các acc trực đêm về 0% rồi chia hồ sơ còn lại cho acc ca ngày (acc chọn ở tab Cấu hình → Work 59)."),
+              "Ngắt 59 các acc ở mục 'Acc ngắt Work 59 buổi sáng' về 0% rồi chia hồ sơ còn lại cho acc ca ngày (acc chọn ở tab Cấu hình → Work 59)."),
         *vala_params("Gửi nội dung báo cáo qua Vala (lần đầu web sẽ hỏi mã OTP gửi về điện thoại của bạn)."),
         Param("sql_ca3", "Trực tối (sau 21h)", "bool", False,
               "Tỷ lệ đáp ứng tính bằng SQL tới 23:59 thay vì giờ thường. Không cần tick: tool tự đọc lịch trực CCS; chỉ tick để ép khi CCS không đọc được."),
@@ -109,7 +109,7 @@ TASK = TaskSpec(
     config_schema=(
         vala_config_field("daily_vala_recipients"),
     ),
-    config_ui="",           # acc trực đêm / ca ngày: tab Cấu hình → Work 59
+    config_ui="",           # acc ngắt buổi sáng / ca ngày: tab Cấu hình → Work 59
     schedule=ScheduleSpec(
         default_days=(0, 1, 2, 3, 4, 5), default_time="08:00",
         fixed_params={"report_date": "yesterday"}, dedupe_params=("report_date",),

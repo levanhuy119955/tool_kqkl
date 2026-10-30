@@ -31,11 +31,11 @@ OVERVIEW = {
                     (None, "CCS – lịch trực được nhập lên")],
     },
     "bao_cao_ngay": {
-        "what": "Báo cáo số liệu HTKH đầu ngày: bàn giao Work 59 (ngắt acc trực đêm, chia hồ sơ cho ca ngày), tồn việc 21h30, "
+        "what": "Báo cáo số liệu HTKH đầu ngày: bàn giao Work 59 (ngắt các acc ngắt buổi sáng, chia hồ sơ cho ca ngày), tồn việc 21h30, "
                 "tỷ lệ đáp ứng hôm qua, NV nghỉ → gửi nhóm Vala.",
         "run": "⏰ Thứ 2 – Thứ 7 lúc 08:00 (báo cáo cho ngày hôm qua). Chạy tay được cho ngày bất kỳ đã qua.",
-        "inputs": [("cc:work59", "Work 59 – acc trực đêm, acc ca ngày"),
-                   ("task:chuyen_viec_59", "Work 59 buổi tối – acc trực đêm đã được mở nhận việc"),
+        "inputs": [("cc:work59", "Work 59 – acc ngắt buổi sáng, acc ca ngày"),
+                   ("task:chuyen_viec_59", "Work 59 buổi tối – acc đã được mở nhận việc"),
                    ("task:cau_hinh_truc", "Tự động cấu hình trực – acc mở Work 59 cuối tuần (sáng Thứ 2)"),
                    ("cc:le", "Ngưỡng tỷ lệ đáp ứng, ngày lễ, giờ SQL")],
         "outputs": [("task:kiem_tra_tldu", "Kiểm tra tỷ lệ đáp ứng thấp – tự gọi khi tỷ lệ hôm qua dưới ngưỡng"),

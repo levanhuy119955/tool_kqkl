@@ -141,12 +141,12 @@
         paragraphs: [
           "Dữ liệu NHIỀU task cùng dùng chỉ lưu 1 chỗ nên không bao giờ lệch: hiện ở cuối tab Cấu hình của MỖI task dùng nó (phần '🔗 Dùng chung với task khác'). Sửa ở task nào cũng được – các task còn lại lấy giá trị mới từ lượt chạy tiếp theo. Mỗi nhóm (Phòng 1, Kinh doanh...) có 1 bộ riêng.",
           "Mỗi mục có dòng '🔗 Dùng chung với:' (bấm tên task để mở task đó) và ⓘ: di chuột vào để xem dùng cho task nào, để làm gì, liên kết với task nào.",
-          "Tab Nhân sự: 1 bảng người dùng chung (acc, SML, phòng, việc làm được, Work 59, hậu kiểm, nghỉ dài ngày). Tab Ngày lễ & mục tiêu: ngày lễ, ngưỡng tỷ lệ đạt (dưới ngưỡng → tự gọi Kiểm tra tỷ lệ đáp ứng), cao điểm hóa đơn, giờ SQL theo loại ngày. Tab Work 59: danh sách acc, acc trực đêm / ca ngày (bàn giao sáng), phân chia buổi tối. Tab Chứng thư số: .p12 đăng nhập EJBCA + mật khẩu (lưu mã hóa). Tab Tổng đài: server, tài khoản, hàng đợi 6801 / 6803, cấu hình bình thường để trả lại. Liên kết giữa các task + trạng thái tự động cấu hình trực: task Tự động cấu hình trực → tab 📅 Hôm nay & sắp tới.",
+          "Tab Nhân sự: 1 bảng người dùng chung (acc, SML, phòng, việc làm được, Work 59, hậu kiểm, nghỉ dài ngày). Tab Ngày lễ & mục tiêu: ngày lễ, ngưỡng tỷ lệ đạt (dưới ngưỡng → tự gọi Kiểm tra tỷ lệ đáp ứng), cao điểm hóa đơn, giờ SQL theo loại ngày. Tab Work 59: danh sách acc, acc ngắt buổi sáng / ca ngày (bàn giao sáng), phân chia buổi tối. Tab Chứng thư số: .p12 đăng nhập EJBCA + mật khẩu (lưu mã hóa). Tab Tổng đài: server, tài khoản, hàng đợi 6801 / 6803, cấu hình bình thường để trả lại. Liên kết giữa các task + trạng thái tự động cấu hình trực: task Tự động cấu hình trực → tab 📅 Hôm nay & sắp tới.",
           "Quyền sửa: ai có quyền 'Sửa cấu hình' của task đó (quản trị cấp ở trang Quản trị). Không có quyền thì chỉ xem. Danh sách 'ai nghe hàng đợi' của Kiểm tra tỷ lệ và 'SML nghe ngày thường' của Tự động cấu hình trực là 2 danh sách RIÊNG của từng task (không dùng chung)."
         ],
         examples: [
           ["Thêm ngày nghỉ Tết năm sau", "Tab Ngày lễ & mục tiêu → thêm các dòng dd/mm/yyyy → 💾 Lưu (Ctrl+S)"],
-          ["Đổi acc trực đêm", "Tab Work 59 → ô 1. Acc TRỰC ĐÊM tick acc mới → Lưu (Báo cáo đầu ngày sáng mai ngắt acc này)"],
+          ["Thêm acc cần ngắt 59 buổi sáng", "Tab Work 59 → ô 1. Acc ngắt Work 59 buổi sáng tick acc → Lưu (Báo cáo đầu ngày sáng mai ngắt acc này)"],
           ["Chứng thư EJBCA hết hạn", "Tab Chứng thư số → chọn file .p12 mới + mật khẩu → Lưu"]
         ]
       },
@@ -168,8 +168,8 @@
       "task.bao_cao_ngay": {
         title: "Báo cáo số liệu HTKH đầu ngày",
         paragraphs: [
-          "Bàn giao Work 59 (ngắt acc trực đêm về 0%, chia hồ sơ còn lại cho acc ca ngày), tồn việc 21h30 work 59 / 439, tỷ lệ đáp ứng (RPS + đối chiếu SQL), NV nghỉ (sheet nhân sự) → soạn báo cáo và gửi Vala.",
-          "Acc trực đêm / ca ngày đặt ở tab Cấu hình → Work 59; người nhận Vala ở tab Cấu hình. Gửi Vala dùng tài khoản của bạn; lần đầu (hoặc khi phiên SSO hết hạn) hỏi OTP ở 🔔. Nội dung báo cáo lưu ra file .txt ở lượt chạy."
+          "Bàn giao Work 59 (ngắt các acc ngắt buổi sáng về 0%, chia hồ sơ còn lại cho acc ca ngày), tồn việc 21h30 work 59 / 439, tỷ lệ đáp ứng (RPS + đối chiếu SQL), NV nghỉ (sheet nhân sự) → soạn báo cáo và gửi Vala.",
+          "Acc ngắt buổi sáng / ca ngày đặt ở tab Cấu hình → Work 59; người nhận Vala ở tab Cấu hình. Gửi Vala dùng tài khoản của bạn; lần đầu (hoặc khi phiên SSO hết hạn) hỏi OTP ở 🔔. Nội dung báo cáo lưu ra file .txt ở lượt chạy."
         ],
         examples: [
           ["Chỉ muốn xem số, không bàn giao", "Bỏ tick 'Bàn giao Work 59'"],

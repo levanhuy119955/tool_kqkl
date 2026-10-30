@@ -119,7 +119,7 @@ def handover_work59(page, frame, night_accs, day_accs, log_callback, stop_event,
     problems = []
     day_accs = [a for a in day_accs if not any(a.lower() == n.lower() for n in night_accs)]
     if not night_accs or not day_accs:
-        return ["Chưa cấu hình acc trực đêm / acc ca ngày cho bàn giao Work 59 (tab Cấu hình → Work 59)."]
+        return ["Chưa cấu hình acc ngắt buổi sáng / acc ca ngày cho bàn giao Work 59 (tab Cấu hình → Work 59)."]
 
     log_callback(f"[Bàn giao 59] Ngắt nhận việc (0%) cho acc trực: {', '.join(night_accs)}")
     try:

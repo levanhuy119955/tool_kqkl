@@ -724,7 +724,8 @@ class Scheduler:
             dup = self._duplicate(task, schedule, now)
             if dup:
                 note = (f"{now:%d/%m %H:%M}: bỏ qua - đã có lượt #{dup['id']} ({dup['acc']}) chạy xong cho cùng dữ liệu.")
-                self._note(schedule, note, last_fire_key=key)
+                # retry_done = hết lượt chạy lại: không thì lần "chạy lại sau lỗi" kế tiếp lại gặp trùng -> 🔔 mỗi 30 giây
+                self._note(schedule, note, last_fire_key=key, retry_done=schedule["retry_count"])
                 self._notify_owner(schedule, task, f"⏰ {task.name}: không chạy vì đã có người chạy", note)
                 return None
         with db.connect() as conn:

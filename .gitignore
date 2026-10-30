@@ -15,3 +15,6 @@ Pass.txt
 *.db
 *.sqlite
 .env
+
+# Mail AI: dữ liệu chạy cục bộ (cache nội dung thư, log, trạng thái) - không đưa lên git
+mail_ai/_data/

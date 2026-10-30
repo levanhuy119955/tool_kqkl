@@ -1,0 +1,430 @@
+/* Task "Xử lý mail tự động (AI)" – tab Cấu hình: sửa Nhãn phân loại (kèm ICD liên kết của từng nhãn) bằng bảng thay cho ô JSON.
+   app.js gọi window.ppcConfigEditors[key](giá trị, onChange, {disabled}) cho ô cấu hình kiểu json có key tương ứng;
+   onChange nhận lại đúng cấu trúc JSON cũ (giữ nguyên các khóa khác) nên phía máy chủ / task không đổi gì. */
+(() => {
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  };
+  const button = (text, className, tip, onClick) => {
+    const node = el("button", className || "button-secondary small-button", text);
+    node.type = "button";
+    if (tip) node.title = tip;
+    node.addEventListener("click", onClick);
+    return node;
+  };
+  const clone = (value) => JSON.parse(JSON.stringify(value ?? null));
+  const field = (labelText, control, tip) => {
+    const wrap = el("label", "mai-field");
+    wrap.append(el("span", "mai-field-label", labelText), control);
+    if (tip) wrap.title = tip;
+    return wrap;
+  };
+  const textInput = (value, onInput, options = {}) => {
+    const input = el("input");
+    input.type = options.type || "text";
+    input.value = value ?? "";
+    if (options.placeholder) input.placeholder = options.placeholder;
+    input.addEventListener("input", () => onInput(input.value));
+    return input;
+  };
+  // Ô nhập nhiều giá trị dạng thẻ: gõ rồi Enter (hoặc dấu phẩy) để thêm, bấm × để bỏ
+  const chips = (items, onChange, options = {}) => {
+    const box = el("div", "mai-chips");
+    const list = [...(items || [])];
+    const input = el("input");
+    input.placeholder = options.placeholder || "Gõ rồi Enter";
+    if (options.datalist) input.setAttribute("list", options.datalist);
+    const render = () => {
+      box.querySelectorAll(".mai-chip").forEach((chip) => chip.remove());
+      list.forEach((item, index) => {
+        const chip = el("span", `mai-chip${options.known && !options.known().includes(item) ? " is-unknown" : ""}`, item);
+        if (options.known && !options.known().includes(item)) chip.title = "Không có nhãn này trong danh sách Nhãn phân loại";
+        chip.append(button("×", "mai-chip-remove", `Bỏ "${item}"`, () => { list.splice(index, 1); render(); onChange([...list]); }));
+        box.insertBefore(chip, input);
+      });
+    };
+    const commit = () => {
+      const parts = input.value.split(",").map((part) => part.trim()).filter(Boolean);
+      let added = false;
+      parts.forEach((part) => {
+        if (options.digits && !/^\d+$/.test(part)) return;
+        if (!list.some((item) => item.toLowerCase() === part.toLowerCase())) { list.push(part); added = true; }
+      });
+      input.value = "";
+      if (added) { render(); onChange([...list]); }
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === ",") { event.preventDefault(); commit(); }
+      if (event.key === "Backspace" && !input.value && list.length) { list.pop(); render(); onChange([...list]); }
+    });
+    input.addEventListener("blur", commit);
+    box.addEventListener("click", (event) => { if (event.target === box) input.focus(); });
+    box.append(input);
+    render();
+    return box;
+  };
+
+  // danh sách nhãn hiện tại (kể cả đang sửa dở) cho ô chọn trạng thái đóng
+  let currentCategories = [];
+  // trạng thái đóng hồ sơ khác trên CCS (không phải nhãn AI), vd DXLMua – lấy từ khóa phụ của danh sách nhãn
+  let extraStatuses = {};
+  // Quy tắc ICD liên kết (ô cấu hình riêng mai_link_rules) nhưng sửa ngay trong từng nhãn: bộ sửa ô đó gắn vào đây
+  const shared = {link: null, rerender: null};
+  // ô nhãn / ICD liên kết dùng hết chiều ngang (bỏ cột tiêu đề bên trái) – gọi sau khi app.js gắn vào trang
+  const widen = (root, tries = 60) => requestAnimationFrame(() => {
+    const wrapper = root.closest(".config-field");
+    if (wrapper) wrapper.classList.add("mai-wide");
+    else if (tries > 0) widen(root, tries - 1);
+  });
+  const announce = () => document.dispatchEvent(new CustomEvent("mai-categories-changed"));
+  const statusOptions = (select, selected) => {
+    select.replaceChildren();
+    const codes = [...currentCategories.map((item) => item.code), ...Object.keys(extraStatuses)].filter(Boolean);
+    if (selected && !codes.includes(selected)) select.add(new Option(`${selected} (chưa có trong danh sách)`, selected));
+    const labels = el("optgroup");
+    labels.label = "Nhãn phân loại";
+    currentCategories.forEach((item) => { if (item.code) labels.append(new Option(`${item.code} – ${item.name || ""}`, item.code)); });
+    const others = el("optgroup");
+    others.label = "Trạng thái xử lý khác";
+    Object.entries(extraStatuses).forEach(([code, id]) => others.append(new Option(`${code} (mã ${id})`, code)));
+    select.append(labels);
+    if (others.children.length) select.append(others);
+    select.value = selected || "";
+  };
+  const example = (text) => el("small", "mai-example", text);
+
+  // Phần "Nối vào ICD cũ" trong chi tiết 1 nhãn
+  const linkSection = (item, onToggle) => {
+    const box = el("div", "mai-link");
+    const link = shared.link;
+    if (!link) {
+      box.append(el("p", "mai-note", "ICD liên kết: chưa tải được quy tắc."));
+      return box;
+    }
+    const rule = link.data.labels[item.code];
+    const on = el("input");
+    on.type = "checkbox";
+    on.checked = Boolean(rule?.enabled);
+    on.disabled = !item.code;
+    const head = el("label", "mai-check mai-link-head");
+    head.append(on, el("strong", "", " 🔗 Nối vào ICD cũ đang mở của khách (ICD liên kết)"));
+    head.title = "Khách đã có ICD đang mở về cùng việc → không tạo hồ sơ mới mà tạo ICD liên kết giao cho đúng NV đang giữ ICD cũ, "
+      + "rồi đóng hồ sơ của mail.";
+    box.classList.toggle("is-on", Boolean(rule?.enabled));
+    box.append(head);
+    on.addEventListener("change", () => {
+      if (!item.code) return;
+      if (link.data.labels[item.code]) link.data.labels[item.code].enabled = on.checked;
+      else link.data.labels[item.code] = {enabled: on.checked, keywords: [], work_ids: [], link_work_id: "136", close_status: "DXLMua"};
+      link.emit();
+      onToggle();
+    });
+    if (!rule?.enabled) return box;
+    const close = el("select");
+    statusOptions(close, rule.close_status);
+    close.addEventListener("change", () => { rule.close_status = close.value; link.emit(); });
+    const grid = el("div", "mai-grid");
+    grid.append(
+      field("ICD cũ thuộc Work", chips(rule.work_ids || [], (list) => { rule.work_ids = list; link.emit(); },
+        {placeholder: "số Work, Enter", digits: true}), "Chỉ nhận ICD cũ thuộc các Work này. Để trống = mọi Work."),
+      field("Work giao cho NV đang giữ ICD cũ", textInput(rule.link_work_id ?? "", (val) => { rule.link_work_id = val.trim(); link.emit(); },
+        {placeholder: "vd 136"}), "Tool tạo ICD mới thuộc Work này (chứa nội dung mail) và giao cho đúng NV đang giữ ICD cũ."),
+      field("Đóng hồ sơ của mail bằng", close),
+    );
+    const noKeyword = el("p", "mai-warn");
+    const checkKeywords = () => { noKeyword.textContent = (rule.keywords || []).length ? "" : "⚠ Chưa có từ khóa nào → quy tắc chưa có tác dụng."; };
+    checkKeywords();
+    box.append(
+      field("Mô tả ICD cũ có 1 trong các chữ", chips(rule.keywords || [], (list) => { rule.keywords = list; link.emit(); checkKeywords(); },
+        {placeholder: "vd chữ ký số, Enter"})),
+      noKeyword,
+      grid,
+      example(`Vd: khách đang có ICD Work ${(rule.work_ids || [])[0] || "64"} mô tả có "${(rule.keywords || [])[0] || "cks"}" do NV Lan giữ, `
+        + `gửi thêm mail nhãn ${item.code} → tạo ICD mới Work ${rule.link_work_id || "136"} giao NV Lan, đóng hồ sơ mail bằng `
+        + `${rule.close_status || "DXLMua"}.`),
+    );
+    return box;
+  };
+
+  // ---------------- Nhãn phân loại: mỗi nhãn 1 thẻ, kèm ICD liên kết của nhãn đó ----------------
+  const categoriesEditor = (value, onChange, options = {}) => {
+    const data = clone(value && typeof value === "object" ? value : {}) || {};
+    const items = Array.isArray(data.categories) ? data.categories : [];
+    data.categories = items;
+    currentCategories = items;
+    const extra = data._unmapped_incident_status_ids_found_in_ccs;
+    extraStatuses = Object.fromEntries(Object.entries(extra && typeof extra === "object" ? extra : {}).filter(([code]) => !code.startsWith("_")));
+    const emit = () => { currentCategories = items; announce(); onChange(clone(data)); };
+    const linkOn = (code) => Boolean(shared.link?.data.labels[code]?.enabled);
+
+    const root = el("fieldset", "mai-editor");
+    root.disabled = Boolean(options.disabled);
+    const bar = el("div", "mai-toolbar");
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = "Tìm theo mã, tên, mô tả…";
+    const filter = el("select");
+    [["all", "Tất cả nhãn"], ["link", "Đang bật ICD liên kết"], ["problem", "Có cảnh báo ⚠"]]
+      .forEach(([val, text]) => filter.add(new Option(text, val)));
+    const count = el("span", "mai-count");
+    bar.append(search, filter, count, button("＋ Thêm nhãn", "button-secondary small-button", "Thêm 1 nhãn phân loại mới", () => {
+      items.unshift({code: "", name: "", definition: "", action: "", work_id: "", incident_status_id: null, closes_ticket: false});
+      search.value = "";
+      filter.value = "all";
+      render();
+      emit();
+      cards.querySelector(".mai-card input")?.focus();
+    }));
+    const cards = el("div", "mai-cards");
+    root.append(bar, cards);
+
+    const problems = (item) => {
+      const out = [];
+      if (!String(item.code || "").trim()) out.push("thiếu mã nhãn");
+      else if (items.filter((other) => other.code === item.code).length > 1) out.push("trùng mã nhãn");
+      if (!item.special && !Number.isInteger(item.incident_status_id)) out.push("thiếu mã trạng thái xử lý");
+      return out;
+    };
+
+    const card = (item) => {
+      const box = el("section", "mai-card");
+      const head = el("div", "mai-card-head");
+      const title = el("strong", "", item.code || "(chưa đặt mã)");
+      const sub = el("span", "mai-muted", item.name || "");
+      const badges = el("span", "mai-badges");
+      const warn = el("p", "mai-warn");
+      const refreshHead = () => {
+        title.textContent = item.code || "(chưa đặt mã)";
+        sub.textContent = item.name || "";
+        badges.replaceChildren();
+        if (item.closes_ticket) badges.append(el("span", "mai-badge is-close", "Đóng HS"));
+        if (linkOn(item.code)) badges.append(el("span", "mai-badge is-link", "🔗 ICD liên kết"));
+        if (item.special) badges.append(el("span", "mai-badge", "tra cứu"));
+        const issue = problems(item);
+        warn.textContent = issue.length ? `⚠ ${issue.join(", ")}` : "";
+        box.classList.toggle("has-problem", issue.length > 0);
+      };
+      const update = (key, val) => { item[key] = val; emit(); refreshHead(); };
+      head.append(title, sub, badges, button("Xóa", "button-secondary small-button danger-button", "Xóa nhãn này", () => {
+        if (!window.confirm(`Xóa nhãn ${item.code || "(chưa đặt mã)"}? AI sẽ không còn phân loại vào nhãn này.`)) return;
+        if (shared.link && item.code && shared.link.data.labels[item.code]) { delete shared.link.data.labels[item.code]; shared.link.emit(); }
+        items.splice(items.indexOf(item), 1);
+        render();
+        emit();
+      }));
+
+      const grid = el("div", "mai-grid mai-grid-4");
+      grid.append(
+        field("Mã nhãn", textInput(item.code, (val) => {
+          // đổi mã nhãn thì quy tắc ICD liên kết đi theo
+          const old = item.code, labels = shared.link?.data.labels, next = val.trim();
+          if (labels && old && labels[old] && next && !labels[next]) { labels[next] = labels[old]; delete labels[old]; shared.link.emit(); }
+          update("code", next);
+        }, {placeholder: "vd GHPS"}), "Mã AI trả về, phải trùng nhãn ô Trạng thái xử lý trên CCS."),
+        field("Tên hiển thị", textInput(item.name, (val) => update("name", val))),
+        field("Mã trạng thái xử lý", textInput(item.incident_status_id ?? "", (val) => {
+          update("incident_status_id", /^\d+$/.test(val.trim()) ? Number(val.trim()) : null);
+        }, {placeholder: "vd 346"}), "Số value của ô Trạng thái xử lý trên trang xử lý hồ sơ CCS (chuột phải ô đó → Kiểm tra → value=\"…\")."),
+        field("Work tạo ICD", textInput(item.work_id ?? "", (val) => update("work_id", val.trim()), {placeholder: "vd 119"}),
+          "Work của ICD được tạo cho nhãn này. Để trống nếu nhãn không tạo ICD (vd KXL)."),
+      );
+      const definition = el("textarea");
+      definition.rows = 2;
+      definition.value = item.definition || "";
+      definition.addEventListener("input", () => update("definition", definition.value));
+
+      // phần ít sửa: gom vào "Thêm"
+      const more = el("details", "mai-more");
+      more.append(el("summary", "", "Hướng xử lý, đóng hồ sơ, ghi chú"));
+      const action = el("textarea");
+      action.rows = 2;
+      action.value = item.action || "";
+      action.addEventListener("input", () => update("action", action.value));
+      const closes = el("input");
+      closes.type = "checkbox";
+      closes.checked = Boolean(item.closes_ticket);
+      closes.addEventListener("change", () => update("closes_ticket", closes.checked));
+      const closesLabel = el("label", "mai-check");
+      closesLabel.append(closes, document.createTextNode(" Nhãn này đóng luôn hồ sơ (không tạo ICD chuyển đi)"));
+      const note = el("textarea");
+      note.rows = 1;
+      note.value = item._note || "";
+      note.addEventListener("input", () => update("_note", note.value));
+      more.append(field("Hướng xử lý", action), closesLabel, field("Ghi chú (không gửi cho AI)", note));
+      if (item.special) more.append(el("p", "mai-note", "Nhãn đặc biệt: là bước tra cứu trên CCS, AI không chọn nhãn này."));
+
+      let link = null;
+      const relink = () => { const next = linkSection(item, relink); link.replaceWith(next); link = next; refreshHead(); };
+      link = linkSection(item, relink);
+      box.append(head, warn, grid, field("Mô tả cho AI (khi nào chọn nhãn này)", definition,
+        "AI dựa vào mô tả này để phân loại. Viết rõ dấu hiệu nhận biết."), link, more);
+      refreshHead();
+      return box;
+    };
+
+    const render = () => {
+      cards.replaceChildren();
+      const term = search.value.trim().toLowerCase();
+      let shown = 0;
+      items.forEach((item) => {
+        if (term && !`${item.code} ${item.name} ${item.definition}`.toLowerCase().includes(term)) return;
+        if (filter.value === "link" && !linkOn(item.code)) return;
+        if (filter.value === "problem" && !problems(item).length) return;
+        shown += 1;
+        cards.append(card(item));
+      });
+      if (!shown) cards.append(el("p", "mai-note", "Không có nhãn nào khớp."));
+      count.textContent = shown === items.length ? `${items.length} nhãn` : `${shown}/${items.length} nhãn`;
+    };
+    search.addEventListener("input", render);
+    filter.addEventListener("change", render);
+    // bộ sửa ICD liên kết dựng sau thẻ nhãn -> nó gọi lại hàm này để hiện phần ICD liên kết trong từng thẻ
+    shared.rerender = render;
+    render();
+    widen(root);
+    return root;
+  };
+
+  // ---------------- ICD liên kết: chỉ còn điều kiện chung (quy tắc từng nhãn sửa trong thẻ nhãn) ----------------
+  const linkRulesEditor = (value, onChange, options = {}) => {
+    const data = clone(value && typeof value === "object" ? value : {}) || {};
+    data.labels = data.labels && typeof data.labels === "object" ? data.labels : {};
+    const emit = () => onChange(clone(data));
+    shared.link = {data, emit};
+    const root = el("fieldset", "mai-editor");
+    root.disabled = Boolean(options.disabled);
+
+    const common = el("div", "mai-common");
+    common.append(el("h4", "", "Không nối vào ICD cũ khi…"),
+      el("p", "mai-note", "Áp dụng cho mọi nhãn đang bật 🔗 ICD liên kết (bật / tắt và từ khóa: trong thẻ của từng nhãn ở mục "
+        + "Nhãn phân loại). ICD cũ bị loại thì tool tìm ICD khác; không còn ICD nào thì xử lý mail như bình thường."));
+    const mst = el("input");
+    mst.type = "checkbox";
+    mst.checked = data.mst_guard !== false;
+    mst.addEventListener("change", () => { data.mst_guard = mst.checked; emit(); });
+    const mstLabel = el("label", "mai-check");
+    mstLabel.append(mst, document.createTextNode(" MST trong ICD cũ khác MST trong mail"));
+    common.append(
+      field("Mô tả ICD cũ có chữ", chips(data.exclude_keywords || [], (list) => { data.exclude_keywords = list; emit(); },
+        {placeholder: "vd thu hồi, Enter"})),
+      example("Vd: ICD cũ “Thu hồi CKS do nghỉ hoạt động”, mail mới hỏi mua CKS → việc khác, không nối."),
+      field("ICD cũ đang ở tài khoản bắt đầu bằng", textInput(data.pool_prefix ?? "", (val) => { data.pool_prefix = val.trim(); emit(); },
+        {placeholder: "vd kho_"})),
+      example("Vd: ICD cũ đang ở Kho_HTKH (kho chung, chưa ai nhận) → không có NV để giao, bỏ qua."),
+      mstLabel,
+      example("Vd: ICD cũ ghi MST 0101234567, mail ghi MST 0109876543 → công ty khác, không nối. Một bên không ghi MST thì không chặn."),
+    );
+    root.append(common);
+
+    // quy tắc của nhãn không còn trong danh sách nhãn (vd nhãn đã đổi mã ở chỗ khác) -> cho xóa
+    const orphans = el("div", "mai-note");
+    root.append(orphans);
+    const renderOrphans = () => {
+      orphans.replaceChildren();
+      const codes = new Set(currentCategories.map((item) => item.code));
+      Object.keys(data.labels).filter((code) => !codes.has(code)).forEach((code) => {
+        const line = el("div", "mai-orphan", `⚠ Có quy tắc ICD liên kết cho nhãn ${code} nhưng không có nhãn này trong danh sách. `);
+        line.append(button("Xóa quy tắc", "button-secondary small-button", "", () => { delete data.labels[code]; emit(); renderOrphans(); }));
+        orphans.append(line);
+      });
+    };
+    document.addEventListener("mai-categories-changed", () => { if (root.isConnected) renderOrphans(); });
+    renderOrphans();
+    shared.rerender?.();
+    widen(root);
+    return root;
+  };
+
+  // ---------------- Mẫu tiêu đề thư Bkav (khớp như mail_ai/subject_rules.py) ----------------
+  const fold = (text) => String(text || "").normalize("NFD").replace(/đ/g, "d").replace(/Đ/g, "D")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  const subjectRulesEditor = (value, onChange, options = {}) => {
+    const rules = (Array.isArray(value) ? clone(value) : []).map((r) => ({pattern: r.pattern || "", dept: r.dept || "",
+      labels: Array.isArray(r.labels) ? r.labels : []}));
+    const emit = () => onChange(clone(rules));
+    const root = el("fieldset", "mai-editor");
+    root.disabled = Boolean(options.disabled);
+    const listId = `mai-label-codes-${Math.random().toString(36).slice(2, 8)}`;
+    const datalist = el("datalist");
+    datalist.id = listId;
+    const fillCodes = () => {
+      datalist.replaceChildren(...currentCategories.filter((c) => c.code).map((c) => new Option(c.name || "", c.code)));
+    };
+    fillCodes();
+    const known = () => currentCategories.map((c) => c.code);
+
+    // thử 1 tiêu đề xem khớp mẫu nào
+    const tryBox = el("div", "mai-try");
+    const tryInput = el("input");
+    tryInput.type = "search";
+    tryInput.placeholder = "Dán 1 tiêu đề thư để thử, vd: Re: Thư hỗ trợ kỹ thuật từ Trung tâm Khách hàng Bkav";
+    const tryOut = el("p", "mai-note");
+    const runTry = () => {
+      const subject = fold(tryInput.value);
+      if (!subject) { tryOut.textContent = ""; return; }
+      const hits = rules.filter((r) => fold(r.pattern) && subject.includes(fold(r.pattern)));
+      const best = hits.sort((a, b) => fold(b.pattern).length - fold(a.pattern).length)[0];
+      tryOut.textContent = best
+        ? `→ Khớp mẫu "${best.pattern}" · bộ phận ${best.dept || "?"} · nhãn được chọn: ${best.labels.join(", ") || "chưa xác định (AI tự chọn theo nội dung)"}`
+        : "→ Không khớp mẫu nào: coi là thư khách tự gửi, AI xét cả tiêu đề và nội dung.";
+    };
+    tryInput.addEventListener("input", runTry);
+    tryBox.append(field("Thử tiêu đề", tryInput), tryOut);
+
+    const table = el("div", "mai-rules");
+    const bar = el("div", "mai-toolbar");
+    const count = el("span", "mai-count");
+    bar.append(count, button("＋ Thêm mẫu", "button-secondary small-button", "Thêm 1 mẫu tiêu đề", () => {
+      rules.unshift({pattern: "", dept: "", labels: []});
+      render();
+      emit();
+      table.querySelector("input")?.focus();
+    }));
+    root.append(datalist, el("p", "mai-note", "Khách trả lời thư Bkav → tiêu đề có mẫu của bộ phận gửi. Khớp mẫu: AI chỉ chọn trong "
+      + "nhóm nhãn của mẫu, dựa vào nội dung để chọn sản phẩm; AI chọn nhãn ngoài nhóm → chuyển NV. Nhóm nhãn để trống = "
+      + "chưa xác định (chỉ báo bộ phận cho AI). Nhiều mẫu cùng khớp → lấy mẫu dài nhất. Không phân biệt dấu / hoa thường."),
+    tryBox, bar, table);
+
+    const render = () => {
+      table.replaceChildren();
+      const head = el("div", "mai-rule mai-rule-head");
+      ["Tiêu đề chứa", "Bộ phận gửi", "Nhãn được chọn", ""].forEach((text) => head.append(el("span", "", text)));
+      table.append(head);
+      rules.forEach((rule) => {
+        const row = el("div", "mai-rule");
+        const state = el("span", "mai-badge", "chưa xác định");
+        const refresh = () => { state.hidden = rule.labels.length > 0; };
+        row.append(
+          textInput(rule.pattern, (val) => { rule.pattern = val; emit(); runTry(); }, {placeholder: "vd thư hỗ trợ kỹ thuật"}),
+          textInput(rule.dept, (val) => { rule.dept = val; emit(); runTry(); }, {placeholder: "vd Kỹ thuật"}),
+          chips(rule.labels, (list) => { rule.labels = list; refresh(); emit(); runTry(); },
+            {placeholder: "mã nhãn, Enter", datalist: listId, known}),
+          button("Xóa", "button-secondary small-button danger-button", "Xóa mẫu này", () => {
+            rules.splice(rules.indexOf(rule), 1);
+            render();
+            emit();
+            runTry();
+          }),
+        );
+        row.querySelector(".mai-chips").append(state);
+        refresh();
+        table.append(row);
+      });
+      const unknown = rules.filter((r) => !r.labels.length).length;
+      count.textContent = `${rules.length} mẫu` + (unknown ? ` · ${unknown} chưa xác định nhãn` : "");
+    };
+    document.addEventListener("mai-categories-changed", () => { if (root.isConnected) { fillCodes(); render(); } });
+    render();
+    widen(root);
+    return root;
+  };
+
+  window.ppcConfigEditors = Object.assign(window.ppcConfigEditors || {}, {
+    mai_categories: categoriesEditor,
+    mai_link_rules: linkRulesEditor,
+    mai_subject_rules: subjectRulesEditor,
+  });
+})();

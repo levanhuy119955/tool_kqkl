@@ -48,6 +48,9 @@
   {% if task and task.id == 'gan_thu_chua_xac_dinh' %}
   <a href="/tasks/{{ task_entry.id }}?tab=gtxsum" class="{% if selected_tab == 'gtxsum' %}is-active{% endif %}" title="Tổng kết các thư tool đã xử lý: đã gán, tạo hồ sơ mới, cần NV xử lý tay, lỗi – theo ngày và từng thư. Ghi ngay sau từng thư nên server dừng giữa lượt vẫn có số liệu tới lúc đó.">📊 Tổng kết</a>
   {% endif %}
+  {% if task and task.id == 'xu_ly_mail_ai' %}
+  <a href="/tasks/{{ task_entry.id }}?tab=maisum" class="{% if selected_tab == 'maisum' %}is-active{% endif %}" title="Tổng kết các hồ sơ tool đã xử lý: AI xử lý xong, chuyển NV (theo lý do), lỗi, chạy thử – theo ngày và từng hồ sơ.">📊 Tổng kết</a>
+  {% endif %}
   {% if task and task.id == 'vala_relay' %}
   <a href="/tasks/{{ task_entry.id }}?tab=relaylog" class="{% if selected_tab == 'relaylog' %}is-active{% endif %}" title="Nhật ký các hồ sơ đã chuyển / chỉ like / lỗi và thống kê theo ngày, theo acc nhận việc.">Nhật ký chuyển & Thống kê</a>
   {% endif %}
@@ -244,6 +247,11 @@
 {% include "partials/run_log_panel.html" %}
 {% elif selected_tab == 'gtxsum' %}
 <section class="task-panel t7-history vr-log" data-gtx-summary
+         data-groups='{{ groups | tojson }}'>
+  <div class="empty-state">Đang tải tổng kết…</div>
+</section>
+{% elif selected_tab == 'maisum' %}
+<section class="task-panel t7-history vr-log" data-mail-ai-summary
          data-groups='{{ groups | tojson }}'>
   <div class="empty-state">Đang tải tổng kết…</div>
 </section>

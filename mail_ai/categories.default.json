@@ -1,0 +1,206 @@
+{
+  "categories": [
+    {
+      "code": "CongNoCA",
+      "name": "Công nợ CA",
+      "definition": "Hỏi/thông báo về thanh toán, chuyển tiền, UNC, kiểm tra tiền, xuất hóa đơn cho khoản đã thanh toán.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Công nợ CA",
+      "work_id": "236",
+      "incident_status_id": 3956,
+      "closes_ticket": false
+    },
+    {
+      "code": "GiaMao",
+      "name": "Cảnh báo giả mạo",
+      "definition": "Mail báo cáo/mời gia hạn trước hạn, giả mạo, đe dọa hết hạn (thường là mail lừa đảo giả danh công ty gửi cho khách).",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Cảnh báo giả mạo",
+      "work_id": "400",
+      "incident_status_id": 2453,
+      "closes_ticket": false
+    },
+    {
+      "code": "Mua_eQLHD",
+      "name": "Mua mới eQLHĐ",
+      "definition": "Nhu cầu mua phần mềm quản lý hóa đơn (eQLHĐ), mua hóa đơn đầu vào, xin báo giá eQLHĐ.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Mua mới eQLHĐ",
+      "work_id": "589",
+      "incident_status_id": 8664,
+      "closes_ticket": false
+    },
+    {
+      "code": "GHPS",
+      "name": "Gia hạn CKS phát sinh",
+      "definition": "Nhu cầu gia hạn chữ ký số (CKS), USB/token; gửi kèm CCCD, GPKD, đơn gia hạn.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Gia hạn CKS phát sinh",
+      "work_id": "119",
+      "incident_status_id": 346,
+      "closes_ticket": false
+    },
+    {
+      "code": "DaiLy",
+      "name": "Mua mới CKS đại lý",
+      "definition": "Nhu cầu làm đại lý/cộng tác viên CKS, hỏi thủ tục làm đại lý.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Mua mới CKS đại lý",
+      "work_id": "131",
+      "incident_status_id": 355,
+      "closes_ticket": false
+    },
+    {
+      "code": "HOPDONG",
+      "name": "Khiếu nại hợp đồng",
+      "definition": "Khiếu nại về hợp đồng/hóa đơn; đã thanh toán nhưng chưa nhận hóa đơn/hợp đồng.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Khiếu nại",
+      "work_id": "129",
+      "incident_status_id": 442,
+      "closes_ticket": false
+    },
+    {
+      "code": "HTKT_SuaMau",
+      "name": "HTKT sửa mẫu",
+      "definition": "Yêu cầu sửa mẫu Excel/hóa đơn, gửi logo, đổi số tài khoản/SĐT trên mẫu.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp HTKT sửa mẫu",
+      "work_id": "337",
+      "incident_status_id": 7488,
+      "closes_ticket": false
+    },
+    {
+      "code": "MuaeHD",
+      "name": "Mua mới eHĐ",
+      "definition": "Nhu cầu mua hóa đơn điện tử (eHĐ), mua số lượng hóa đơn, xin báo giá eHĐ.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Mua mới eHĐ",
+      "work_id": "314",
+      "incident_status_id": 4064,
+      "closes_ticket": false
+    },
+    {
+      "code": "CapLai",
+      "name": "Cấp lại CKS",
+      "definition": "Yêu cầu cấp lại chữ ký số do thay đổi tên, thay đổi địa chỉ sang tỉnh khác.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Cấp lại",
+      "work_id": "127",
+      "incident_status_id": 347,
+      "closes_ticket": false
+    },
+    {
+      "code": "XTT",
+      "name": "Xin thông tin",
+      "definition": "KHÔNG do AI phân loại nội dung quyết định (tạm thời). Áp dụng khi tra cứu CCS theo email người gửi KHÔNG tìm thấy hồ sơ, hoặc tìm thấy từ 2 hồ sơ trở lên trùng email. Khi đó hệ thống đưa vào hàng chờ để NV tự quyết định: gửi mail mẫu XTT xin MST/SĐT, hoặc gắn vào 1 trong các hồ sơ trùng khớp. LƯU Ý: trên UI Support.aspx, XTT vẫn tồn tại như 1 giá trị hợp lệ NV có thể chọn tay cho 1 Incident cụ thể — quy tắc khi nào AI được tự chọn XTT trực tiếp (vd nội dung mail không đủ rõ nhu cầu) CHƯA CHỐT, để sau khi test thêm dữ liệu thật (xem project_mail_ai_agent memory).",
+      "action": "Gửi mail mẫu ID 642 xin MST, SĐT/thông tin còn thiếu (do NV quyết định, không tự động)",
+      "work_id": "642",
+      "incident_status_id": 356,
+      "closes_ticket": false,
+      "special": "ccs_identity_lookup_step_not_llm_classified"
+    },
+    {
+      "code": "DXLAC",
+      "name": "Đã xử lý ACK",
+      "definition": "Khách phản hồi xác nhận cho mail mà HTKT đã hỗ trợ/xử lý hoàn tất trước đó.",
+      "action": "Kiểm tra lịch sử → Đóng ICD, không chuyển Work",
+      "work_id": "59",
+      "incident_status_id": 4063,
+      "closes_ticket": true
+    },
+    {
+      "code": "MuaCKS",
+      "name": "Mua mới CKS",
+      "definition": "Nhu cầu mua chữ ký số (CKS) mới, hỏi mua CKS, báo giá USB token.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Mua mới CKS",
+      "work_id": "64",
+      "incident_status_id": 321,
+      "closes_ticket": false
+    },
+    {
+      "code": "MailMTCloi",
+      "name": "Mail Mã tra cứu lỗi",
+      "definition": "Mail thông báo tự động: gửi Mã tra cứu Hóa đơn cho khách không thành công.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Mail Mã tra cứu lỗi",
+      "work_id": "123",
+      "incident_status_id": 5575,
+      "closes_ticket": false
+    },
+    {
+      "code": "MuaIvan",
+      "name": "Mua mới IVAN",
+      "definition": "Nhu cầu mua mới/gia hạn IVAN, tư vấn gói IVAN.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Mua mới IVAN",
+      "work_id": "298",
+      "incident_status_id": 671,
+      "closes_ticket": false
+    },
+    {
+      "code": "HTKT",
+      "name": "HT kỹ thuật (CKS/IVAN/BHXH)",
+      "definition": "Cần hỗ trợ kỹ thuật CKS/IVAN/BHXH; cài đặt token; lỗi khi nộp BHXH; lỗi khi kê khai thuế; lỗi khi sử dụng chữ ký số.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp HT kỹ thuật",
+      "work_id": "59",
+      "incident_status_id": 350,
+      "closes_ticket": false
+    },
+    {
+      "code": "KXL",
+      "name": "Không xử lý (cảm ơn/đã xong)",
+      "definition": "Mail cảm ơn, xác nhận đã giải quyết xong, không còn yêu cầu gì thêm.",
+      "action": "Đóng hồ sơ, không chuyển Work",
+      "work_id": null,
+      "incident_status_id": 359,
+      "closes_ticket": true
+    },
+    {
+      "code": "eHDKT",
+      "name": "HTKT eHĐ",
+      "definition": "Cần hỗ trợ kỹ thuật liên quan eHĐ: xuất hóa đơn lỗi, tải mẫu, sửa mẫu eHĐ.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp HTKT eHĐ",
+      "work_id": "418",
+      "incident_status_id": 3955,
+      "closes_ticket": false
+    },
+    {
+      "code": "Mua_eCT",
+      "name": "Mua mới eChứng từ",
+      "definition": "Nhu cầu mua eChứng từ, chứng từ khấu trừ thuế TNCN.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Mua mới eChứng từ",
+      "work_id": "553",
+      "incident_status_id": 7433,
+      "closes_ticket": false
+    },
+    {
+      "code": "ChuaNhan",
+      "name": "Chưa nhận CKS",
+      "definition": "Khách đã mua CKS nhưng chưa nhận được token/CKS.",
+      "action": "Ghi nhận nội dung → Chuyển trực tiếp Chưa nhận CKS",
+      "work_id": "135",
+      "incident_status_id": 354,
+      "closes_ticket": false
+    },
+    {
+      "code": "GH_TVAN",
+      "name": "Gia hạn TVAN",
+      "definition": "Khách gửi mail có nhu cầu gia hạn dịch vụ TVAN (kê khai thuế điện tử Bkav TVAN — KHÁC với IVAN/BHXH).",
+      "action": "Ghi nhận nội dung → Chuyển gia hạn TVAN (work 150)",
+      "work_id": "150",
+      "incident_status_id": null,
+      "closes_ticket": false,
+      "_note": "incident_status_id CHƯA CÓ (giá trị value của ô radio GH_TVAN trên CCS) — điền vào thì mới chuyển được; để null thì mail GH_TVAN bị bỏ qua cho NV (SKIPPED_NO_MAPPING)."
+    },
+    {
+      "code": "MM_AIB",
+      "name": "Mua mới AIBook bán lẻ",
+      "definition": "Khách có nhu cầu mua mới AIBook (bán lẻ).",
+      "action": "Ghi nhận nội dung → Chuyển Mua mới AIBook bán lẻ (work 573)",
+      "work_id": "573",
+      "incident_status_id": null,
+      "closes_ticket": false,
+      "_note": "Tên mã MM_AIB = đúng nhãn ô radio trên CCS (user xác nhận). incident_status_id CHƯA CÓ (value của ô radio trên CCS) — điền vào thì mới chuyển được; để null thì mail bị bỏ qua cho NV (SKIPPED_NO_MAPPING)."
+    }
+  ],
+  "_unmapped_incident_status_ids_found_in_ccs": {
+    "CXL_136": 5170,
+    "eHD_Tichhop": 5045,
+    "KTeQLHD": 9682,
+    "Hen": 322,
+    "CongNo": 358,
+    "DXLMua": 372,
+    "MuaDLeHD": 635,
+    "_note": "Phát hiện trong UI Support.aspx nhưng chưa rõ nghĩa nghiệp vụ - user sẽ giải thích sau."
+  }
+}

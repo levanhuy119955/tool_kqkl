@@ -3,6 +3,8 @@
   // window.ppcRunProgress(run, box, {onDone}) – vẽ vào box: trạng thái + thời gian chạy + 5 dòng log mới nhất
   // + nút Xem log đầy đủ / Dừng. Xong -> khung xanh (OK) / đỏ (lỗi) kèm tóm tắt kết quả.
   const RUN_DONE = ["completed", "failed", "stopped"];
+  // linh vật làm màu (nhện + người que) – gọi cùng sự kiện cho cả hai
+  const mascots = (name, ...args) => [window.ppcSpider, window.ppcStick].filter(Boolean).map((m) => m[name]?.(...args));
   const RUN_LABEL = {queued: "Đang xếp hàng", running: "Đang chạy", waiting_input: "Chờ bạn trả lời ở 🔔", paused: "Tạm dừng",
     stopping: "Đang dừng", completed: "Hoàn tất", failed: "Lỗi", stopped: "Đã dừng"};
   const fmtElapsed = (sec) => {
@@ -200,9 +202,22 @@
       window.requestAnimationFrame(step);
     });
   }
-  document.querySelector("[data-metric-prompts]")?.addEventListener("click", () => {
-    document.querySelector(".topbar [data-prompt-open]")?.click();
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("[data-metric-prompts]")) document.querySelector(".topbar [data-prompt-open]")?.click();
   });
+  // Tổng quan: làm mới "Cần xử lý ngay" + "Kết quả hôm nay" mỗi phút (tab đang hiện), không tải lại cả trang
+  const homeLive = document.querySelector("[data-home-live]");
+  if (homeLive) {
+    window.setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const response = await fetch(window.location.pathname, {credentials: "same-origin"});
+        if (!response.ok) return;
+        const fresh = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-home-live]");
+        if (fresh) homeLive.replaceChildren(...fresh.childNodes);
+      } catch { /* mất mạng tạm thời: lần sau thử lại */ }
+    }, 60000);
+  }
   // Menu dài (mở hết các Loại): cuộn sẵn tới task đang mở để không phải tìm
   const navScroller = document.querySelector(".sidebar-nav");
   const activeTask = navScroller?.querySelector(".nav-task.is-active");
@@ -787,6 +802,7 @@
     pill.querySelector("[data-status-label]").textContent = label;
     pill.querySelector("[data-status-icon] .run-state-symbol").textContent = symbol;
     logPanel.dataset.status = normalized;
+    mascots("running", ["queued", "running", "paused"].includes(normalized));
     const message = logPanel.querySelector("[data-log-run-state]");
     if (error) message.textContent = error;
     const empty = logPanel.querySelector("[data-log-empty]");
@@ -882,8 +898,8 @@
       if (result) {
         line.classList.add("log-block-result");
         const r = result[1];
-        const kind = /^LỖI/.test(r) ? "error" : /^(Đã gán|Tạo HS)/.test(r) ? "ok" : /^Chạy thử/.test(r) ? "dry"
-          : /^Thư rác/.test(r) ? "spam" : /^(Điểm thấp|Không)/.test(r) ? "manual" : "";
+        const kind = /^LỖI/.test(r) ? "error" : /^(Đã gán|Tạo HS|AI xử lý xong)/.test(r) ? "ok" : /^Chạy thử/.test(r) ? "dry"
+          : /^Thư rác/.test(r) ? "spam" : /^(Điểm thấp|Không|Chuyển NV|Để NV)/.test(r) ? "manual" : "";
         if (kind) block.dataset.result = kind;
       }
     }
@@ -894,14 +910,20 @@
     // Tick "Tự cuộn" = luôn bám dòng cuối; bỏ tick thì chỉ bám khi đang đứng ở cuối.
     if (logPanel.querySelector("[data-log-autoscroll]")?.checked || wasAtBottom) scrollLogToBottom();
     else logPanel.querySelector("[data-log-new-lines]").hidden = false;
+    return line;
   };
   const processLiveMessage = (message) => {
     if (message.type === "log") {
-      appendLogLine({
+      const line = appendLogLine({
         at: message.at || new Date().toISOString(),
         level: message.level || "info",
         text: message.text || message.line || "",
       });
+      // Nhện chỉ làm màu: tha "kết quả" của dòng mới về đúng ô đếm theo mức của dòng (số đếm vẫn do code trên).
+      const spiderKind = {success: "ok", warning: "chk", error: "err"}[line?.dataset.level];
+      if (spiderKind) {
+        mascots("result", line, logPanel.querySelector(`[data-log-count="${line.dataset.level}"]`)?.closest("span"), spiderKind);
+      }
     }
     if (message.type === "result") {
       logPanel.querySelector("[data-log-run-state]").textContent = message.summary || "Đã nhận kết quả.";
@@ -912,6 +934,8 @@
     if (message.type === "status") {
       setRunStatus(message.status, message.error || "");
       if (["completed", "failed", "stopped"].includes(message.status)) {
+        const errors = Number(logPanel.querySelector('[data-log-count="error"]')?.textContent || 0);
+        mascots("finish", message.status === "completed" && !errors ? "ok" : message.status === "completed" ? "chk" : "err");
         refreshRunFiles(selectedLogRun).catch((error) => toast(error.message || "Không tải được file kết quả.", true));
       }
     }
@@ -1008,6 +1032,7 @@
     bufferedLogMessages = [];
     runClock = null;
     logPanel.hidden = false;
+    mascots("watch", logViewport());
     logPanel.querySelector("[data-log-run-id]").textContent = `#${runId}`;
     logPanel.querySelector("[data-log-run-state]").textContent = "Đang tải log…";
     const log = logPanel.querySelector("[data-run-log]");
@@ -1303,6 +1328,16 @@
         input.spellcheck = false;
         input.className = "config-json-input";
         input.placeholder = "Nhập JSON hợp lệ";
+        // Ô JSON có bộ sửa trực quan riêng (vd Nhãn / ICD liên kết của task Xử lý mail AI – mail_ai_config_editor.js)
+        const visualEditor = window.ppcConfigEditors?.[field.key];
+        if (visualEditor) {
+          input.hidden = true;
+          holder.append(visualEditor(value ?? {}, (next) => {
+            input.value = JSON.stringify(next, null, 2);
+            input.dataset.dirty = "true";
+            input.dispatchEvent(new Event("change", {bubbles: true}));
+          }, {disabled: Boolean(fieldState.locked)}));
+        }
       } else if (field.type === "secret") {
         const state = element("span", "config-secret-state",
           fieldState.secret?.label || fieldState.secret?.effective_label || "Chưa đặt bí mật");
@@ -1509,7 +1544,7 @@
       const distributionCard = element("section", "config-field-card");
       distributionCard.append(element("h3", "", "Phân công Work 59"));
       distributionCard.append(element("p", "config-field-help", "Tool mở nhận việc cho các acc Nguồn, rồi chia đều hồ sơ Work 59 cho các acc Đích. " +
-        "Một acc chỉ được ở 1 bên (không chuyển việc cho chính acc nguồn). Ví dụ: Nguồn = acc trực đêm, Đích = các NV ca ngày."));
+        "Một acc chỉ được ở 1 bên (không chuyển việc cho chính acc nguồn). Ví dụ: Nguồn = acc trực tối, Đích = các NV ca ngày."));
       const emptyWarning = element("p", "notice error work59-empty-warning", "Cần chọn ít nhất một tài khoản ở cả hai bên.");
       emptyWarning.hidden = true;
       const columns = element("div", "work59-distribution-columns");
@@ -2061,11 +2096,11 @@
       const card = element("section", "config-field-card");
       card.append(element("h3", "", "Bàn giao Work 59 buổi sáng"));
       card.append(element("p", "config-field-help",
-        "Sáng ra tool ngắt nhận việc Work 59 của acc TRỰC ĐÊM về 0% rồi chia hồ sơ còn lại cho acc CA NGÀY. Một acc chỉ được ở 1 bên. " +
+        "Sáng ra tool ngắt nhận việc Work 59 của các acc ở ô 1 về 0% rồi chia hồ sơ còn lại cho acc CA NGÀY. Một acc chỉ được ở 1 bên. " +
         "Danh sách acc lấy từ task 6 Work 59 (sửa ở task 6 → Cấu hình → ✏ Sửa danh sách acc)."));
       const columns = element("div", "work59-distribution-columns");
       const pickers = [
-        ["daily_night_accs", "1. Acc TRỰC ĐÊM (ngắt về 0%)", "🔍 Tìm acc trực đêm…"],
+        ["daily_night_accs", "1. Acc ngắt Work 59 buổi sáng (về 0%)", "🔍 Tìm acc…"],
         ["daily_day_accs", "2. Acc CA NGÀY (nhận hồ sơ còn lại)", "🔍 Tìm acc ca ngày…"],
       ].map(([key, title, placeholder]) => {
         const panel = element("section", "work59-picker");
@@ -2640,6 +2675,7 @@
       const submit = runForm.querySelector('button[type="submit"]');
       const message = runForm.querySelector("[data-run-form-message]");
       submit.disabled = true;
+      const spiderTap = Promise.all(mascots("tap", submit));   // nhện / người que bật thì chờ gõ nút (≤1,2 giây) rồi mới chuyển trang
       message.textContent = "Đang gửi vào hàng đợi…";
       const formData = new FormData(runForm);
       const params = {};
@@ -2697,6 +2733,7 @@
         if (!response.ok) throw new Error(result.detail || "Không thể khởi chạy task.");
         toast(result.run?.queue_position ? `Đã thêm vào hàng đợi, vị trí ${result.run.queue_position}.` : "Đã thêm lượt vào hàng đợi.");
         toastAfterReload(result.run?.queue_position ? `Đã thêm vào hàng đợi, vị trí ${result.run.queue_position}.` : "Đã thêm lượt vào hàng đợi.");
+        await spiderTap;
         window.location.href = `/tasks/${encodeURIComponent(runForm.closest("[data-task-id]").dataset.taskId)}?run=${result.run.id}`;
       } catch (error) {
         message.textContent = error.message || "Không thể khởi chạy task.";
@@ -2788,6 +2825,7 @@
     const promptCount = document.querySelector("[data-prompt-count]");
     let ownOpenPromptCount = 0;
     let unreadNotificationCount = 0;
+    let notificationsSeen = false;
     const pendingCountNodes = document.querySelectorAll("[data-pending-user-count]");
     const setBellCount = () => {
       const count = ownOpenPromptCount + unreadNotificationCount;
@@ -2987,7 +3025,10 @@
       const response = await fetch("/api/notifications?page=1");
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Không tải được thông báo.");
+      const unreadBefore = unreadNotificationCount;
       unreadNotificationCount = Number(data.unread || 0);
+      if (notificationsSeen && unreadNotificationCount > unreadBefore) mascots("bell");
+      notificationsSeen = true;
       setBellCount();
       pendingCountNodes.forEach((node) => {
         node.textContent = String(data.pending_users || 0);

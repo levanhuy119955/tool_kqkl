@@ -21,7 +21,7 @@ HOLIDAY_RE = re.compile(r"^\d{1,2}/\d{1,2}(/\d{4})?$")
 
 TABS = (
     ("le", "Ngày lễ & mục tiêu", "Ngày lễ, ngưỡng tỷ lệ đáp ứng đạt, cao điểm hóa đơn, giờ chạy SQL theo loại ngày."),
-    ("work59", "Work 59", "Danh sách acc Work 59, acc trực đêm / ca ngày (bàn giao sáng), phân chia hồ sơ buổi tối."),
+    ("work59", "Work 59", "Danh sách acc Work 59, acc ngắt buổi sáng / acc ca ngày (bàn giao sáng), phân chia hồ sơ buổi tối."),
     ("cert", "Chứng thư số", "Chứng thư đăng nhập EJBCA (.p12) + mật khẩu, mật khẩu chung chứng thư số."),
 )
 
@@ -50,9 +50,9 @@ ITEMS = (
      "used_by": (("chuyen_viec_59", "chọn acc nguồn / đích phân chia"), ("bao_cao_ngay", "đếm tồn việc từng acc"),
                  ("thong_ke_thu7", "Tổng xử lý / tồn việc Thứ 7"), ("xep_lich", "danh sách NV lấy lịch từ CCS")),
      "link": ""},
-    {"id": "daily_night_accs", "tab": "work59", "label": "Acc TRỰC ĐÊM (sáng ngắt nhận việc về 0%)",
+    {"id": "daily_night_accs", "tab": "work59", "label": "Acc ngắt Work 59 buổi sáng (về 0% + chia hồ sơ)",
      "used_by": (("bao_cao_ngay", "bước Bàn giao Work 59 buổi sáng"),),
-     "link": "Buổi tối task Work 59 mở nhận việc cho acc nguồn → sáng hôm sau Báo cáo đầu ngày ngắt về 0% và chia hồ sơ còn lại."},
+     "link": "NV đang được mở nhận Work 59 cần ngắt mỗi sáng (trực tối, được mở / chia tay 59...) → Báo cáo đầu ngày ngắt về 0% và chia hồ sơ còn lại cho acc ca ngày."},
     {"id": "daily_day_accs", "tab": "work59", "label": "Acc CA NGÀY (nhận hồ sơ 59 còn lại)",
      "used_by": (("bao_cao_ngay", "nhận hồ sơ khi bàn giao buổi sáng"),),
      "link": "Hồ sơ 59 còn lại chia đều cho các acc này. Sáng Thứ 2 nhận thêm hồ sơ của các acc được mở Work 59 cuối tuần (Tự động cấu hình trực)."},
@@ -265,7 +265,7 @@ def validate(payload) -> tuple[dict, dict]:
         raw = payload.get("work59") if isinstance(payload.get("work59"), dict) else {}
         try:
             all_accs = _accs(raw.get("work59_all_accs") or [], "Danh sách acc Work 59")
-            night = _accs(raw.get("daily_night_accs") or [], "Acc trực đêm")
+            night = _accs(raw.get("daily_night_accs") or [], "Acc ngắt Work 59 buổi sáng")
             day = _accs(raw.get("daily_day_accs") or [], "Acc ca ngày")
             cfg = raw.get("work59_config") if isinstance(raw.get("work59_config"), dict) else {}
             source = _accs(cfg.get("source_users") or [], "Acc nguồn buổi tối")
@@ -276,7 +276,7 @@ def validate(payload) -> tuple[dict, dict]:
         else:
             both = {a.lower() for a in night} & {a.lower() for a in day}
             if both:
-                errors.append("Acc vừa ở TRỰC ĐÊM vừa ở CA NGÀY: " + ", ".join(sorted(both)))
+                errors.append("Acc vừa ở Acc ngắt buổi sáng vừa ở CA NGÀY: " + ", ".join(sorted(both)))
             both = {a.lower() for a in source} & {a.lower() for a in target}
             if both:
                 errors.append("Acc vừa là nguồn vừa là đích (buổi tối): " + ", ".join(sorted(both)))

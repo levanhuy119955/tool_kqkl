@@ -12,6 +12,7 @@ warnings.filterwarnings("ignore", category=UserWarning)
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.comments import Comment
+from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 from copy import copy
 try:
@@ -138,14 +139,48 @@ def ensure_detail_week_format(ws, r_date, max_col=12, log_callback=None):
 
 
 def ensure_summary_week_format(ws, col, rows=range(3, 12)):
-    """Bảng tổng hợp (dòng 3-11): cột tuần chưa định dạng -> chép định dạng + độ rộng của cột tuần bên trái"""
-    if col < 2 or _has_border(ws.cell(rows[0], col)) or not _has_border(ws.cell(rows[0], col - 1)):
+    """Bảng tổng hợp (dòng 3-11): cột tuần chưa định dạng -> chép định dạng + độ rộng của cột tuần bên trái.
+    Cột còn ô gộp (template 5 tuần: tuần 5 là G3:G4 + G5:G11 gộp tay) -> tách ô rồi chép định dạng như cột tuần thường."""
+    merged = [m for m in list(ws.merged_cells.ranges)
+              if m.min_col <= col <= m.max_col and m.min_row >= rows[0] and m.max_row <= rows[-1]]
+    for m in merged:
+        ws.unmerge_cells(str(m))
+    if col < 2 or (not merged and _has_border(ws.cell(rows[0], col))) or not _has_border(ws.cell(rows[0], col - 1)):
         return
     for row in rows:
         _copy_cell_style(ws.cell(row, col - 1), ws.cell(row, col))
     left, right = get_column_letter(col - 1), get_column_letter(col)
     if ws.column_dimensions[left].width and not ws.column_dimensions[right].width:
         ws.column_dimensions[right].width = ws.column_dimensions[left].width
+
+
+def ensure_total_staff_column(ws, col, tong_nv, rows=range(3, 12)):
+    """Cột 'Tổng NV' ngay sau tuần cuối (nhãn gộp dòng 3-4, số gộp dòng 5-11) như template 4 tuần. Template 5 tuần không có
+    (cột G là tuần 5) -> tạo ở cột sau tuần 5, chép định dạng cột bên trái, kéo tiêu đề dòng 1-2 tới cột mới."""
+    head = ws.cell(rows[0], col).value
+    if isinstance(head, str) and re.search(r"t[ổo]ng", head, re.IGNORECASE):
+        return
+    for m in [m for m in list(ws.merged_cells.ranges)
+              if m.min_col <= col <= m.max_col and m.min_row >= rows[0] and m.max_row <= rows[-1]]:
+        ws.unmerge_cells(str(m))
+    for row in rows:
+        _copy_cell_style(ws.cell(row, col - 1), ws.cell(row, col))
+        ws.cell(row, col).value = None
+    left, right = get_column_letter(col - 1), get_column_letter(col)
+    if ws.column_dimensions[left].width and not ws.column_dimensions[right].width:
+        ws.column_dimensions[right].width = ws.column_dimensions[left].width
+    ws.cell(rows[0], col).value = "Tổng NV"
+    total = ws.cell(rows[0] + 2, col)
+    total.value = int(tong_nv) if float(tong_nv).is_integer() else tong_nv
+    total.number_format = "General"
+    total.alignment = Alignment(horizontal="center", vertical="center")
+    ws.merge_cells(start_row=rows[0], start_column=col, end_row=rows[0] + 1, end_column=col)
+    ws.merge_cells(start_row=rows[0] + 2, start_column=col, end_row=rows[-1], end_column=col)
+    for m in list(ws.merged_cells.ranges):          # tiêu đề "THỐNG KÊ SỐ LIỆU THÁNG" phủ tới cột Tổng NV
+        if m.min_row == 1 and m.min_col == 1 and m.max_col == col - 1:
+            ws.unmerge_cells(str(m))
+            ws.merge_cells(start_row=1, start_column=1, end_row=m.max_row, end_column=col)
+            break
 
 
 def _to_number(v):
@@ -173,7 +208,8 @@ def find_total_staff(ws, so_tuan):
     for row in ws.iter_rows(min_row=1, max_row=15):
         for cell in row:
             if isinstance(cell.value, str) and label_re.search(cell.value):
-                for r, c in ((cell.row, cell.column + 1), (cell.row, cell.column + 2), (cell.row + 1, cell.column)):
+                for r, c in ((cell.row, cell.column + 1), (cell.row, cell.column + 2), (cell.row + 1, cell.column),
+                             (cell.row + 2, cell.column)):   # nhãn gộp 2 dòng (G3:G4), số ở G5
                     val = _to_number(ws.cell(row=r, column=c).value)
                     if val and val > 0:
                         return val, f"ô {ws.cell(row=r, column=c).coordinate} (cạnh nhãn '{cell.value.strip()}')"
@@ -885,6 +921,7 @@ def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, val
         safe_write_cell(ws, 10, col, 0)
 
         safe_write_cell(ws, 11, col, f'=IFERROR(H{r_bottom_date}, "")', num_format='0.00%')
+    ensure_total_staff_column(ws, 3 + len(weeks), tong_nv)
 
     # ==================== 3. XUẤT FILE EXCEL ====================
     out_file_path = save_output_file(

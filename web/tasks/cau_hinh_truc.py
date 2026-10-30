@@ -258,8 +258,12 @@ def _session_actions(ctx, p, plan, key, baseline, staff) -> list:
             cur = [str(x) for x in baseline.get(q) or []]
             new = duty_auto.queue_target(cur, nghe, remove, _p1_smls(staff), mode, nghe)
             added, removed = [s for s in new if s not in cur], [s for s in cur if s not in new]
-            out.append(f"Hàng đợi {q} (cả {len(p['servers'])} server): ➕ thêm {pbx.fmt_smls(added, names)} · "
-                       f"➖ gỡ {pbx.fmt_smls(removed, names)} → còn {len(new)} người")
+            if added or removed:
+                out.append(f"Hàng đợi {q}: " + " · ".join(
+                    ([f"➕ thêm {pbx.fmt_smls(added, names)}"] if added else [])
+                    + ([f"➖ gỡ {pbx.fmt_smls(removed, names)}"] if removed else [])) + f" → {len(new)} người")
+            else:
+                out.append(f"Hàng đợi {q}: không đổi ({len(new)} người)")
             baseline[q] = new
         no_sml = [a for a in plan["nghe"] + plan["not_nghe_p1"] if not duty_auto.smls_of([a], staff)]
         if no_sml:
@@ -269,26 +273,18 @@ def _session_actions(ctx, p, plan, key, baseline, staff) -> list:
     if _on(steps, "ccs"):
         for r in plan.get("pm_rows") or []:
             out.append(f"CCS dòng '{r['row']}': thêm {', '.join(r['accs'])} (ai đã có thì bỏ qua)")
-    if plan.get("rule"):
-        out.append(f"Quy tắc Work 59: {plan['rule']}")
     if _on(steps, "w59"):
+        why = f" ({plan['why']})" if plan.get("why") else ""
         if plan.get("w59_close"):
-            out.append(f"Work 59: có người Gọi đi vào ca → NGẮT (0%) {', '.join(plan['w59_close'])}")
-        w59, why = _w59_people(plan)
-        if why:
-            out.append(f"Work 59: không mở – {why}")
-        daily = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
-        night = {str(a).lower() for a in ctx.cfg.get("daily_night_accs") or []}
+            out.append(f"Work 59: ngắt {', '.join(plan['w59_close'])}{why}")
+        w59, blocked = _w59_people(plan)
         if w59:
-            out.append(f"Work 59: mở nhận việc 100% cho {', '.join(w59)}")
+            daily = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
             rec = [a for a in w59 if a.lower() not in daily]
-            keep = [a for a in w59 if a.lower() in daily]
-            if rec:
-                also_night = [a for a in rec if a.lower() in night]
-                out.append(f"Work 59: ghi lại để sáng ngày làm việc kế tiếp ngắt 0% + chia hồ sơ: {', '.join(rec)}"
-                           + (f" ({', '.join(also_night)} vốn là acc trực đêm)" if also_night else ""))
-            if keep:
-                out.append(f"Work 59: {', '.join(keep)} là acc ca ngày – ngày làm việc kế tiếp giữ nguyên nhận việc")
+            out.append(f"Work 59: mở {', '.join(w59)}{why}"
+                       + ((" · sáng ngày làm việc kế tiếp ngắt" + ("" if rec == w59 else f" {', '.join(rec)}")) if rec else ""))
+        elif blocked and not plan.get("w59_close"):
+            out.append(f"Work 59: không mở{why}")
     return out
 
 
@@ -308,8 +304,8 @@ def _extended_actions(p, x, baseline, staff, w59=False) -> list:
     people = {str(a.get("acc", "")).lower(): a for a in staff}
     p1 = [a for a in x["p1"] if (people.get(a.lower()) or {}).get("dept", "p1") == "p1"]
     if w59 and p1:
-        out.append(f"Work 59: mở nhận việc 100% cho {', '.join(p1)} (sáng hôm sau Báo cáo đầu ngày ngắt + chia hồ sơ)")
-    out.append("Sáng hôm sau (lượt hẹn giờ buổi sáng): trả giờ tổng đài + hàng đợi về bình thường")
+        out.append(f"Work 59: mở {', '.join(p1)} · sáng hôm sau ngắt")
+    out.append("Sáng hôm sau: trả giờ tổng đài + hàng đợi về bình thường")
     return out
 
 
@@ -785,8 +781,10 @@ def _log_present(ctx, plan, staff):
     for x in present:
         ctx.log(f"      – {_who([x['acc']], staff)} · {x['shift']} · {x['role']}"
                 + (" (ca tối – hàng đợi / Work 59 theo mục 4, 4a)" if x.get("evening") else ""))
-    if plan.get("rule"):
-        ctx.log(f"   • Quy tắc Work 59: {plan['rule']}.")
+    if plan.get("why"):
+        ctx.log(f"   • Work 59: {plan['why']}")
+    elif plan.get("rule"):
+        ctx.log(f"   • Work 59: {plan['rule']}")
 
 
 def _compare_ccs(ctx, roster_cfg, cells, work, day, plan, staff):
@@ -906,9 +904,7 @@ def _open_w59(ctx, page, accs, real, step_label) -> list:
     rec = [a for a in accs if a.lower() not in daily]
     ctx.log(f"   • Mở nhận việc: {', '.join(accs)}")
     if rec:
-        ctx.log(f"   • Ghi lại để sáng hôm sau Báo cáo đầu ngày ngắt về 0% + chia hồ sơ: {', '.join(rec)}")
-    if keep:
-        ctx.log(f"   • Không ghi lại (là Acc CA NGÀY, hôm sau vẫn nhận việc bình thường): {', '.join(keep)}")
+        ctx.log(f"   • Sáng hôm sau ngắt + chia hồ sơ: {', '.join(rec)}")
     if not real:
         ctx.log(f"   ⇒ CHƯA ĐỔI trên CCS ({step_label} đang Chạy thử).")
         return []

@@ -267,6 +267,7 @@ Phần lớn đã cấu hình được (NV, ca, phụ trách, mốc, đổi lị
 | 8 | Đổi `@app.on_event` sang `lifespan` (FastAPI báo DeprecationWarning lúc chạy run_web.bat) | Kỹ thuật, không ảnh hưởng người dùng | Khi nâng cấp thư viện |
 | 9 | Bản desktop: build lại .exe với các sửa gần đây | Desktop ít dùng -> chỉ build khi thật sự cần | Khi cần |
 | 10 | **Tự động cấu hình trực: server bật lại thì tự trả tổng đài về bình thường** | Hiện chỉ trả lại ở lượt Lập kế hoạch 06:45; server tắt qua đêm -> tổng đài giữ cấu hình đã nới tới lần 06:45 kế tiếp. Anh HuyLV 23/10: coi server tắt là sự cố, xử lý tay; muốn chạy sớm hơn thì đổi giờ Hẹn giờ | Khi chạy thực tế thấy cần |
+| 11 | **Nâng cấp giao diện web – các hướng Claude đề xuất 29/10** | (a) Nhận diện tổng thể: màu, font, sáng/tối, menu bên có icon; (b) Trang tổng quan: task đang chạy/chờ lịch, lỗi gần nhất, số liệu hôm nay + biểu đồ nhỏ; (c) Log trực tiếp dạng dòng thời gian từng hồ sơ, màu theo kết quả, lọc Thành công/Chuyển NV/Lỗi, bấm xem chi tiết + ảnh; (d) Cập nhật không tải lại trang, thông báo góc màn hình, phím tắt, tìm nhanh task; (e) Dùng tốt trên điện thoại. Anh HuyLV: "ok nhưng trao đổi sau" – đang có ý tưởng riêng hay hơn | Trao đổi sau |
 
 ## 8. Việc cần chạy thử thật trên web (đã code, chưa xác nhận)
 - Gia hạn cert (chạy thật), Xuất cert VPN.

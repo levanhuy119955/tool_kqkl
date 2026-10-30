@@ -56,8 +56,8 @@ def _parse_params(task, raw_params):
 # Dòng kết quả "=> ..." (vd. từng thư của task Gán thư) không có ký hiệu [+]/[!]/[-] -> tính theo nhãn kết quả
 _LOG_RESULT_RE = (
     ("error", re.compile(r"^\s*=>\s*LỖI")),
-    ("success", re.compile(r"^\s*=>\s*(?:Đã gán|Tạo HS mới)")),
-    ("warning", re.compile(r"^\s*=>\s*(?:Không tìm được|Không phân định được|Điểm thấp)")),
+    ("success", re.compile(r"^\s*=>\s*(?:Đã gán|Tạo HS mới|AI xử lý xong)")),
+    ("warning", re.compile(r"^\s*=>\s*(?:Không tìm được|Không phân định được|Điểm thấp|Chuyển NV|Để NV|Cần NV kiểm tra)")),
 )
 
 

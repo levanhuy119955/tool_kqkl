@@ -1,0 +1,182 @@
+[
+  {
+    "pattern": "thư hỗ trợ kỹ thuật",
+    "dept": "Kỹ thuật",
+    "labels": [
+      "HTKT",
+      "eHDKT",
+      "HTKT_SuaMau",
+      "DXLAC",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "hướng dẫn thanh toán phí sử dụng",
+    "dept": "Kinh doanh – thanh toán phí",
+    "labels": [
+      "CongNoCA",
+      "GHPS",
+      "GH_TVAN",
+      "MuaIvan",
+      "MuaeHD",
+      "Mua_eQLHD",
+      "Mua_eCT",
+      "MuaCKS",
+      "KXL",
+      "HTKT"
+    ]
+  },
+  {
+    "pattern": "hướng dẫn chuyển khoản phí sử dụng",
+    "dept": "Kinh doanh – thanh toán phí",
+    "labels": [
+      "CongNoCA",
+      "GHPS",
+      "GH_TVAN",
+      "MuaIvan",
+      "MuaeHD",
+      "Mua_eQLHD",
+      "Mua_eCT",
+      "MuaCKS",
+      "KXL",
+      "HTKT"
+    ]
+  },
+  {
+    "pattern": "thông báo thời hạn sử dụng và báo giá gia hạn",
+    "dept": "Kinh doanh CKS – gia hạn",
+    "labels": [
+      "GHPS",
+      "CapLai",
+      "MuaCKS",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "hướng dẫn hoàn thiện thủ tục gia hạn dịch vụ chứng thực chữ ký số",
+    "dept": "Kinh doanh CKS – gia hạn",
+    "labels": [
+      "GHPS",
+      "CapLai",
+      "MuaCKS",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "hướng dẫn hoàn thiện thủ tục đăng ký dịch vụ chứng thực chữ ký số",
+    "dept": "Kinh doanh CKS – mua mới",
+    "labels": [
+      "MuaCKS",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "báo giá đăng ký dịch vụ chứng thực chữ ký số",
+    "dept": "Kinh doanh CKS – mua mới",
+    "labels": [
+      "MuaCKS",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "cấp lại chữ ký số",
+    "dept": "Kinh doanh CKS – cấp lại",
+    "labels": [
+      "CapLai",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "báo giá gia hạn dịch vụ bảo hiểm xã hội điện tử",
+    "dept": "Kinh doanh IVAN",
+    "labels": [
+      "MuaIvan",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "báo giá dịch vụ bảo hiểm xã hội điện tử",
+    "dept": "Kinh doanh IVAN",
+    "labels": [
+      "MuaIvan",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "dịch vụ kê khai thuế điện tử bkav tvan",
+    "dept": "Kinh doanh TVAN",
+    "labels": [
+      "GH_TVAN",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "sắp hết số lượng hoá đơn",
+    "dept": "Kinh doanh eHĐ",
+    "labels": [
+      "MuaeHD",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "báo giá dịch vụ hoá đơn điện tử",
+    "dept": "Kinh doanh eHĐ",
+    "labels": [
+      "MuaeHD",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "báo giá gia hạn dịch vụ quản lý hóa đơn điện tử",
+    "dept": "Kinh doanh eQLHĐ",
+    "labels": [
+      "Mua_eQLHD",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "báo giá dịch vụ chứng từ điện tử",
+    "dept": "Kinh doanh eChứng từ",
+    "labels": [
+      "Mua_eCT",
+      "CongNoCA",
+      "KXL"
+    ]
+  },
+  {
+    "pattern": "cung cấp địa chỉ gửi hồ sơ chữ ký số",
+    "dept": "Kinh doanh CKS",
+    "labels": []
+  },
+  {
+    "pattern": "thông báo bổ sung hồ sơ cung cấp dịch vụ",
+    "dept": "Kinh doanh CKS",
+    "labels": []
+  },
+  {
+    "pattern": "thư thông báo dừng dịch vụ",
+    "dept": "Kinh doanh",
+    "labels": []
+  },
+  {
+    "pattern": "về việc chuyển nhượng",
+    "dept": "Chăm sóc khách hàng",
+    "labels": []
+  },
+  {
+    "pattern": "thư hỗ trợ từ trung tâm chăm sóc khách hàng",
+    "dept": "Chăm sóc khách hàng",
+    "labels": []
+  }
+]

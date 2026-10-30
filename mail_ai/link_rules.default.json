@@ -1,0 +1,176 @@
+{
+  "labels": {
+    "MuaCKS": {
+      "enabled": true,
+      "keywords": [
+        "cks",
+        "chữ ký số",
+        "usb",
+        "token",
+        "mua mới",
+        "mua cks",
+        "báo giá",
+        "bkav ca"
+      ],
+      "work_ids": [
+        "60",
+        "64"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "GHPS": {
+      "enabled": true,
+      "keywords": [
+        "cks",
+        "chữ ký số",
+        "usb",
+        "token",
+        "gia hạn",
+        "gh cks",
+        "gh usb",
+        "gh token",
+        "cccd",
+        "giấy phép",
+        "đkkd",
+        "giấy ủy quyền",
+        "đơn gh",
+        "đề nghị thanh toán"
+      ],
+      "work_ids": [
+        "60",
+        "64"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "CapLai": {
+      "enabled": true,
+      "keywords": [
+        "cks",
+        "chữ ký số",
+        "cấp lại",
+        "thay đổi tên",
+        "thay đổi địa chỉ",
+        "đổi tên",
+        "đổi địa chỉ",
+        "chuyển tỉnh"
+      ],
+      "work_ids": [
+        "127"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "DaiLy": {
+      "enabled": true,
+      "keywords": [
+        "đại lý",
+        "cộng tác viên",
+        "ctv",
+        "cks",
+        "chữ ký số"
+      ],
+      "work_ids": [
+        "60",
+        "64"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "MuaeHD": {
+      "enabled": true,
+      "keywords": [
+        "ehd",
+        "e-hd",
+        "ehoadon",
+        "hóa đơn điện tử",
+        "mua hóa đơn",
+        "số hóa đơn",
+        "báo giá hóa đơn",
+        "hđđt"
+      ],
+      "work_ids": [
+        "314"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "MuaIvan": {
+      "enabled": true,
+      "keywords": [
+        "ivan",
+        "bảo hiểm",
+        "bhxh",
+        "gói cơ bản"
+      ],
+      "work_ids": [
+        "298"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "Mua_eQLHD": {
+      "enabled": true,
+      "keywords": [
+        "eqlhđ",
+        "eqlhd",
+        "quản lý hóa đơn",
+        "hóa đơn đầu vào"
+      ],
+      "work_ids": [
+        "589"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "Mua_eCT": {
+      "enabled": true,
+      "keywords": [
+        "echứng từ",
+        "e-chứng từ",
+        "ect",
+        "chứng từ khấu trừ",
+        "chứng từ thuế",
+        "thuế tncn",
+        "tncn",
+        "thu nhập cá nhân"
+      ],
+      "work_ids": [
+        "553"
+      ],
+      "link_work_id": "136",
+      "close_status": "DXLMua"
+    },
+    "CongNoCA": {
+      "enabled": true,
+      "keywords": [
+        "cks",
+        "chữ ký số",
+        "usb",
+        "token",
+        "công nợ",
+        "thanh toán",
+        "unc",
+        "hóa đơn",
+        "chuyển tiền",
+        "xuất hd",
+        "gia hạn",
+        "gh cks",
+        "ehd",
+        "hóa đơn điện tử",
+        "ivan"
+      ],
+      "work_ids": [
+        "236"
+      ],
+      "link_work_id": "136",
+      "close_status": "CongNoCA"
+    }
+  },
+  "exclude_keywords": [
+    "thu hồi"
+  ],
+  "pool_prefix": "kho_",
+  "mst_guard": true
+}

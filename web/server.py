@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from uvicorn.config import LOGGING_CONFIG
 
-from web import auth, common_config, config_store, db, duty_view, notifications, permissions, security, settings, task_overview
+from web import auth, common_config, config_store, db, duty_view, home_view, notifications, permissions, security, settings, task_overview
 from web import scheduler as scheduler_module
 from web.scheduler import scheduler
 from web.runner.manager import ContinuousRunConflict, run_manager
@@ -1205,41 +1205,16 @@ def home(request: Request):
     if user["status"] == "pending":
         return _render(request, "pending_access.html")
     groups = permissions.user_groups(user["id"])
-    task_statuses = run_manager.task_statuses(user["id"])
-    tasks = permissions.task_menu(user["id"], bool(user["is_admin"]), task_statuses)
-    run_data = run_manager.list_runs(user_id=user["id"])
-    last_runs_by_task = {}
-    for item in run_data["runs"]:
-        previous = last_runs_by_task.get(item["task_id"])
-        if previous is None or item["created_at"] > previous["created_at"]:
-            last_runs_by_task[item["task_id"]] = item
-    for category in tasks:
-        for entry in category["tasks"]:
-            latest = last_runs_by_task.get(entry["id"])
-            entry["last_run"] = _format_vietnam_datetime(latest["created_at"]) if latest else "Chưa có lượt chạy"
-    current = [run for run in run_data["runs"]
-               if run["status"] in {"queued", "running", "paused", "stopping", "waiting_input"}]
-    today = datetime.now(timezone(timedelta(hours=7))).date()
-    completed_today = 0
-    errors_today = 0
-    done_runs, failed_runs = [], []         # danh sách để bấm ô "Xong / Lỗi hôm nay" xem chi tiết
-    for run in run_data["runs"]:
-        value = run.get("ended_at")
-        if value:
-            try:
-                ended = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(
-                    timezone(timedelta(hours=7))
-                ).date()
-            except ValueError:
-                continue
-            if ended == today and run["status"] == "completed":
-                completed_today += 1
-                done_runs.append(_run_json(dict(run)))
-            if ended == today and run["status"] == "failed":
-                errors_today += 1
-                failed_runs.append(_run_json(dict(run)))
+    tasks = permissions.task_menu(user["id"], bool(user["is_admin"]), run_manager.task_statuses(user["id"]))
+    task_names = {t["id"]: t["name"] for category in tasks for t in category["tasks"]}
+    view = home_view.build(user, task_names)
+    # lượt đang chạy / xếp hàng: chỉ đọc các lượt này, không đọc cả lịch sử
+    positions = run_manager._queue_positions()
+    current = [run_manager._serialize(row, positions.get(row["id"])) for row in home_view.today_runs(user["id"])
+               if row["status"] in home_view.ACTIVE]
+    current.sort(key=lambda r: (not r["suspected_hung"], r["created_at"]))
+    task_specs = task_catalog()
     for run in current:
-        task_specs = task_catalog()
         run["task_name"] = task_specs[run["task_id"]].name if run["task_id"] in task_specs else run["task_id"]
         run["supports_pause"] = task_specs[run["task_id"]].supports_pause if run["task_id"] in task_specs else False
         run["status_label"] = {
@@ -1266,13 +1241,7 @@ def home(request: Request):
         groups=groups,
         tasks=tasks,
         running_runs=current,
-        running_count=sum(run["status"] in {"running", "paused", "stopping"} for run in current),
-        waiting_count=sum(run["status"] == "waiting_input" for run in current),
-        queued_count=run_data["queued"],
-        completed_count=completed_today,
-        error_count=errors_today,
-        done_runs=done_runs,
-        failed_runs=failed_runs,
+        **view,
     )
 
 
@@ -1292,10 +1261,10 @@ def task_page(request: Request, task_id: str, tab: str = ""):
     if not tab:
         # Tự động cấu hình trực: mở thẳng "Hôm nay & sắp tới" (link 🔔 ?run= vẫn mở tab Chạy để xem log lượt đó)
         tab = "today" if task_id == "cau_hinh_truc" and not request.query_params.get("run") else "run"
-    tab = tab if tab in {"run", "history", "config", "scoring", "relaylog", "schedule", "today", "gtxsum"} else "run"
+    tab = tab if tab in {"run", "history", "config", "scoring", "relaylog", "schedule", "today", "gtxsum", "maisum"} else "run"
     if (tab == "scoring" and task_id not in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71")) \
             or (tab == "relaylog" and task_id != "vala_relay") or (tab == "today" and task_id != "cau_hinh_truc") \
-            or (tab == "gtxsum" and task_id != "gan_thu_chua_xac_dinh"):
+            or (tab == "gtxsum" and task_id != "gan_thu_chua_xac_dinh") or (tab == "maisum" and task_id != "xu_ly_mail_ai"):
         tab = "run"
     entry = next(
         (
@@ -1977,7 +1946,7 @@ def _common_links(group_id):
             {"from": catalog["thong_ke_thu7"].name, "from_id": "thong_ke_thu7", "to": catalog["kiem_tra_tldu"].name, "to_id": "kiem_tra_tldu",
              "when": "tỷ lệ cả ngày Thứ 7 < ngưỡng", "kind": "↪ tự gọi"},
             {"from": catalog["chuyen_viec_59"].name, "from_id": "chuyen_viec_59", "to": catalog["bao_cao_ngay"].name, "to_id": "bao_cao_ngay",
-             "when": "buổi tối mở nhận việc 59 cho acc nguồn → sáng hôm sau ngắt acc TRỰC ĐÊM về 0% + chia hồ sơ cho acc CA NGÀY",
+             "when": "buổi tối mở nhận việc 59 cho acc nguồn → sáng hôm sau ngắt các acc ngắt buổi sáng về 0% + chia hồ sơ cho acc CA NGÀY",
              "kind": "bàn giao"},
             {"from": catalog["xep_lich"].name, "from_id": "xep_lich", "to": catalog["thong_ke_thu7"].name, "to_id": "thong_ke_thu7",
              "when": "lịch Thứ 7 đã chốt → cột NV Nghe / NV Gọi", "kind": "dữ liệu"},
@@ -2138,7 +2107,7 @@ def _schedule_config_warning(task, group_id, user, schedule):
     if task.id == "bao_cao_ngay" and schedule["params"].get("handover"):
         config = config_store.get_effective_config(user["id"], group_id, task.id)["config"]
         if not config.get("daily_night_accs") or not config.get("daily_day_accs"):
-            return ("Nhóm này chưa chọn acc trực đêm / acc ca ngày ở tab Cấu hình → Work 59 – lượt chạy sẽ lỗi. "
+            return ("Nhóm này chưa chọn acc ngắt buổi sáng / acc ca ngày ở tab Cấu hình → Work 59 – lượt chạy sẽ lỗi. "
                     "Chọn đúng nhóm, nhờ quản trị chọn acc, hoặc tắt 'Bàn giao Work 59'.")
     return ""
 
@@ -3510,6 +3479,52 @@ def api_gan_thu_summary(request: Request, group_id: int, date_from: str = "", da
         "results": [["assigned", "Đã gán"], ["created", "Tạo HS mới + gán"], ["manual", "Cần NV xử lý tay"],
                     ["error", "Lỗi (đang thử lại)"], ["dry", "Chạy thử"], ["spam", "Thư rác"]],
     }
+
+
+# ==================== Xử lý mail tự động – tab 📊 Tổng kết (đọc nhật ký từng hồ sơ mail_ai_log.jsonl) ====================
+@app.get("/api/mail-ai/groups/{group_id}/summary")
+def api_mail_ai_summary(request: Request, group_id: int, date_from: str = "", date_to: str = "", kind: str = "",
+                        hide_dry: bool = False):
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, "xu_ly_mail_ai")
+    import task_gan_thu as g
+    from web.tasks.xu_ly_mail_ai import JOURNAL_FILE, KINDS
+
+    start, end = _vala_relay_days(date_from, date_to)
+    entries = g.read_journal(settings.DATA_ROOT / "groups" / str(int(group_id)) / "xu_ly_mail_ai" / JOURNAL_FILE)
+
+    def in_range(entry):
+        try:
+            day = datetime.fromisoformat(entry.get("at", "")).date()
+        except ValueError:
+            return False
+        return not ((start and day < start) or (end and day > end))
+
+    picked = [e for e in entries if in_range(e)]
+    totals = {k: 0 for k in KINDS}
+    by_day, runs, nv_reasons = {}, set(), {}
+    for e in picked:
+        k = e.get("kind") if e.get("kind") in KINDS else "error"
+        totals[k] += 1
+        runs.add(e.get("run"))
+        by_day.setdefault(e.get("at", "")[:10], {k2: 0 for k2 in KINDS})[k] += 1
+        if k in ("nv", "wait"):
+            why = re.sub(r"^(Chuyển NV \S*|Để NV xử lý):\s*", "", e.get("result", ""))
+            why = re.sub(r"[\d.,]+", "…", why.split(":")[0].split("(")[0]).strip()[:60] or "khác"
+            nv_reasons[why] = nv_reasons.get(why, 0) + 1
+    rows = []
+    for e in reversed(picked):
+        if len(rows) >= 2000:
+            break
+        if (hide_dry and e.get("kind") == "dry") or (kind and e.get("kind") != kind):
+            continue
+        rows.append({**e, "label": KINDS.get(e.get("kind"), e.get("kind", ""))})
+    last = entries[-1] if entries else None
+    return {"totals": totals, "runs": len(runs),
+            "by_day": [{"day": d, **v} for d, v in sorted(by_day.items(), reverse=True)],
+            "nv_reasons": sorted(nv_reasons.items(), key=lambda x: -x[1])[:12], "rows": rows,
+            "last": {"at": last.get("at", ""), "run": last.get("run")} if last else None,
+            "kinds": [[k, v] for k, v in KINDS.items()]}
 
 
 # ==================== Task 8 – Nhật ký chuyển & Thống kê (giống tab của cửa sổ Task 8 trên desktop) ====================

@@ -299,8 +299,10 @@ class RunManager:
         with db.connect() as conn:
             rows = conn.execute(
                 """SELECT task_id, status, suspected_hung, waiting_prompt_id, created_at
-                   FROM runs WHERE user_id = ? ORDER BY created_at DESC, id DESC""",
-                (user_id,),
+                   FROM runs WHERE user_id = ? AND (status IN ('running','queued','paused','stopping')
+                        OR id IN (SELECT MAX(id) FROM runs WHERE user_id = ? GROUP BY task_id))
+                   ORDER BY created_at DESC, id DESC""",
+                (user_id, user_id),
             ).fetchall()
         for row in rows:
             by_task.setdefault(row["task_id"], []).append(row)
