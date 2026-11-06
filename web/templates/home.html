@@ -126,7 +126,9 @@
         <thead><tr><th>Task</th><th>Lượt gần nhất</th><th class="ov-hide-sm">Hôm nay</th><th class="ov-hide-sm">Lần chạy tới</th><th><span class="sr-only">Thao tác</span></th></tr></thead>
         <tbody>
           {% for row in task_rows %}
-          <tr class="ov-row" data-state="{{ row.state }}" style="--i: {{ loop.index0 }}">
+          {# lọc 'Có lỗi': lượt gần nhất thất bại HOẶC hôm nay log có dòng Lỗi #}
+          {% set has_err = row.state == "err" or row['items']|selectattr("tone", "equalto", "err")|list %}
+          <tr class="ov-row" data-state="{{ row.state }}{% if has_err and row.state != 'err' %} err{% endif %}" style="--i: {{ loop.index0 }}">
             <td><a class="ov-task" href="{{ row.href }}" title="Mở {{ row.full }}">{{ row.name }}</a>
               {% if row.note %}<div class="ov-note" title="{{ row.note }}">{{ row.note }}</div>{% endif %}</td>
             <td>{% if row.last_href %}<a class="ov-pill st-{{ row.state }}" href="{{ row.last_href }}" title="Mở lượt gần nhất">{{ PILL[row.state] }}</a>
@@ -152,6 +154,7 @@
           {% endfor %}
         </tbody>
       </table>
+      <p class="ov-sub" data-ov-empty hidden>Không có task nào khớp bộ lọc.</p>
     </div>
     {% else %}
     <div class="empty-state">

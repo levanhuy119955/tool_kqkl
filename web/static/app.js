@@ -207,9 +207,14 @@
   });
   // Tổng quan: bộ lọc bảng "Task của bạn" (Tất cả / Có lỗi / Đang chạy) – giữ nguyên khi vùng bảng tự làm mới
   let homeFilter = "";
-  const applyHomeFilter = () => document.querySelectorAll(".ov-row").forEach((row) => {
-    row.classList.toggle("is-hidden", Boolean(homeFilter) && row.dataset.state !== homeFilter);
-  });
+  const applyHomeFilter = () => {
+    const rows = [...document.querySelectorAll(".ov-row")];
+    // data-state có thể nhiều giá trị ("ok err": xong nhưng log có Lỗi)
+    rows.forEach((row) => row.classList.toggle("is-hidden",
+      Boolean(homeFilter) && !row.dataset.state.split(" ").includes(homeFilter)));
+    const empty = document.querySelector("[data-ov-empty]");
+    if (empty) empty.hidden = rows.some((row) => !row.classList.contains("is-hidden"));
+  };
   document.querySelector("[data-ov-filter]")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-filter]");
     if (!button) return;

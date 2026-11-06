@@ -1285,7 +1285,8 @@ def _expected_now(ctx, p, day, now) -> dict:
     # Work 59: người MỚI vào ca mà mốc mở 59 đã chạy -> mở bù (chỉ khi mục đó Chạy thật; acc ca ngày vốn nhận việc -> bỏ)
     open59 = []
     have59 = {x["acc"].lower() for x in items if x.get("w59") and not x.get("cut")}
-    daily = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
+    # T7/CN/lễ: acc ca ngày có thể đã bị ngắt ở mốc đầu ngày -> vẫn phải mở bù
+    daily = set() if _off_day(ctx, day) else {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
 
     def want59(acc, src, row, end, why):
         low = acc.lower()
@@ -1902,24 +1903,27 @@ def _w59_reset(ctx, page, day, keep, real, step_label) -> list:
     from task_chuyen_viec_59 import enable_receiving
 
     keep_low = {a.lower() for a in keep}
-    cand = [a for a in _w59_candidates(ctx) if a.lower() not in keep_low]
+    allc = _w59_candidates(ctx)
     ctx.log(f"   • Mốc đầu tiên hôm nay: bỏ trạng thái Work 59 ngày thường – đọc % nhận việc của "
-            f"{', '.join(cand) or 'không ai'} (người lịch cho nhận lúc này: {', '.join(keep) or 'không ai'})")
+            f"{', '.join(allc) or 'không ai'} (người lịch cho nhận lúc này: {', '.join(keep) or 'không ai'})")
     state = load_state(ctx.group_id)
-    if not cand:
+    if not allc:
         if real:
             state["w59_reset_day"] = day.isoformat()
             save_state(ctx.group_id, state)
         return []
     frame = page.frame_locator('iframe[name="pnlcontent"]')
-    cur = enable_receiving(page, frame, cand, ctx.log, ctx.stop_event, ctx.pause_event, percent=None)
-    on = {a: v for a, v in cur.items() if v and v != "0"}
+    # đọc cả người lịch cho nhận: giữa ngày hết ca họ bị ngắt 0% -> cần biết % ngày thường để sáng ngày làm việc kế tiếp trả
+    cur = enable_receiving(page, frame, allc, ctx.log, ctx.stop_event, ctx.pause_event, percent=None)
+    on_all = {a: v for a, v in cur.items() if v and v != "0"}
+    on = {a: v for a, v in on_all.items() if a.lower() not in keep_low}
     unknown = [a for a, v in cur.items() if v is None]
     night = {str(a).lower() for a in ctx.cfg.get("daily_night_accs") or []}
     tool = {str(a).lower() for a in (state.get("w59_opened") or {}).get("accs") or []}
-    rec = {a: v for a, v in on.items() if a.lower() not in night | tool}
+    rec = {a: v for a, v in on_all.items() if a.lower() not in night | tool}
     ctx.log(f"   • Đang nhận mà lịch không cho nhận → NGẮT 0%: {', '.join(f'{a} ({v}%)' for a, v in on.items()) or 'không ai'}"
-            + (f" · ghi lại để sáng ngày làm việc kế tiếp trả: {', '.join(rec)}" if rec else "")
+            + (f" · ghi lại % ngày thường để sáng ngày làm việc kế tiếp trả: {', '.join(f'{a} {v}%' for a, v in rec.items())}"
+               if rec else "")
             + (f" · không đọc được: {', '.join(unknown)}" if unknown else ""))
     if not real:
         ctx.log(f"   ⇒ CHƯA ĐỔI trên CCS ({step_label} đang Chạy thử).")
@@ -1928,7 +1932,8 @@ def _w59_reset(ctx, page, day, keep, real, step_label) -> list:
     state = load_state(ctx.group_id)
     wk = state.get("w59_weekday") or {"accs": {}, "at": day.isoformat()}
     have = {a.lower() for a in wk["accs"]}
-    new = {a: v for a, v in rec.items() if done.get(a) and a.lower() not in have}
+    # người bị ngắt: chỉ ghi khi ngắt được · người lịch cho nhận (không ngắt): ghi luôn
+    new = {a: v for a, v in rec.items() if (done.get(a) or a.lower() in keep_low) and a.lower() not in have}
     wk["accs"].update(new)
     # ai đang ở ô Acc ca ngày lúc ngắt -> Thứ 2 chỉ trả nếu vẫn còn trong ô (anh bỏ ra cuối tuần thì giữ 0%)
     daily_now = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
@@ -1973,7 +1978,9 @@ def restore_weekday_w59(ctx, today=None) -> list:
                 frame = page.frame_locator('iframe[name="pnlcontent"]')
                 # B: đọc lại trước – ai đã có người đặt % (khác 0) thì giữ nguyên, chỉ trả cho ai còn 0%
                 cur = enable_receiving(page, frame, list(todo), ctx.log, ctx.stop_event, ctx.pause_event, percent=None)
-                manual = [a for a, v in cur.items() if v and v != "0"]
+                # đang đúng % ngày thường (vd tool mở cả ngày tới tối) -> coi như đã trả
+                done.update({a: True for a, v in todo.items() if cur.get(a) == v})
+                manual = [a for a, v in cur.items() if v and v != "0" and a not in done]
                 if manual:
                     ctx.log("   • Không trả (đã có người đặt % tay, giữ nguyên): "
                             + ", ".join(f"{a} {cur[a]}%" for a in manual))
@@ -2234,6 +2241,13 @@ def _failed_accs(accs, problems) -> set:
     return {a.lower() for a in accs if any(re.search(rf"\b{re.escape(a)}\b", x) for x in problems)}
 
 
+def _off_day(ctx, day) -> bool:
+    """T7 / CN / ngày lễ: Work 59 theo lịch đã chốt, kể cả acc ca ngày"""
+    from web.scheduler import is_holiday
+
+    return day.weekday() >= 5 or is_holiday(ctx.group_id, day)
+
+
 def _w59_review(ctx, day, cut, opens) -> tuple:
     """Rà soát: 1 lần đăng nhập CCS – ngắt Work 59 (0%) người bị bỏ khỏi lịch, mở (100%) người mới vào ca mà mốc đã chạy.
     Ghi sổ. Hồ sơ người bị ngắt đang giữ vẫn để Báo cáo đầu ngày chia -> (đã ngắt, đã mở, vấn đề)"""
@@ -2245,7 +2259,7 @@ def _w59_review(ctx, day, cut, opens) -> tuple:
         browser, page = xl.open_ccs_session(pw, ctx.user_acc, ctx.user_pwd, ctx.log, ctx.stop_event)
         try:
             if cut:
-                probs_cut = _close_w59(ctx, page, cut, True, "rà soát")
+                probs_cut = _close_w59(ctx, page, cut, True, "rà soát", keep_daily=not _off_day(ctx, day))
             if opens:
                 probs_open = _open_w59(ctx, page, [x["acc"] for x in opens], True, "rà soát")
         finally:
