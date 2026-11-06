@@ -2312,9 +2312,15 @@ def _plan(ctx, p, steps, day, replan=False) -> tuple:
     force = not replan and _force_restore(ctx)
     ctx.log("Bước 1/3 – Hôm trước tool có đổi gì cần trả lại không:")
     tool_did = pending or state.get("tool_changes")       # sổ ghi có cả lần rà soát tự sửa (không đánh dấu pending)
+    # Lượt lập kế hoạch chạy lại sau lỗi / server bật muộn: mốc hôm nay đã chạy thật -> trả về mặc định sẽ gỡ người mốc vừa thêm
+    ran_today = [] if replan else _ledger(state, day)["ran"]
     if replan:
         ctx.log("   • Lập lại giữa ngày sau khi đồng bộ lịch – không trả lại (đã làm lúc sáng).")
         pending = tool_did = None
+    elif ran_today and (tool_did or force):
+        ctx.log(f"   [!] Hôm nay đã có {len(ran_today)} mốc chạy thật → KHÔNG trả về mặc định (tránh gỡ người mốc vừa thêm). "
+                "Phần lệch còn lại để lượt Rà soát xử lý.")
+        tool_did = force = None
     elif not tool_did and not force:
         ctx.log("   • Không có gì cần trả lại.")
     elif not _on(steps, "restore"):

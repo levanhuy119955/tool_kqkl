@@ -21,7 +21,8 @@ from web import config_store, db, settings
 logger = logging.getLogger("ppc_web.scheduler")
 
 CHECK_SECONDS = 30
-GRACE = timedelta(hours=3)            # server tắt đúng giờ hẹn: bật lại trong khoảng này thì vẫn chạy bù
+EVENT_HOLD_MAX = timedelta(minutes=45)  # mốc trong ngày chờ lượt chính (06:45 + 2 lần chạy lại 10') tối đa chừng này
+GRACE = timedelta(hours=3)           # server tắt đúng giờ hẹn: bật lại trong khoảng này thì vẫn chạy bù
 WEEKDAY_LABELS = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 MAX_NOTIFY = 30
@@ -550,12 +551,29 @@ class Scheduler:
                              f"/tasks/{task.id}?tab=schedule&group_id={schedule['group_id']}", ("schedule", schedule["id"]))
 
     def _handle(self, task, schedule, now):
+        # lượt chính trước (vd Lập kế hoạch 06:45 trả tổng đài về mặc định), mốc trong ngày sau
+        self._handle_main(task, schedule, now)
         if task.schedule.planner:
             try:
                 self._handle_events(task, schedule, now)
             except Exception:
                 logger.exception("Planner events failed for schedule %s", schedule["id"])
-        self._handle_main(task, schedule, now)
+
+    @staticmethod
+    def _main_unsettled(schedule, now) -> bool:
+        """Lượt chính hôm nay còn chờ / chạy / sắp chạy lại sau lỗi -> mốc trong ngày chờ nó xong, không chạy chồng"""
+        from web.runner.manager import run_manager
+
+        with db.connect() as conn:
+            fresh = _row_to_dict(conn.execute("SELECT * FROM schedules WHERE id = ?", (schedule["id"],)).fetchone())
+        if not fresh or fresh.get("last_fire_key") != now.date().isoformat() or not fresh.get("last_run_id"):
+            return False
+        run = run_manager.get_run(fresh["last_run_id"])
+        if not run:
+            return False
+        if run["status"] in ("queued", "running", "paused", "stopping", "waiting_input"):
+            return True
+        return run["status"] == "failed" and fresh["retry_done"] < fresh["retry_count"]
 
     def _event_state(self, schedule, day, value=None):
         key = f"events:{schedule['id']}:{day.isoformat()}"
@@ -592,6 +610,7 @@ class Scheduler:
             return
         fired = self._event_state(schedule, today)
         changed = False
+        hold = None
         for ev in events:
             at = _parse_time(ev.get("time"))
             if not at:
@@ -601,6 +620,10 @@ class Scheduler:
             if info is None:
                 if now < moment:
                     continue
+                if hold is None:
+                    hold = self._main_unsettled(schedule, now)
+                if hold and now - moment <= EVENT_HOLD_MAX:
+                    continue                      # chờ lượt chính (tối đa EVENT_HOLD_MAX), rồi chạy mốc dù lượt chính chưa xong
                 if now - moment > timedelta(hours=2):
                     fired[ev["id"]] = {"skipped": "quá giờ (server không chạy lúc tới mốc)"}
                     changed = True
