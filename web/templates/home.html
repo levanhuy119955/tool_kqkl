@@ -78,6 +78,21 @@
   </div>
 </section>
 {% endif %}
+<section class="dashboard-section ov-running" id="running-now" aria-label="Đang chạy">
+  <div class="section-heading"><div><h2>Đang chạy{% if running_runs|default([]) %} <span class="ov-count">{{ running_runs|length }}</span>{% endif %}</h2><p>Lượt đang chạy / tạm dừng / xếp hàng · bấm để mở log</p></div></div>
+  <div class="ov-run-list">
+    {% for run in running_runs|default([]) %}
+    <a class="ov-run st-{{ 'hung' if run.suspected_hung else run.status }}" href="/tasks/{{ run.task_id }}?run={{ run.id }}">
+      <span class="ov-run-dot" aria-hidden="true"></span>
+      <span class="ov-run-copy"><b>{{ run.task_name }} <small>#{{ run.id }}</small></b>
+        <small>{{ run.status_label }} · đã chạy {{ run.elapsed }}</small></span>
+      <span class="ov-run-go">Mở log →</span>
+    </a>
+    {% else %}
+    <p class="ov-empty">Không có lượt nào đang chạy.</p>
+    {% endfor %}
+  </div>
+</section>
 </div>
 
 {% if pending_prompts|default([]) %}
@@ -184,12 +199,16 @@
     {% for d in week %}
     <div class="ov-day {{ 'is-weekend' if d.weekend }} {{ 'is-first' if loop.first }}" style="--i: {{ loop.index0 }}">
       <h3>{{ d.dow }} <small>{{ d.date }}{{ " · mai" if loop.first }}{{ " · lễ" if d.holiday }}</small><span class="n" title="Số lượt hẹn giờ">{{ d['items']|selectattr('time')|list|length }}</span></h3>
+      <div class="ov-day-items">
       {% for it in d['items'] %}
-      <a class="ov-it {{ 'k-' ~ it.kind if it.kind }}" href="{{ it.href }}" title="{{ it.label }}">
-        {% if it.time %}<time>{{ it.time }}{% if it['end'] %}–{{ it['end'] }}{% endif %}</time>{% endif %}<span>{{ it.label }}</span></a>
+      <a class="ov-it {{ 'k-' ~ it.kind if it.kind }}" href="{{ it.href }}"
+         title="{{ it.time }}{{ '–' ~ it['end'] if it['end'] }} · {{ it.label }}">
+        <time>{{ it.time or '—' }}{% if it['end'] %}<small>→{{ it['end'] }}</small>{% endif %}</time>
+        <span>{% if it.kind == 'duty' %}<i class="ov-tag">Trực</i>{% endif %}{{ it.label }}</span></a>
       {% else %}
       <p class="ov-empty">Không có lịch</p>
       {% endfor %}
+      </div>
     </div>
     {% endfor %}
   </div>

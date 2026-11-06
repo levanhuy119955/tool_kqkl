@@ -3001,27 +3001,58 @@ a.ov-pill:hover { filter: brightness(.95); text-decoration: underline; }
 .ov-off { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 12px; }
 .ov-off a { color: var(--accent); }
 
-/* lịch 7 ngày tới */
-.ov-days { display: grid; grid-template-columns: repeat(7, minmax(132px, 1fr)); gap: 12px; overflow-x: auto; padding: 2px 2px 4px; }
-.ov-day { min-width: 0; padding: 12px 12px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
-  animation: ppc-fade-up .45s var(--ease-out) both; animation-delay: calc(.05s * var(--i, 0) + .3s);
-  transition: transform .2s var(--ease-out), box-shadow .2s var(--ease-out); }
-.ov-day:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(15, 23, 42, .08); }
-.ov-day.is-weekend { background: var(--surface-subtle); }
-.ov-day.is-first { box-shadow: inset 0 3px 0 var(--accent); }
-.ov-day.is-first:hover { box-shadow: inset 0 3px 0 var(--accent), 0 6px 18px rgba(15, 23, 42, .08); }
-.ov-day h3 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border);
-  font-size: 15px; white-space: nowrap; }
-.ov-day.is-first h3 { color: var(--accent); }
+/* lịch 7 ngày tới (06/11): bảng 7 cột có khung – đầu cột = ngày, mỗi việc 1 thẻ (giờ trên, tên dưới); việc trực viền xanh */
+.ov-days { display: grid; grid-template-columns: repeat(7, minmax(128px, 1fr)); overflow-x: auto; border: 1px solid var(--border);
+  border-radius: 12px; background: var(--surface); }
+.ov-day { display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--border);
+  animation: ppc-fade-up .45s var(--ease-out) both; animation-delay: calc(.04s * var(--i, 0) + .3s); }
+.ov-day:first-child { border-left: 0; }
+.ov-day h3 { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle); font-size: 15px; white-space: nowrap; }
 .ov-day h3 small { color: var(--text-muted); font-size: 12px; font-weight: 400; }
-.ov-day h3 .n { margin-left: auto; padding: 0 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-subtle);
-  color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.ov-it { display: block; margin: 0 -6px 3px; padding: 5px 6px; border-radius: 8px; color: var(--text); font-size: 13px; line-height: 1.35;
-  text-decoration: none; transition: background-color .15s ease; }
-.ov-it:hover { background: var(--accent-soft); color: var(--accent); }
-.ov-it time { display: block; color: var(--text-muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ov-it.k-duty span { color: var(--success); }
-.ov-it.k-warn span { color: var(--warning); font-weight: 600; }
+.ov-day h3 .n { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface);
+  color: var(--text-muted); font-size: 11px; font-weight: 600; text-align: center; }
+.ov-day.is-weekend h3 { background: color-mix(in srgb, var(--success-soft) 60%, var(--surface-subtle)); }
+.ov-day.is-first h3 { box-shadow: inset 0 3px 0 var(--accent); color: var(--accent); }
+.ov-day.is-weekend { background: color-mix(in srgb, var(--surface-subtle) 50%, var(--surface)); }
+.ov-day-items { display: flex; flex: 1; flex-direction: column; gap: 6px; padding: 8px; }
+.ov-it { display: block; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  color: var(--text); font-size: 12.5px; line-height: 1.35; text-decoration: none;
+  transition: border-color .15s ease, background-color .15s ease; }
+.ov-it:hover { border-color: var(--accent); background: var(--accent-soft); }
+.ov-it time { display: block; margin-bottom: 1px; color: var(--text-muted); font-size: 11px; font-weight: 700;
+  font-variant-numeric: tabular-nums; }
+.ov-it time small { margin-left: 1px; font-weight: 500; }
+.ov-it span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.ov-it.k-duty { border-color: color-mix(in srgb, var(--success) 40%, var(--border)); border-left: 3px solid var(--success);
+  background: var(--success-soft); }
+.ov-it.k-duty time { color: var(--success); }
+.ov-it.k-warn { border-color: var(--warning); border-left: 3px solid var(--warning); background: var(--warning-soft); color: var(--warning);
+  font-weight: 600; }
+.ov-tag { margin-right: 5px; padding: 0 5px; border-radius: 4px; background: var(--success); color: #fff; font-size: 10px; font-style: normal;
+  font-weight: 700; letter-spacing: .02em; vertical-align: 1px; }
+:root[data-theme="dark"] .ov-tag { color: #0b1a10; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ov-tag { color: #0b1a10; } }
+.ov-day-items .ov-empty { margin: 4px 2px; }
+.ov-empty { margin: 4px 0; color: var(--text-muted); font-size: 12px; }
+
+/* Đang chạy (ngay dưới Cần xử lý ngay) */
+.ov-count { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--success-soft); color: var(--success);
+  font-size: 12px; vertical-align: 2px; }
+.ov-run-list { display: grid; gap: 6px; }
+.ov-run { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 10px; color: var(--text); text-decoration: none; transition: background-color .15s ease; }
+.ov-run:hover { background: var(--accent-soft); }
+.ov-run-copy { display: grid; gap: 1px; min-width: 0; }
+.ov-run-copy b small { color: var(--text-muted); font-weight: 500; }
+.ov-run-copy > small { overflow: hidden; color: var(--text-muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.ov-run-go { color: var(--accent); font-size: 12.5px; white-space: nowrap; }
+.ov-run-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--success); animation: ppc-pulse-dot 1.6s ease-in-out infinite; }
+.ov-run.st-queued .ov-run-dot, .ov-run.st-paused .ov-run-dot { background: var(--text-muted); animation: none; }
+.ov-run.st-waiting_input .ov-run-dot, .ov-run.st-stopping .ov-run-dot { background: var(--warning); }
+.ov-run.st-hung { border-color: var(--warning); background: var(--warning-soft); }
+.ov-run.st-hung .ov-run-dot { background: var(--warning); }
+@keyframes ppc-pulse-dot { 50% { opacity: .35; } }
 
 @media (max-width: 1500px) {
   .ov-hide-md { display: none; }
@@ -3048,5 +3079,5 @@ a.ov-pill:hover { filter: brightness(.95); text-decoration: underline; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ov-card, .ov-row, .ov-tl li, .ov-day, .ov-spark, .ov-result .result-bar span { animation: none; }
-  .ov-live::before, .ov-pill.st-run::before, .ov-tl .k-going .mk, .ov-tl .k-going a { animation: none; }
+  .ov-live::before, .ov-pill.st-run::before, .ov-tl .k-going .mk, .ov-tl .k-going a, .ov-run-dot { animation: none; }
 }

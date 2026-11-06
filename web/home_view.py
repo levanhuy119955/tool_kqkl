@@ -339,7 +339,7 @@ def _week(user, schedules, task_names, today) -> list:
                     continue
             if s["task_id"] == "cau_hinh_truc":
                 duty = s
-                label, href = "Cấu hình trực – lập kế hoạch", f"/tasks/{s['task_id']}?tab=today"
+                label, href = "Lập kế hoạch trực", f"/tasks/{s['task_id']}?tab=today"
             else:
                 label, href = _short(name), f"/tasks/{s['task_id']}"
             cell["items"].append({"time": s["run_time"], "end": s.get("stop_time") or "", "label": label, "href": href, "kind": ""})
@@ -371,10 +371,10 @@ def _duty_week(user, schedule, days, out):
                                       "kind": "warn"})
             for e in events or []:
                 label = re.sub(r"\s*\(.*\)$", "", str(e.get("label") or "")).replace("mốc ", "")
-                cell["items"].append({"time": e["time"], "end": "", "label": f"Trực: {label}", "href": href, "kind": "duty"})
+                cell["items"].append({"time": e["time"], "end": "", "label": label, "href": href, "kind": "duty"})
         pre = duty.preview_event(schedule["group_id"], day, cfg)
         if pre:
-            cell["items"].append({"time": pre["time"], "end": "", "label": "Trực: " + pre["label"].split(" (")[0], "href": href,
+            cell["items"].append({"time": pre["time"], "end": "", "label": pre["label"].split(" (")[0], "href": href,
                                   "kind": "duty"})
 
 
