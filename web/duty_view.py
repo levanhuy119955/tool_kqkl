@@ -166,16 +166,18 @@ def today_view(user, group_id, now=None) -> dict:
     checks = [e for e in events if e["id"].startswith("chk:")]
     for ev in sorted((e for e in events if not e["id"].startswith("chk:")), key=lambda e: e["time"]):
         rows.append(_event_row(ev, fired.get(ev["id"]), runs, now, enabled))
-    changes = [c for c in state.get("watch_changes") or [] if c.get("day") == today.isoformat()]
     check_rows = [_event_row(ev, fired.get(ev["id"]), runs, now, enabled) for ev in checks]
     check_info = {
         "total": len(checks), "done": sum(1 for r in check_rows if r["status"] in ("done", "warn")),
         "failed": [r for r in check_rows if r["status"] == "failed"],
         "next": next((r["time"] for r in check_rows if r["status"] == "wait"), ""),
-        "changes": changes,
         # lượt rà soát có mục cần kiểm tra (lịch đổi, 2 server lệch, tự sửa…) – trước chỉ hiện 'sửa tay' nên các mục này bị ẩn
-        "warned": [{"time": r["time"], "text": r["run"]["summary"] or "", "run": r["run"]["id"]}
-                   for r in check_rows if r["status"] == "warn"],
+        # từng lượt rà soát đã chạy (mới nhất trước): tóm tắt dễ đọc + dòng chi tiết + link log
+        "runs": [{"time": r["time"], "status": r["status"], "run": r["run"]["id"],
+                  "text": r["run"]["error"] or r["run"]["summary"] or "",
+                  **{k: v for k, v in ((state.get("check_detail") or {}).get(str(r["run"]["id"])) or {}).items()
+                     if k in ("head", "lines", "still", "dry")}}
+                 for r in reversed(check_rows) if r["run"] and r["status"] in ("done", "warn", "failed")],
         "first": checks[0]["time"] if checks else "", "last": checks[-1]["time"] if checks else "",
     }
 

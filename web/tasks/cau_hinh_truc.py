@@ -794,6 +794,14 @@ def _outlook(ctx, p, day, hm, exp, steps, events) -> dict:
     return out
 
 
+def _check_head(synced, found, new_alerts, fixed, gone, plan_new, errors) -> list:
+    """Tóm tắt 1 lượt rà soát cho tab 📅 Hôm nay: ['lịch trực đổi 1 chỗ', 'tổng đài lệch lịch 2 chỗ', '2 lỗi'] ([] = không có gì mới)"""
+    lech = [x for x in new_alerts if not x.startswith("[LỖI]")]
+    parts = ((synced, "lịch trực đổi {} chỗ"), (found, "có người sửa tay tổng đài ({})"), (lech, "tổng đài lệch lịch {} chỗ"),
+             (fixed, "đã tự sửa {} chỗ"), (gone, "hết lệch {} chỗ"), (plan_new, "kế hoạch đổi {} mốc"), (errors, "{} lỗi"))
+    return [t.format(len(n)) for n, t in parts if n]
+
+
 def _check(ctx, p, day) -> tuple:
     """Rà soát (hậu kiểm, anh HuyLV 03/11) – log + Vala theo góc nhìn người dùng:
       ① Lịch trực: có gì MỚI so với lần trước (đồng bộ Lịch đã chốt ↔ Lịch CCS, mục 7) – lịch hôm nay đổi -> lập lại mốc
@@ -1072,6 +1080,16 @@ def _check(ctx, p, day) -> tuple:
         state["watch"] = watch
         if found:
             state["watch_changes"] = ((state.get("watch_changes") or []) + [{**f, "day": day.isoformat()} for f in found])[-100:]
+        # nội dung từng lượt cho tab 📅 Hôm nay (thay vì chỉ đếm "lệch mới 2, 2 lỗi")
+        detail = ([f"Lịch trực: {x}" for x in synced] + [f"[{f['server']}] sửa tay: {f['text']}" for f in found]
+                  + new_alerts + [f"Đã tự sửa: {x}" for x in fixed] + [f"Hết lệch: {x}" for x in gone]
+                  + [f"Kế hoạch: {x}" for x in plan_new])
+        head = _check_head(synced, found, new_alerts, fixed, gone, plan_new, errors)
+        if getattr(ctx, "run_id", None):
+            notes = {k: v for k, v in (state.get("check_detail") or {}).items() if v.get("day") == day.isoformat()}
+            notes[str(ctx.run_id)] = {"day": day.isoformat(), "head": head, "lines": detail[:30],
+                                      "still": len(still), "dry": dry_run}
+            state["check_detail"] = notes
         save_state(ctx.group_id, state)
         parts = [f"Rà soát {now}:"]
         parts.append(f"lịch đổi {len(synced)}" if synced else "lịch không đổi")

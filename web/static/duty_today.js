@@ -188,19 +188,33 @@
     // rà soát gộp 1 dòng
     const c = d.checks;
     if (c.total) {
-      const warned = c.warned || [];
-      const bad = c.changes.length || warned.length;
+      const runs = c.runs || [];
+      const bad = runs.some((x) => x.status !== "done");
       const row = el("div", `dt-row dt-checks ${bad ? "dt-warn" : ""}`);
       row.append(el("span", "dt-time", `${c.first}–${c.last}`));
       row.append(el("span", "dt-icon", bad ? "⚠" : "🔍"));
       const body = el("div", "dt-body");
       body.append(el("div", "dt-title", `Rà soát tổng đài: ${c.done}/${c.total} lượt đã chạy`
         + (c.next ? ` · lượt tới ${c.next}` : "")));
-      body.append(el("div", "dt-status", c.changes.length ? `Có ${c.changes.length} thay đổi do người sửa tay:` : "Không ai sửa tay."));
-      c.changes.forEach((x) => body.append(el("div", "dt-result dt-err", `${x.at} [${x.server}] ${x.text}`)));
-      if (warned.length) body.append(el("div", "dt-status", `Có ${warned.length} lượt cần kiểm tra (chi tiết trong log lượt):`));
-      warned.forEach((x) => body.append(el("div", "dt-result dt-err", `${x.text} (lượt #${x.run})`)));
-      c.failed.forEach((x) => body.append(el("div", "dt-result dt-err", `Lượt rà soát ${x.time} lỗi: ${x.run?.error || ""}`)));
+      // mỗi lượt 1 dòng (mới nhất trên cùng): giờ · có gì thay đổi · link log; lượt có thay đổi kèm vài dòng chi tiết
+      const MAX_LINES = 4;
+      runs.forEach((x) => {
+        const head = x.head ? (x.head.length ? x.head.join(" · ") : "không có gì mới")
+          : x.text.replace(/^Rà soát \d\d:\d\d:\s*/, "");          // lượt chạy trước bản này: dùng tóm tắt cũ
+        const line = el("div", `dt-result ${x.status === "done" ? "" : "dt-err"}`);
+        line.append(`${ICON[x.status] || ""} ${x.time} – ${head.charAt(0).toUpperCase()}${head.slice(1)}`
+          + (x.still ? ` (còn ${x.still} chỗ đã báo trước)` : "") + (x.dry ? " [chạy thử]" : "") + " · ");
+        line.append(link(logHref(x.run), `xem log #${x.run}`, `Log đầy đủ lượt rà soát #${x.run}`));
+        body.append(line);
+        const sub = (t) => {
+          const d = el("div", "dt-result dt-sub", t);
+          d.style.paddingLeft = "22px";
+          body.append(d);
+        };
+        (x.lines || []).slice(0, MAX_LINES).forEach((t) => sub(`• ${t}`));
+        if ((x.lines || []).length > MAX_LINES) sub(`… còn ${x.lines.length - MAX_LINES} dòng – xem log`);
+      });
+      if (!runs.length) body.append(el("div", "dt-status", "Chưa có lượt rà soát nào chạy hôm nay."));
       row.append(body);
       row.append(el("div", "dt-acts"));
       row.title = "Chỉ đọc 2 server, so với lần trước; có người sửa tay thì ghi lại + gửi Vala (không sửa lại). Danh sách từng lượt: tab Lịch sử.";
