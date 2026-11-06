@@ -1098,12 +1098,59 @@ def _group_scoring_profiles(group_id, kind="task7"):
     ]
 
 
-def _run_access(user, run_id):
+def _group_run_perm(user, run):
+    """Task chỉ chạy 1 lượt/nhóm (continuous): người có quyền dùng task trong nhóm của lượt được XEM; có quyền sửa cấu hình
+    -> được Dừng / Tạm dừng. -> None | 'view' | 'edit'"""
+    task = task_catalog().get(run["task_id"])
+    if not task or not task.one_at_a_time or run.get("group_id") is None:
+        return None
+    with db.connect() as conn:
+        perm = conn.execute(
+            "SELECT can_use, can_edit_config FROM member_task_perms WHERE user_id = ? AND group_id = ? AND task_id = ?",
+            (user["id"], run["group_id"], run["task_id"]),
+        ).fetchone()
+    if not perm or not perm["can_use"]:
+        return None
+    return "edit" if perm["can_edit_config"] else "view"
+
+
+def _can_see_run(user, run, need="view") -> bool:
+    """need: 'view' (log, file) · 'control' (dừng / tạm dừng / chụp ảnh) · 'own' (xóa lượt)"""
+    if run["user_id"] == user["id"] or user["is_admin"] or user["id"] in (run.get("share_user_ids") or []):
+        return True
+    if need == "own":
+        return False
+    perm = _group_run_perm(user, run)
+    return perm == "edit" if need == "control" else perm is not None
+
+
+def _group_active_runs(user, spec, groups) -> list:
+    """Lượt đang chạy / xếp hàng của NGƯỜI KHÁC cho task 1 lượt/nhóm, trong các nhóm user được dùng task – để mọi người
+    thấy 'đang chạy bởi ai' mà không phải bấm Chạy mới biết"""
+    if not spec or not spec.one_at_a_time or not groups:
+        return []
+    gids = [int(g["id"]) for g in groups]
+    with db.connect() as conn:
+        ids = [row["id"] for row in conn.execute(
+            f"""SELECT id FROM runs WHERE task_id = ? AND user_id != ? AND status IN
+                ('queued', 'running', 'paused', 'stopping') AND group_id IN ({','.join('?' * len(gids))})
+                ORDER BY created_at""", (spec.id, user["id"], *gids)).fetchall()]
+    out = []
+    for run in filter(None, map(run_manager.get_run, ids)):
+        if _can_see_run(user, run):
+            run = _run_json(run)
+            run["can_control"] = _can_see_run(user, run, "control")
+            out.append(run)
+    return out
+
+
+def _run_access(user, run_id, need="view"):
     run = run_manager.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Không tìm thấy lượt chạy.")
-    if run["user_id"] != user["id"] and not user["is_admin"] and user["id"] not in (run.get("share_user_ids") or []):
-        raise HTTPException(status_code=403, detail="Bạn không có quyền xem lượt chạy này.")
+    if not _can_see_run(user, run, need):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xem lượt chạy này." if need == "view" else
+                            "Bạn chỉ được xem lượt này – cần quyền sửa cấu hình task để dừng / tạm dừng.")
     return run
 
 
@@ -1341,6 +1388,7 @@ def task_page(request: Request, task_id: str, tab: str = ""):
     for run in task_runs:
         run["created_vn_date"] = _vietnam_date(run["created_at"])
     files_by_run = {run["id"]: run_manager.files(run["id"]) for run in task_runs}
+    group_runs = _group_active_runs(user, spec, groups)
     form_defaults = {}
     if spec:
         for param in spec.params:
@@ -1372,6 +1420,7 @@ def task_page(request: Request, task_id: str, tab: str = ""):
         groups=groups,
         selected_tab=tab,
         task_runs=task_runs,
+        group_runs=group_runs,
         files_by_run=files_by_run,
         form_defaults=form_defaults,
         profile_options=profile_options,
@@ -4044,7 +4093,7 @@ def api_run_shot(request: Request, run_id: int, shot_id: str):
 def api_request_run_screenshot(request: Request, run_id: int):
     user = _require_api_user(request)
     _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
-    run = _run_access(user, run_id)
+    run = _run_access(user, run_id, "control")
     task = task_catalog().get(run["task_id"])
     if not task or not task.supports_screenshot:
         raise HTTPException(status_code=400, detail="Task này chưa hỗ trợ chụp ảnh màn hình.")
@@ -4142,7 +4191,7 @@ def api_delete_run(request: Request, run_id: int):
     """Xóa 1 lượt đã kết thúc của chính mình (quản trị xóa được lượt của mọi người): log, file kết quả, ảnh chụp"""
     user = _require_api_user(request)
     _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
-    run = _run_access(user, run_id)
+    run = _run_access(user, run_id, "own")
     if run["status"] not in {"completed", "failed", "stopped"}:
         raise HTTPException(status_code=409, detail="Lượt đang chạy / xếp hàng – Dừng hẳn trước rồi mới xóa.")
     deleted = run_manager.delete_runs([run_id])
@@ -4172,7 +4221,7 @@ def api_clear_task_runs(request: Request, task_id: str):
 def api_control_run(request: Request, run_id: int, action: str):
     user = _require_api_user(request)
     _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
-    run = _run_access(user, run_id)
+    run = _run_access(user, run_id, "control")
     if action not in {"pause", "resume", "stop", "kill"}:
         raise HTTPException(status_code=404, detail="Thao tác không tồn tại.")
     spec = task_catalog().get(run["task_id"])
@@ -4235,7 +4284,7 @@ def api_admin_control_run(request: Request, run_id: int, action: str):
 async def websocket_run(websocket: WebSocket, run_id: int):
     user = _session(websocket)
     run = run_manager.get_run(run_id)
-    if not user or not run or (run["user_id"] != user["id"] and not user["is_admin"]):
+    if not user or not run or not _can_see_run(user, run):
         await websocket.close(code=4403)
         return
     await websocket.accept()

@@ -181,7 +181,7 @@ class RunManager:
                 raise ValueError("Không tìm thấy mật khẩu CCS đã xác minh. Hãy đăng nhập lại.")
             user_pwd = security.decrypt_secret(credential["pwd_enc"])
         with db.connect() as conn:
-            if task.kind == "continuous":
+            if task.one_at_a_time:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
                     """SELECT r.id, r.user_id, r.started_at, r.created_at, u.acc
@@ -296,13 +296,19 @@ class RunManager:
     def task_statuses(self, user_id):
         tasks = task_catalog()
         by_task = {}
+        # task 1 lượt/nhóm: lượt người khác đang chạy trong nhóm mình được dùng task cũng hiện 'đang chạy'
+        shared = [t for t, spec in tasks.items() if spec.one_at_a_time]
         with db.connect() as conn:
             rows = conn.execute(
-                """SELECT task_id, status, suspected_hung, waiting_prompt_id, created_at
-                   FROM runs WHERE user_id = ? AND (status IN ('running','queued','paused','stopping')
-                        OR id IN (SELECT MAX(id) FROM runs WHERE user_id = ? GROUP BY task_id))
+                f"""SELECT task_id, status, suspected_hung, waiting_prompt_id, created_at
+                   FROM runs r WHERE (user_id = ? AND (status IN ('running','queued','paused','stopping')
+                        OR id IN (SELECT MAX(id) FROM runs WHERE user_id = ? GROUP BY task_id)))
+                     OR (status IN ('running','queued','paused','stopping')
+                         AND task_id IN ({','.join('?' * len(shared)) or "''"})
+                         AND EXISTS (SELECT 1 FROM member_task_perms p WHERE p.user_id = ? AND p.group_id = r.group_id
+                                     AND p.task_id = r.task_id AND p.can_use = 1))
                    ORDER BY created_at DESC, id DESC""",
-                (user_id, user_id),
+                (user_id, user_id, *shared, user_id),
             ).fetchall()
         for row in rows:
             by_task.setdefault(row["task_id"], []).append(row)

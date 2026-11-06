@@ -88,6 +88,12 @@ class TaskSpec:
     persist_keys: tuple[str, ...] = ()
     supports_screenshot: bool = False
     schedule: ScheduleSpec | None = None
+    # mỗi nhóm chỉ 1 lượt cùng lúc (cùng xử lý 1 hàng đợi CCS -> chạy song song sẽ xung đột). Task 'continuous' luôn vậy
+    single_run: bool = False
+
+    @property
+    def one_at_a_time(self) -> bool:
+        return self.kind == "continuous" or self.single_run
 
 
 @dataclass

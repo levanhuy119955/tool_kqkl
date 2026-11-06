@@ -496,6 +496,7 @@ TASK = TaskSpec(
     name="Gán thư chưa xác định",
     menu="CCS",
     kind="report",
+    single_run=True,                    # cùng quét 1 mục Thư Chưa xác định -> mỗi nhóm 1 lượt (khóa riêng vẫn chặn khác nhóm)
     services=("ccs", "vala"),           # vala: nhắn NV xử lý tay
     supports_pause=True,
     supports_screenshot=True,

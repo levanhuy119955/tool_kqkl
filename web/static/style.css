@@ -3081,3 +3081,10 @@ a.ov-pill:hover { filter: brightness(.95); text-decoration: underline; }
   .ov-card, .ov-row, .ov-tl li, .ov-day, .ov-spark, .ov-result .result-bar span { animation: none; }
   .ov-live::before, .ov-pill.st-run::before, .ov-tl .k-going .mk, .ov-tl .k-going a, .ov-run-dot { animation: none; }
 }
+
+/* Task 1 lượt/nhóm: lượt người khác đang chạy (trang task, tab Chạy) */
+.group-run { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; padding: 10px 12px;
+  border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-soft); }
+.group-run-text { display: flex; flex: 1 1 220px; flex-direction: column; gap: 2px; min-width: 0; }
+.group-run-text small { color: var(--warning); }
+.group-run .task-run-actions { margin-top: 0; }

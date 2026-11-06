@@ -77,6 +77,28 @@
       <div><h2>Tham số lượt chạy</h2><p>Điền từ trên xuống (rê chuột vào ô để xem giải thích) rồi bấm ▶ Chạy.</p></div>
       <button type="button" class="help-button" data-help-topic="task.{{ task.id }}" title="Hướng dẫn task này: tham số, ví dụ, lưu ý">?</button>
     </div>
+    {% for run in group_runs %}
+    {# task chỉ chạy 1 lượt/nhóm: người khác đang chạy -> ai dùng task cũng thấy; quyền sửa cấu hình mới được dừng #}
+    <div class="group-run" data-task-run="{{ run.id }}" data-run-status="{{ run.status }}">
+      <span class="status-light status-{{ 'suspected_hung' if run.suspected_hung else run.status }}"></span>
+      <div class="group-run-text">
+        <strong>{{ run.status_label }} bởi {{ run.user_acc }}</strong>
+        <span>từ {{ (run.started_at or run.created_at)|vn_datetime }} · lượt #{{ run.id }}{% if run.group_name %} · nhóm {{ run.group_name }}{% endif %}{% if run.scheduled %} · ⏰ Hẹn giờ{% endif %}</span>
+        <small>Task này mỗi nhóm chỉ chạy 1 lượt – lượt này dừng thì mới chạy được lượt mới.</small>
+      </div>
+      <div class="task-run-actions">
+        <button type="button" class="button-secondary" data-view-run="{{ run.id }}" title="Mở log lượt đang chạy (chỉ xem).">Xem log</button>
+        {% if run.can_control %}
+        {% if run.supports_pause and run.status in ['running', 'paused'] %}
+        <button type="button" class="icon-button" data-run-action="{{ 'resume' if run.status == 'paused' else 'pause' }}" data-run-id="{{ run.id }}" title="{{ 'Tiếp tục lượt đang tạm dừng.' if run.status == 'paused' else 'Tạm dừng lượt tại điểm an toàn.' }}">
+          <svg class="icon"><use href="{{ '#icon-play' if run.status == 'paused' else '#icon-pause' }}"></use></svg>
+        </button>
+        {% endif %}
+        <button type="button" class="icon-button action-stop" data-run-action="stop" data-run-id="{{ run.id }}" title="Dừng hẳn lượt của {{ run.user_acc }} (bạn có quyền sửa cấu hình task)."><svg class="icon"><use href="#icon-stop"></use></svg></button>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
     <form class="task-run-form" data-run-form>
       {% if groups|length > 1 or (task.kind == 'continuous' and groups) %}
       <label>Nhóm sử dụng

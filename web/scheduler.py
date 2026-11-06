@@ -771,7 +771,15 @@ class Scheduler:
             run = run_manager.create_run(dict(user), task, schedule["group_id"], params,
                                          schedule_id=schedule["id"], share_user_ids=share_ids)
         except ContinuousRunConflict as exc:
-            self._note(schedule, f"{now:%d/%m %H:%M}: không bật được - {exc}", last_fire_key=key)
+            if retry or manual_by or event:
+                self._note(schedule, f"{now:%d/%m %H:%M}: không bật được - {exc}", last_fire_key=key)
+                return None
+            # lượt chính của ngày gặp lượt chạy tay: KHÔNG đánh dấu đã chạy -> mỗi vòng kiểm tra thử lại, lượt kia dừng là tự bật
+            mark = f"{now:%d/%m}: CHỜ"
+            if not str(schedule.get("last_note") or "").startswith(mark):
+                self._notify_owner(schedule, task, f"⏰ {task.name}: chưa bật được – đang có lượt khác",
+                                   f"{exc} Lượt đó dừng thì lịch tự bật (trước giờ tắt).")
+            self._note(schedule, f"{mark} lượt đang chạy dừng thì tự bật - {exc}")
             return None
         except ValueError as exc:
             self._pause(task, schedule, str(exc))
