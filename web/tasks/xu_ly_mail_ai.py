@@ -17,6 +17,7 @@ from web.tasks import ConfigField, Param, RunResult, ScheduleSpec, TaskSpec
 
 TASK_ID = "xu_ly_mail_ai"
 MODE_DRY = "Chạy thử (chỉ đọc + phân loại, ghi 'sẽ làm gì')"
+LINK_OTHER_OFF, LINK_OTHER_LOG, LINK_OTHER_ON = "Tắt", "Chỉ ghi log (chạy thử)", "Bật"
 MODE_REAL = "Chạy thật (đóng hồ sơ / tạo ICD / chuyển NV trên CCS)"
 JOURNAL_FILE = "mail_ai_log.jsonl"
 # kết quả 1 hồ sơ (tab 📊 Tổng kết): khóa -> nhãn
@@ -87,11 +88,21 @@ def outcome(rows, dry) -> tuple:
     cat = req.get("category", "")
     conf = req.get("confidence", "")
     label = f"{cat} ({conf})" if cat else ""
-    linked = by.get("LINKED_ICD") or by.get("DRY_RUN_WOULD_LINK_ICD")
-    link_txt = f" + ICD liên kết cho {linked.get('linked_to_handler')}" if linked else ""
+    linked = by.get("LINKED_ICD") or by.get("LINKED_ICD_OTHER_PROFILE") or by.get("DRY_RUN_WOULD_LINK_ICD")
+    link_txt = (f" + ICD liên kết cho {linked.get('linked_to_handler')}"
+                + (f" ({linked.get('reasoning', '')[:80]})" if linked.get("applied") == "LINKED_ICD_OTHER_PROFILE" else "")
+                if linked else "")
+    # ICD liên kết bản 2 – chế độ 'chỉ ghi log' tìm ở hồ sơ khác: ghi kèm 'sẽ làm gì' để anh đối chiếu
+    trial = by.get("WOULD_LINK_OTHER_PROFILE") or by.get("WOULD_HANDOFF_MANY_OTHER_PROFILES")
+    if trial:
+        link_txt += (f" [thử hồ sơ khác: sẽ nối cho {trial.get('linked_to_handler')} – {trial.get('reasoning', '')[:80]}]"
+                     if trial.get("applied") == "WOULD_LINK_OTHER_PROFILE"
+                     else f" [thử hồ sơ khác: nhiều NV – {trial.get('reasoning', '')[:80]}, sẽ chuyển NV]")
     # đóng trùng ICD của thư khác (hồ sơ nhiều thư)
     dup_ok = [r.get("incident_id_target") for r in rows if r.get("applied") == "DONG_TRUNG_OK"]
-    dup_bad = [r for r in rows if r.get("applied") in ("DONG_TRUNG_LOI", "DONG_TRUNG_BO_QUA", "DONG_TRUNG_KHONG_THAY")]
+    # không thấy ICD riêng của thư phụ = thư nằm luôn trong ICD vừa xử lý, không có gì để đóng (anh HuyLV kiểm tra 03/11)
+    # -> chỉ ghi log, không bắt NV kiểm tra; nếu sau này ICD đó hiện ra, lượt hồ sơ kẹt tự đóng trùng
+    dup_bad = [r for r in rows if r.get("applied") in ("DONG_TRUNG_LOI", "DONG_TRUNG_BO_QUA")]
     link_txt += (f" + đóng trùng ICD {', '.join(dup_ok)}" if dup_ok else "") + (
         f" (đóng trùng chưa xong: {dup_bad[0].get('reasoning', '')[:120]})" if dup_bad else "")
     if not cat and dup_ok and not dup_bad:
@@ -213,6 +224,8 @@ def _run(ctx):
         "RPA_SCREENSHOTS": "1",                 # chỉ chụp lúc LỖI (cập nhật thư / không đọc được thư) -> file của lượt
         "MAILAI_SHOT_DIR": str(ctx.output_dir),
         "RPA_LABEL_THRESHOLDS": json.dumps(_label_thresholds(ctx.cfg.get("mai_label_thresholds"))),
+        "RPA_LINK_OTHER_PROFILES": {LINK_OTHER_OFF: "off", LINK_OTHER_ON: "on"}.get(
+            ctx.cfg.get("mai_link_other_profiles"), "log"),
     })
     import mail_ai.classify as ai
     import mail_ai.queue_runner as q
@@ -372,6 +385,11 @@ TASK = TaskSpec(
                     category="Xử lý hồ sơ"),
         ConfigField("mai_check_owner", "Kiểm tra hồ sơ do tài khoản tool giữ", "bool", True,
                     "Hồ sơ người khác giữ thì không đụng tới.", category="Xử lý hồ sơ"),
+        ConfigField("mai_link_other_profiles", "ICD liên kết: tìm ở hồ sơ khác của khách", "select", LINK_OTHER_LOG,
+                    "Hồ sơ đang chứa mail không có ICD cũ phù hợp -> tìm HSKH khác theo MST / email / SĐT trong mail. Chỉ ghi "
+                    "log = chỉ ghi 'sẽ nối sang hồ sơ X' rồi xử lý như bình thường (để anh kiểm tra trước). Bật = tạo ICD 136 "
+                    "trên hồ sơ có ICD cũ, NKXL hồ sơ mail ghi link hồ sơ đó.",
+                    options=(LINK_OTHER_OFF, LINK_OTHER_LOG, LINK_OTHER_ON), category="Nhãn & ICD liên kết"),
         ConfigField("mai_categories", "Nhãn phân loại", "json", _default_json("categories"),
                     "Mỗi thẻ là 1 nhãn: mã nhãn, mô tả cho AI, mã trạng thái xử lý, Work tạo ICD và bật / tắt ICD liên kết. "
                     "Lấy từ bản desktop ngày 28/10/2026. Sửa nhãn / mô tả -> AI phân loại lại các mail chưa xử lý.",

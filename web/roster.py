@@ -111,7 +111,8 @@ def cells_from_json(raw) -> dict:
 
 
 def work_to_json(work: dict) -> dict:
-    return {f"{acc}|{d_iso}|{sid}": {"primary": w.get("primary") or "nghe", "extras": list(w.get("extras") or [])}
+    return {f"{acc}|{d_iso}|{sid}": {"primary": w.get("primary") or "nghe", "extras": list(w.get("extras") or []),
+                                     **({"auto": True} if w.get("auto") else {})}
             for (acc, d_iso, sid), w in (work or {}).items()}
 
 

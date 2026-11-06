@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nhện – 3 kiểu mới</title>
+<style>
+  :root { --bg:#eef2f8; --card:#ffffff; --ink:#0f172a; --mut:#64748b; --line:#dbe3ef; --btn:#f1f5f9; --stage:#f8fafc; }
+  :root[data-theme="dark"] { --bg:#0a0f1d; --card:#111a2d; --ink:#e2e8f0; --mut:#94a3b8; --line:#1f2a40; --btn:#1a2540; --stage:#0d1424; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  header { padding:16px 20px 10px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  h1 { font-size:18px; margin:0 14px 0 0; }
+  .grp { display:flex; gap:6px; align-items:center; margin-right:10px; }
+  .grp span { color:var(--mut); font-size:12px; margin-right:2px; }
+  button { font:inherit; font-size:13px; border:1px solid var(--line); background:var(--btn); color:var(--ink); border-radius:8px; padding:5px 11px; cursor:pointer; }
+  button:hover { filter:brightness(1.06); }
+  button[aria-pressed="true"] { background:#2563eb; border-color:#2563eb; color:#fff; }
+  .ok { border-color:#16a34a; color:#16a34a; } .err { border-color:#dc2626; color:#dc2626; } .chk { border-color:#d97706; color:#d97706; }
+  .note { color:var(--mut); font-size:12.5px; padding:0 20px 12px; }
+  .grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px; padding:0 20px 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; display:flex; flex-direction:column; }
+  .card h2 { font-size:15px; margin:12px 14px 0; }
+  .card p { margin:2px 14px 10px; color:var(--mut); font-size:12.5px; min-height:38px; }
+  .card .row { display:flex; gap:6px; padding:0 14px 10px; flex-wrap:wrap; }
+  .card .row button { font-size:12px; padding:3px 9px; }
+  canvas { display:block; width:100%; height:440px; cursor:crosshair; background:var(--stage);
+    background-image:radial-gradient(var(--line) 1px, transparent 1px); background-size:18px 18px; border-top:1px solid var(--line); }
+  @media (max-width: 980px) { .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🕷️ Nhện – 3 kiểu mới (demo)</h1>
+  <div class="grp"><span>Thử cả 3:</span>
+    <button class="ok" data-all="ok">✓ Thành công</button>
+    <button class="err" data-all="err">× Lỗi</button>
+    <button class="chk" data-all="chk">! Cần kiểm tra</button>
+    <button data-run aria-pressed="false">▶ Đang chạy task</button>
+  </div>
+  <div class="grp"><span>Cỡ:</span>
+    <button data-zoom="1">Thật (như trên web)</button>
+    <button data-zoom="2.6" aria-pressed="true">Phóng to</button>
+  </div>
+  <div class="grp"><span>Nền:</span>
+    <button data-theme-btn="light">Sáng</button>
+    <button data-theme-btn="dark">Tối</button>
+  </div>
+</header>
+<div class="note">Bấm vào khung để gọi nhện bò tới chỗ đó. Các nút trên chỉ để thử phản ứng, không dính gì tới web thật.</div>
+<div class="grid">
+  <div class="card">
+    <h2>1. Nhện công múa</h2>
+    <p>Nhện nhảy thật, mắt to long lanh, bò kiểu nhảy cóc. Thành công: xòe bụng hoa văn như đuôi công, giơ 2 chân múa. Lỗi: cụp người, lắc đầu. Cần kiểm tra: nghiêng đầu ngó.</p>
+    <div class="row"><button class="ok" data-one="0" data-k="ok">✓</button><button class="err" data-one="0" data-k="err">×</button><button class="chk" data-one="0" data-k="chk">!</button></div>
+    <canvas data-style="peacock"></canvas>
+  </div>
+  <div class="card">
+    <h2>2. Nhện Ngân hà</h2>
+    <p>Thân là mảnh trời đêm, tinh vân trôi bên trong, bước đi rắc bụi sao. Thành công: nổ siêu tân tinh. Lỗi: tinh vân đỏ, sao chập chờn. Cần kiểm tra: sao chổi bay vòng quanh.</p>
+    <div class="row"><button class="ok" data-one="1" data-k="ok">✓</button><button class="err" data-one="1" data-k="err">×</button><button class="chk" data-one="1" data-k="chk">!</button></div>
+    <canvas data-style="cosmic"></canvas>
+  </div>
+  <div class="card">
+    <h2>3. Nhện Pha lê</h2>
+    <p>Thân cắt mặt như kim cương, vệt cầu vồng chạy qua, lõi sáng theo trạng thái. Thành công: tỏa tia lăng kính. Lỗi: nứt đỏ rồi liền lại. Cần kiểm tra: vòng lấp lánh xoay quanh.</p>
+    <div class="row"><button class="ok" data-one="2" data-k="ok">✓</button><button class="err" data-one="2" data-k="err">×</button><button class="chk" data-one="2" data-k="chk">!</button></div>
+    <canvas data-style="crystal"></canvas>
+  </div>
+</div>
+
+<script>
+(() => {
+  const TAU = Math.PI * 2, S = 0.95;
+  const v = (x, y) => ({ x, y });
+  const add = (a, b) => v(a.x + b.x, a.y + b.y), sub = (a, b) => v(a.x - b.x, a.y - b.y), mul = (a, k) => v(a.x * k, a.y * k);
+  const len = a => Math.hypot(a.x, a.y), dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const lerp = (a, b, t) => v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const wrap = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+  const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const COL = { idle: [56, 189, 248], run: [167, 139, 250], ok: [34, 197, 94], err: [239, 68, 68], chk: [245, 158, 11] };
+  const COL2 = { idle: [167, 139, 250], run: [236, 72, 153], ok: [34, 211, 238], err: [249, 115, 22], chk: [250, 204, 21] };
+  const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+  let Z = 2.6, dark = matchMedia('(prefers-color-scheme: dark)').matches, running = false;
+
+  // ---------- vẽ cơ bản (c = ctx đang vẽ) ----------
+  let c = null;
+  function poly(pts) { c.beginPath(); c.moveTo(pts[0].x, pts[0].y); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i].x, pts[i].y); c.closePath(); }
+  function shard(p0, p1, w0, w1) { const d = sub(p1, p0), L = len(d) || 1, n = v(-d.y / L, d.x / L); poly([add(p0, mul(n, w0)), add(p1, mul(n, w1)), sub(p1, mul(n, w1)), sub(p0, mul(n, w0))]); }
+  function line(...pts) { c.beginPath(); c.moveTo(pts[0].x, pts[0].y); for (const p of pts.slice(1)) c.lineTo(p.x, p.y); c.stroke(); }
+  function ell(x, y, rx, ry, a = 0) { c.beginPath(); c.ellipse(x, y, rx, ry, a, 0, TAU); }
+  function dot(p, rad) { c.beginPath(); c.arc(p.x, p.y, rad, 0, TAU); c.fill(); }
+  function glow(col, b) { c.shadowColor = col; c.shadowBlur = b * Z; }
+  function noGlow() { c.shadowBlur = 0; }
+  // ngôi sao 4 cánh lấp lánh
+  function sparkle(p, s, col) {
+    c.fillStyle = col; c.beginPath();
+    c.moveTo(p.x, p.y - s); c.quadraticCurveTo(p.x, p.y, p.x + s, p.y); c.quadraticCurveTo(p.x, p.y, p.x, p.y + s);
+    c.quadraticCurveTo(p.x, p.y, p.x - s, p.y); c.quadraticCurveTo(p.x, p.y, p.x, p.y - s); c.fill();
+  }
+
+  const ANG = [32, 70, 115, 155].map(d => d * Math.PI / 180), RM = [1.12, 1, .95, 1.1];
+
+  class Spider {
+    constructor(cv) {
+      this.cv = cv; this.ctx = cv.getContext('2d'); this.style = cv.dataset.style;
+      const pc = this.style === 'peacock';
+      this.ATT = pc ? [3.6, 2.4, 1.1, -.2] : [2.6, 1.0, -.6, -2.1];
+      this.AW = pc ? 2.4 : 1.8;
+      this.p = v(60, 70); this.bp = this.p; this.h = Math.random() * TAU; this.speed = 0; this.curl = 0; this.t = 0;
+      this.col = COL.idle.slice(); this.col2 = COL2.idle.slice();
+      this.act = null; this.goal = null; this.pause = .8; this.dance = 0; this.fx = [];
+      this.legs = [];
+      for (let i = 0; i < 4; i++) for (const side of [-1, 1]) this.legs.push({ i, side, R: 19 * S * RM[i] * (pc ? .82 : 1), group: (i + (side > 0 ? 1 : 0)) % 2,
+        foot: v(0, 0), from: v(0, 0), to: v(0, 0), t: 0, dur: .1, stepping: false, lift: 0, attach: v(0, 0), knee: v(0, 0), tip: v(0, 0), bend: 1 });
+      this.stars = Array.from({ length: 52 }, () => ({ x: rnd(-12.5, 6), y: rnd(-5.2, 5.2), s: rnd(.12, .42), ph: rnd(0, TAU), sp: rnd(1.5, 5) }));
+      this.cracks = Array.from({ length: 4 }, (_, k) => { const a = k * TAU / 4 + rnd(-.4, .4), pts = [v(-5.6, 0)]; for (let j = 1; j <= 4; j++) pts.push(v(-5.6 + Math.cos(a) * j * 1.5 + rnd(-.6, .6), Math.sin(a) * j * 1.2 + rnd(-.6, .6))); return pts; });
+      this.resize();
+      for (const l of this.legs) l.foot = this.restOf(l, this.fwd(), this.right()).rest;
+      cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(); this.goal = v((e.clientX - r.left) / Z, (e.clientY - r.top) / Z); this.pause = 0; });
+    }
+    resize() {
+      const dpr = Math.min(2, devicePixelRatio || 1), w = this.cv.clientWidth, h = this.cv.clientHeight;
+      this.cv.width = w * dpr; this.cv.height = h * dpr; this.dpr = dpr;
+      this.W = w / Z; this.H = h / Z;
+      this.p = v(clamp(this.p.x, 20, this.W - 20), clamp(this.p.y, 20, this.H - 20));
+    }
+    fwd() { return v(Math.cos(this.h), Math.sin(this.h)); }
+    right() { return v(-Math.sin(this.h), Math.cos(this.h)); }
+    restOf(l, f, r) {
+      const attach = add(add(this.bp, mul(f, this.ATT[l.i] * S)), mul(r, l.side * this.AW * S));
+      const dir = add(mul(f, Math.cos(ANG[l.i])), mul(r, l.side * Math.sin(ANG[l.i])));
+      return { attach, rest: add(attach, mul(dir, l.R * .8 * (1 - .62 * this.curl))) };
+    }
+    steer(t, maxSp, dt) {
+      const d = sub(t, this.p), dd = len(d);
+      if (dd < 3) { this.speed *= Math.max(0, 1 - dt * 10); return true; }
+      const diff = wrap(Math.atan2(d.y, d.x) - this.h);
+      this.h += clamp(diff, -8 * dt, 8 * dt);
+      const ts = Math.min(maxSp, dd * 5) * Math.max(.12, Math.cos(diff));
+      this.speed += (ts - this.speed) * Math.min(1, dt * 9);
+      return false;
+    }
+    react(kind) {
+      this.act = { kind, t: 0, dur: kind === 'ok' ? 3.4 : 2.6 }; this.goal = null;
+      const s = this.style;
+      if (kind === 'ok' && s === 'cosmic') {
+        this.fx.push({ k: 'ring', t0: this.t, life: 1.1 });
+        for (let i = 0; i < 34; i++) { const a = i / 34 * TAU + rnd(-.1, .1), sp = rnd(28, 60); this.fx.push({ k: 'dust', p: this.bp, v: v(Math.cos(a) * sp, Math.sin(a) * sp), t0: this.t, life: rnd(.9, 1.6), s: rnd(.4, .9), white: Math.random() < .5 }); }
+      }
+      if (kind === 'ok' && s === 'crystal') this.fx.push({ k: 'rays', t0: this.t, life: 2.2, rot: Math.random() * TAU });
+      if (kind === 'ok' && s === 'peacock') for (let i = 0; i < 14; i++) { const a = rnd(0, TAU), sp = rnd(10, 26); this.fx.push({ k: 'confetti', p: this.bp, v: v(Math.cos(a) * sp, Math.sin(a) * sp - 10), t0: this.t + rnd(0, 1.2), life: 1.4, hue: [20, 190, 210, 0, 45][i % 5] }); }
+    }
+    update(dt) {
+      this.t += dt;
+      const a = this.act, pc = this.style === 'peacock';
+      if (a) {
+        a.t += dt; this.speed *= Math.max(0, 1 - dt * 10);
+        if (a.kind === 'chk') this.h += Math.cos(a.t * 4.2) * dt * 2.4;                       // ngó nghiêng
+        this.curl += ((a.kind === 'err' ? .38 : 0) - this.curl) * Math.min(1, dt * 7);
+        if (a.t >= a.dur) this.act = null;
+      } else {
+        this.curl += (0 - this.curl) * Math.min(1, dt * 6);
+        if (!this.goal) {
+          this.speed *= Math.max(0, 1 - dt * 10); this.pause -= dt;
+          if (this.pause <= 0) this.goal = v(rnd(22, this.W - 22), rnd(22, this.H - 22));
+        } else {
+          // nhện nhảy: lao từng đoạn ngắn rồi khựng lại
+          const maxSp = pc ? (Math.sin(this.t * 6.5) > -.1 ? 105 : 6) : 68;
+          if (this.steer(this.goal, maxSp, dt)) { this.goal = null; this.pause = rnd(.5, 2.2); }
+        }
+      }
+      this.dance += ((pc && a && a.kind === 'ok' && a.t < a.dur - .45 ? 1 : 0) - this.dance) * Math.min(1, dt * 6);
+      const f = this.fwd();
+      this.p = add(this.p, mul(f, this.speed * dt));
+      this.p = v(clamp(this.p.x, 12, this.W - 12), clamp(this.p.y, 12, this.H - 12));
+      // thân lắc ngang khi múa, rung khi lỗi
+      let off = mul(this.right(), Math.sin(this.t * 8.5) * 1.8 * this.dance);
+      if (a && a.kind === 'err' && a.t < .6) off = add(off, mul(f, Math.sin(this.t * 45) * .5));
+      this.bp = add(this.p, off);
+      this.updateLegs(dt);
+      const tgt = a ? COL[a.kind] : running ? COL.run : COL.idle, tgt2 = a ? COL2[a.kind] : running ? COL2.run : COL2.idle;
+      for (let i = 0; i < 3; i++) { this.col[i] += (tgt[i] - this.col[i]) * Math.min(1, dt * 5); this.col2[i] += (tgt2[i] - this.col2[i]) * Math.min(1, dt * 5); }
+      // vệt bụi sao khi Ngân hà bò nhanh
+      if (this.style === 'cosmic' && this.speed > 25 && Math.random() < dt * 14)
+        this.fx.push({ k: 'dust', p: sub(this.bp, mul(f, 11)), v: v(rnd(-3, 3), rnd(-3, 3)), t0: this.t, life: rnd(1, 1.8), s: rnd(.3, .6), white: Math.random() < .6 });
+      if (this.style === 'cosmic' && a && a.kind === 'chk' && Math.random() < dt * 30) {
+        const q = this.cometPos();
+        this.fx.push({ k: 'dust', p: q, v: v(0, 0), t0: this.t, life: .6, s: .5, white: true });
+      }
+      this.fx = this.fx.filter(q => this.t - q.t0 < q.life);
+    }
+    cometPos() { const a = this.t * 4.5; return add(this.bp, v(Math.cos(a) * 15, Math.sin(a) * 10)); }
+    onStep(foot) {
+      if (this.style === 'cosmic') for (let k = 0; k < 2; k++) this.fx.push({ k: 'dust', p: foot, v: v(rnd(-4, 4), rnd(-4, 4)), t0: this.t, life: rnd(.8, 1.5), s: rnd(.25, .55), white: Math.random() < .5 });
+      if (this.style === 'crystal' && Math.random() < .25) this.fx.push({ k: 'glint', p: foot, t0: this.t, life: .45 });
+    }
+    ik(l) {
+      const k = 1 - .45 * this.curl, L1 = l.R * .5 * k, L2 = l.R * .56 * k;
+      const d0 = sub(l.foot, l.attach), base = Math.atan2(d0.y, d0.x);
+      const d = clamp(len(d0), Math.abs(L1 - L2) + .5, L1 + L2 - .3);
+      const b = Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+      const r = this.right();
+      let best = null, bs = -1e9;
+      for (const sg of [1, -1]) {
+        const kn = add(l.attach, v(Math.cos(base + sg * b) * L1, Math.sin(base + sg * b) * L1));
+        const sc = (kn.x - l.attach.x) * r.x * l.side + (kn.y - l.attach.y) * r.y * l.side + (sg === l.bend ? 1.5 : 0);
+        if (sc > bs) { bs = sc; best = [kn, sg]; }
+      }
+      l.knee = best[0]; l.bend = best[1];
+      l.tip = add(l.attach, v(Math.cos(base) * d, Math.sin(base) * d));
+    }
+    updateLegs(dt) {
+      const f = this.fwd(), r = this.right(), vel = mul(f, this.speed), busy = [false, false];
+      for (const l of this.legs) if (l.stepping) busy[l.group] = true;
+      for (const l of this.legs) {
+        const { attach, rest } = this.restOf(l, f, r);
+        l.attach = attach;
+        if (this.dance > .05 && l.i === 2) {
+          // chân thứ 3 giơ cao vẫy qua lại như múa
+          const w = Math.sin(this.t * 11 + (l.side > 0 ? Math.PI : 0)) * .45;
+          const an = ANG[2] - .35 + w;
+          const dir = add(mul(f, Math.cos(an)), mul(r, l.side * Math.sin(an)));
+          l.foot = lerp(l.foot, add(attach, mul(dir, l.R * (.8 + .3 * this.dance))), Math.min(1, dt * 14));
+          l.lift = this.dance; l.stepping = false;
+        } else if (this.curl > .3) {
+          l.foot = lerp(l.foot, rest, Math.min(1, dt * 10)); l.lift = 0; l.stepping = false;
+        } else if (l.stepping) {
+          l.to = add(rest, mul(vel, .11)); l.t += dt / l.dur;
+          const t = Math.min(1, l.t);
+          l.foot = lerp(l.from, l.to, ease(t)); l.lift = Math.sin(Math.PI * t);
+          if (t >= 1) { l.stepping = false; l.lift = 0; this.onStep(l.foot); }
+        } else {
+          const want = add(rest, mul(vel, .11)), err = dist(l.foot, want), th = this.speed > 8 ? .36 * l.R : .14 * l.R;
+          if (err > 2 * l.R) l.foot = want;
+          else if (err > th && !busy[1 - l.group]) { l.stepping = true; l.t = 0; l.from = l.foot; l.to = want; l.dur = clamp(.13 - this.speed * .00025, .06, .13); busy[l.group] = true; }
+        }
+        this.ik(l);
+      }
+    }
+
+    // ---------- vẽ ----------
+    draw() {
+      c = this.ctx;
+      c.setTransform(this.dpr * Z, 0, 0, this.dpr * Z, 0, 0);
+      c.clearRect(0, 0, this.W, this.H);
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      const f = this.fwd(), r = this.right(), bp = this.bp;
+      this.drawFxBack();
+      // bóng đổ
+      const o = v(2.2 * S, 3.2 * S);
+      c.save(); c.globalAlpha = dark ? .45 : .17; c.strokeStyle = c.fillStyle = '#000'; c.lineWidth = 1.2 * S;
+      for (const l of this.legs) line(add(l.attach, o), add(l.knee, mul(o, 1.5)), add(l.tip, mul(o, .25 + l.lift * 1.8)));
+      const A = sub(bp, mul(f, 5.6)), C = add(bp, mul(f, 1.6));
+      ell(A.x + o.x, A.y + o.y, 6.2 * (1 + .4 * this.dance), 4.8 * (1 + .9 * this.dance), this.h); c.fill();
+      ell(C.x + o.x, C.y + o.y, 4.3, 3.6, this.h); c.fill();
+      c.restore();
+      // quầng sáng theo trạng thái
+      const gg = c.createRadialGradient(bp.x, bp.y, 0, bp.x, bp.y, 26);
+      gg.addColorStop(0, rgba(this.col, dark ? .28 : .15)); gg.addColorStop(.6, rgba(this.col2, dark ? .1 : .06)); gg.addColorStop(1, rgba(this.col2, 0));
+      c.fillStyle = gg; c.beginPath(); c.arc(bp.x, bp.y, 26, 0, TAU); c.fill();
+      if (this.style === 'peacock') this.drawPeacock(f, r, bp);
+      else if (this.style === 'cosmic') this.drawCosmic(f, r, bp);
+      else this.drawCrystal(f, r, bp);
+      this.drawFxFront();
+      // ký hiệu trạng thái nổi trên đầu
+      const a = this.act;
+      if (a && a.kind !== 'ok' && a.t < a.dur - .3) {
+        const k = Math.min(1, a.t * 4), y = bp.y - 20 - Math.sin(this.t * 4) * 1.2;
+        c.globalAlpha = k; c.font = '700 9px "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillStyle = rgba(COL[a.kind], 1); glow(rgba(COL[a.kind], 1), 4);
+        c.fillText(a.kind === 'err' ? '!' : '?', bp.x, y); noGlow(); c.globalAlpha = 1;
+      }
+    }
+
+    // ===== 1. NHỆN CÔNG MÚA =====
+    drawPeacock(f, r, bp) {
+      const t = this.t, e = this.dance, sad = this.act && this.act.kind === 'err' ? Math.min(1, this.act.t * 3) * (this.act.t < this.act.dur - .4 ? 1 : 0) : 0;
+      // chân: to, có lông, khoang trắng ở khớp
+      for (const l of this.legs) {
+        const w = 1 + l.lift * .25, raised = l.i === 2 && e > .05;
+        c.fillStyle = '#2a1b14';
+        shard(l.attach, l.knee, 1.3 * S * w, 1.0 * S * w); c.fill();
+        shard(l.knee, l.tip, 1.0 * S * w, .42 * S * w); c.fill();
+        // lông tơ dọc chân
+        c.strokeStyle = 'rgba(214,190,160,.3)'; c.lineWidth = .18;
+        for (const [p0, p1] of [[l.attach, l.knee], [l.knee, l.tip]]) {
+          const d = sub(p1, p0), L = len(d) || 1, n = v(-d.y / L, d.x / L), u = mul(d, 1 / L);
+          for (let k = .25; k < 1; k += .25) { const q = lerp(p0, p1, k); line(add(q, mul(n, .8)), add(add(q, mul(n, 1.25)), mul(u, .5))); line(sub(q, mul(n, .8)), add(sub(q, mul(n, 1.25)), mul(u, .5))); }
+        }
+        c.fillStyle = '#f3efe9'; dot(l.knee, .62 * S);
+        c.fillStyle = '#2a1b14'; dot(l.knee, .32 * S);
+        if (raised) {
+          // đầu chân trắng muốt, vẫy
+          c.fillStyle = '#fff'; glow('rgba(255,255,255,.9)', 3); dot(l.tip, .85 * S); noGlow();
+        }
+      }
+      c.save(); c.translate(bp.x, bp.y); c.rotate(this.h);
+      // ---- bụng / quạt ----
+      c.save(); c.translate(-5.3 - .8 * e, 0); c.rotate(Math.sin(t * 8.5) * .14 * e);
+      const sx = 1 - .28 * e, sy = 1 + 1.25 * e;
+      if (e > .03) {
+        // viền lông trắng quanh quạt khi xòe
+        c.fillStyle = `rgba(255,255,255,${.9 * e})`; glow(`rgba(255,255,255,${.6 * e})`, 4);
+        ell(0, 0, 5.4 * sx + .9, 4.3 * sy + .9); c.fill(); noGlow();
+      }
+      c.save(); c.scale(sx, sy);
+      const hue = 192 + 22 * Math.sin(t * 2.2 + this.h * 1.5);                          // ánh xanh óng đổi theo góc
+      let g = c.createRadialGradient(1.5, 0, .3, 0, 0, 5.6);
+      g.addColorStop(0, '#ffb340'); g.addColorStop(.55, '#ff5f14'); g.addColorStop(1, '#a3151b');
+      ell(0, 0, 5.4, 4.3); c.fillStyle = g; c.fill();
+      c.save(); ell(0, 0, 5.4, 4.3); c.clip();
+      // vòng xanh óng ánh
+      c.strokeStyle = `hsl(${hue} 95% ${58 + 12 * e}%)`; c.lineWidth = 1.05; ell(.9, 0, 3.7, 3.25); c.stroke();
+      c.strokeStyle = `hsl(${hue + 25} 90% 42%)`; c.lineWidth = .35; ell(.9, 0, 4.35, 3.85); c.stroke();
+      // mắt hoa văn 2 bên
+      for (const s of [-1, 1]) {
+        c.fillStyle = `hsl(${hue - 10} 95% 55%)`; ell(-.6, s * 2.25, 1.35, .85, s * .3); c.fill();
+        c.fillStyle = '#10131f'; ell(-.6, s * 2.25, .55, .38, s * .3); c.fill();
+      }
+      c.fillStyle = '#ffd34d'; ell(1.6, 0, 1.9, 1.15); c.fill();
+      c.fillStyle = `hsl(${hue + 10} 95% 62%)`; ell(1.8, 0, 1.0, .58); c.fill();
+      // sọc đen vàng ở đuôi
+      for (let k = 0; k < 3; k++) { c.strokeStyle = k % 2 ? '#ffcf3a' : '#141018'; c.lineWidth = .55; c.beginPath(); c.arc(-6.4, 0, 2 + k * .75, -.95, .95); c.stroke(); }
+      if (sad > 0) { c.fillStyle = `rgba(60,60,70,${.45 * sad})`; c.fillRect(-7, -6, 14, 12); }
+      c.restore();
+      c.strokeStyle = 'rgba(20,10,10,.85)'; c.lineWidth = .35; ell(0, 0, 5.4, 4.3); c.stroke();
+      // bóng loáng
+      c.fillStyle = 'rgba(255,255,255,.28)'; ell(1.4, -1.6, 1.8, .7, -.2); c.fill();
+      c.restore();
+      c.restore();
+      // ---- đầu ngực ----
+      g = c.createRadialGradient(2.6, -1, .3, 1.6, 0, 4.8);
+      g.addColorStop(0, '#5a4030'); g.addColorStop(.6, '#2a1a12'); g.addColorStop(1, '#0f0906');
+      ell(1.6, 0, 4.5, 3.8); c.fillStyle = g; c.fill();
+      // dải lông trắng vòng sau đầu + lông cam viền mặt
+      c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = .75; c.beginPath(); c.ellipse(1.6, 0, 3.7, 3.05, 0, 2.1, 4.18); c.stroke();
+      c.strokeStyle = 'rgba(255,150,60,.85)'; c.lineWidth = .3;
+      for (let k = -6; k <= 6; k++) { const an = k * .2; const p0 = v(1.6 + Math.cos(an) * 4.2, Math.sin(an) * 3.5); line(p0, v(p0.x + Math.cos(an) * .9, p0.y + Math.sin(an) * .7)); }
+      // mắt: 2 mắt chính to bóng + mắt phụ
+      const look = sad ? -.25 : 0;
+      for (const s of [-1, 1]) {
+        const ex = 4.95, ey = s * 1.4;
+        const eg = c.createRadialGradient(ex - .3, ey - .35, .1, ex, ey, 1.45);
+        eg.addColorStop(0, '#3b3b48'); eg.addColorStop(.5, '#0a0a10'); eg.addColorStop(1, '#000');
+        c.fillStyle = eg; ell(ex, ey, 1.4, 1.4); c.fill();
+        c.strokeStyle = rgba(this.col, .9); c.lineWidth = .28; glow(rgba(this.col, 1), 3); ell(ex, ey, 1.42, 1.42); c.stroke(); noGlow();
+        c.fillStyle = 'rgba(255,255,255,.95)'; dot(v(ex + .35 + look, ey - .45), .42);
+        c.fillStyle = 'rgba(255,255,255,.6)'; dot(v(ex - .4, ey + .35), .18);
+        c.fillStyle = '#050507'; dot(v(3.7, s * 2.95), .55); dot(v(.6, s * 3.2), .5);
+        c.fillStyle = 'rgba(255,255,255,.7)'; dot(v(3.85, s * 2.85), .16); dot(v(.72, s * 3.1), .14);
+      }
+      c.restore();
+    }
+
+    // ===== 2. NHỆN NGÂN HÀ =====
+    drawCosmic(f, r, bp) {
+      const t = this.t, a = this.act, err = a && a.kind === 'err';
+      for (const l of this.legs) {
+        const g = c.createLinearGradient(l.attach.x, l.attach.y, l.tip.x, l.tip.y);
+        g.addColorStop(0, '#120e35'); g.addColorStop(1, rgba(this.col2, .9));
+        c.fillStyle = g; shard(l.attach, l.knee, .95 * S, .65 * S); c.fill(); shard(l.knee, l.tip, .62 * S, .15 * S); c.fill();
+        c.strokeStyle = rgba(this.col2, .55); c.lineWidth = .25; glow(rgba(this.col2, 1), 3); line(l.attach, l.knee, l.tip); noGlow();
+        const tw = .6 + .4 * Math.sin(t * 6 + l.i * 1.7 + l.side);
+        glow('rgba(255,255,255,1)', 3); sparkle(l.knee, .9 * tw, `rgba(255,255,255,${.9 * tw})`); noGlow();
+      }
+      c.save(); c.translate(bp.x, bp.y); c.rotate(this.h);
+      const body = () => { c.beginPath(); c.ellipse(-5.6, 0, 6.4, 5, 0, 0, TAU); c.moveTo(1.6 + 4.3, 0); c.ellipse(1.6, 0, 4.3, 3.5, 0, 0, TAU); };
+      // viền phát sáng vẽ trước, phần thân tô đè lên -> chỉ còn viền ngoài, không lộ đường chồng giữa đầu và bụng
+      body(); c.strokeStyle = rgba(this.col, .8); c.lineWidth = .9; glow(rgba(this.col, 1), 5); c.stroke(); noGlow();
+      c.save(); body(); c.clip();
+      let g = c.createLinearGradient(-12, 0, 6, 0);
+      g.addColorStop(0, '#04051a'); g.addColorStop(.5, '#120a3a'); g.addColorStop(1, '#05061c');
+      c.fillStyle = g; c.fillRect(-13, -6, 20, 12);
+      c.globalCompositeOperation = 'lighter';
+      // tinh vân trôi
+      for (let n = 0; n < 3; n++) {
+        const nx = -5.4 + Math.sin(t * .55 + n * 2.1) * 3.4, ny = Math.cos(t * .75 + n * 1.3) * 2.6, rad = 4.2 + n * 1.2;
+        const ng = c.createRadialGradient(nx, ny, 0, nx, ny, rad), cc = n === 1 ? this.col2 : this.col;
+        ng.addColorStop(0, rgba(cc, err ? .75 : .55)); ng.addColorStop(1, rgba(cc, 0));
+        c.fillStyle = ng; c.fillRect(-13, -6, 20, 12);
+      }
+      // thiên hà xoắn ở bụng
+      c.save(); c.translate(-5.6, 0); c.rotate(t * .35);
+      for (let arm = 0; arm < 2; arm++) for (let k = 1; k < 28; k++) {
+        const an = arm * Math.PI + k * .27, rad = k * .17;
+        c.fillStyle = `rgba(255,255,255,${(1 - k / 28) * .55})`; dot(v(Math.cos(an) * rad, Math.sin(an) * rad * .8), .2 + (1 - k / 28) * .15);
+      }
+      glow('rgba(255,255,255,1)', 4); c.fillStyle = '#fff'; dot(v(0, 0), .55); noGlow();
+      c.restore();
+      // sao
+      for (const s of this.stars) {
+        const fl = err ? (Math.sin(t * 30 + s.ph * 5) > 0 ? 1 : .15) : 1;
+        const al = (.35 + .65 * (.5 + .5 * Math.sin(t * s.sp + s.ph))) * fl;
+        c.fillStyle = `rgba(255,255,255,${al})`;
+        if (s.s > .36) sparkle(v(s.x, s.y), s.s * 2.2, `rgba(255,255,255,${al})`); else dot(v(s.x, s.y), s.s);
+      }
+      c.globalCompositeOperation = 'source-over';
+      c.restore();
+      // mắt = 2 ngôi sao sáng
+      for (const s of [-1, 1]) { glow(rgba(this.col2, 1), 4); sparkle(v(5.1, s * 1.25), 1.1 + .25 * Math.sin(t * 5 + s), '#fff'); noGlow(); }
+      c.restore();
+      // sao chổi khi cần kiểm tra
+      if (a && a.kind === 'chk' && a.t < a.dur - .2) {
+        const q = this.cometPos();
+        glow(rgba(COL.chk, 1), 6); c.fillStyle = '#fff'; dot(q, 1); noGlow();
+      }
+    }
+
+    // ===== 3. NHỆN PHA LÊ =====
+    drawCrystal(f, r, bp) {
+      const t = this.t, a = this.act, LA = -2.3;
+      const edge = dark ? 'rgba(235,245,255,.9)' : 'rgba(55,90,140,.85)';
+      const glass = (b, al) => dark ? `rgba(200,230,255,${al * (.25 + .75 * b)})` : `rgba(150,185,225,${al * (.3 + .7 * b)})`;
+      for (const l of this.legs) {
+        for (const [p0, p1, w0, w1] of [[l.attach, l.knee, 1.05, .8], [l.knee, l.tip, .78, .15]]) {
+          const d = sub(p1, p0), b = .5 + .5 * Math.cos(Math.atan2(d.y, d.x) + Math.PI / 2 - LA);
+          shard(p0, p1, w0 * S, w1 * S); c.fillStyle = glass(b, .55); c.fill();
+          c.strokeStyle = edge; c.lineWidth = .28; c.stroke();
+        }
+        c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = .2; line(l.attach, l.knee, l.tip);
+        // khớp = viên đá nhỏ
+        const k = l.knee; c.fillStyle = rgba(l.i % 2 ? this.col2 : this.col, .95); glow(rgba(this.col, 1), 3);
+        poly([v(k.x, k.y - .75), v(k.x + .55, k.y), v(k.x, k.y + .75), v(k.x - .55, k.y)]); c.fill(); noGlow();
+      }
+      c.save(); c.translate(bp.x, bp.y); c.rotate(this.h);
+      const pulse = .85 + .15 * Math.sin(t * 3.4) + (a ? .25 * Math.max(0, Math.sin(a.t * (a.kind === 'err' ? 14 : 5))) : 0);
+      const gem = (cx, rx, ry, n, rot, coreR) => {
+        const O = [], I = [];
+        for (let i = 0; i < n; i++) {
+          const ao = rot + i / n * TAU, ai = ao + Math.PI / n;
+          O.push(v(cx + Math.cos(ao) * rx, Math.sin(ao) * ry)); I.push(v(cx + Math.cos(ai) * rx * .48, Math.sin(ai) * ry * .48));
+        }
+        // lõi sáng bên trong
+        const cg = c.createRadialGradient(cx, 0, 0, cx, 0, coreR * pulse);
+        cg.addColorStop(0, 'rgba(255,255,255,.95)'); cg.addColorStop(.35, rgba(this.col, .85)); cg.addColorStop(1, rgba(this.col2, 0));
+        glow(rgba(this.col, 1), 7); c.fillStyle = cg; ell(cx, 0, coreR * pulse, coreR * pulse * .8); c.fill(); noGlow();
+        // các mặt cắt, sáng tối theo hướng đèn
+        const face = (pts) => {
+          const m = mul(pts.reduce((s, p) => add(s, p), v(0, 0)), 1 / pts.length);
+          const b = .5 + .5 * Math.cos(Math.atan2(m.y, m.x - cx) + this.h - LA);
+          poly(pts); c.fillStyle = glass(b, .62); c.fill();
+          c.strokeStyle = dark ? 'rgba(255,255,255,.35)' : 'rgba(70,110,160,.4)'; c.lineWidth = .18; c.stroke();
+        };
+        for (let i = 0; i < n; i++) { const j = (i + 1) % n; face([O[i], O[j], I[i]]); face([I[(i + n - 1) % n], O[i], I[i]]); }
+        poly(I); c.fillStyle = dark ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.35)'; c.fill();
+        // vệt cầu vồng quét qua
+        c.save(); poly(O); c.clip();
+        const off = ((t * .32 + (bp.x + bp.y) * .006) % 1.6) - .3;
+        const rg = c.createLinearGradient(cx - rx, -ry, cx + rx, ry);
+        const hues = [0, 40, 60, 130, 200, 270];
+        hues.forEach((hu, k) => rg.addColorStop(clamp(off + (k - 2.5) * .045, 0, 1), `hsla(${hu},100%,${dark ? 65 : 55}%,${k === 0 || k === 5 ? 0 : .55})`));
+        c.fillStyle = rg; c.fillRect(cx - rx - 1, -ry - 1, rx * 2 + 2, ry * 2 + 2);
+        c.restore();
+        // viền tán sắc đỏ / xanh rồi viền chính
+        c.lineWidth = .3;
+        c.save(); c.translate(.3, .15); poly(O); c.strokeStyle = 'rgba(255,60,120,.55)'; c.stroke(); c.restore();
+        c.save(); c.translate(-.3, -.15); poly(O); c.strokeStyle = 'rgba(40,140,255,.55)'; c.stroke(); c.restore();
+        poly(O); c.strokeStyle = edge; c.lineWidth = .38; c.stroke();
+        return O;
+      };
+      const OA = gem(-5.6, 6.6, 5.0, 8, Math.PI / 8, 4.2);
+      const OC = gem(1.6, 4.4, 3.6, 6, 0, 2.6);
+      // nứt đỏ khi lỗi
+      if (a && a.kind === 'err') {
+        const k = a.t < .25 ? a.t / .25 : a.t > a.dur - .8 ? Math.max(0, (a.dur - a.t) / .8) : 1;
+        c.strokeStyle = `rgba(255,70,70,${.95 * k})`; c.lineWidth = .4; glow('rgba(255,40,40,1)', 4);
+        for (const cr of this.cracks) { c.beginPath(); const n = Math.max(2, Math.ceil(cr.length * Math.min(1, a.t * 5))); c.moveTo(cr[0].x, cr[0].y); for (let i = 1; i < n; i++) c.lineTo(cr[i].x, cr[i].y); c.stroke(); }
+        noGlow();
+      }
+      // mắt = 2 viên đá
+      for (const s of [-1, 1]) {
+        const ex = 5.0, ey = s * 1.25;
+        c.fillStyle = rgba(this.col2, 1); glow(rgba(this.col2, 1), 4);
+        poly([v(ex + .8, ey), v(ex, ey - .7), v(ex - .6, ey), v(ex, ey + .7)]); c.fill(); noGlow();
+        c.fillStyle = 'rgba(255,255,255,.95)'; dot(v(ex + .1, ey - .2), .22);
+      }
+      // ánh lấp lánh nhảy qua các đỉnh
+      const all = OA.concat(OC), gi = Math.floor(t * 2.2) % all.length, gp = (t * 2.2) % 1;
+      glow('rgba(255,255,255,1)', 4); sparkle(all[gi], 1.6 * Math.sin(Math.PI * gp), 'rgba(255,255,255,.95)'); noGlow();
+      // vòng lấp lánh khi cần kiểm tra
+      if (a && a.kind === 'chk' && a.t < a.dur - .2) {
+        for (let k = 0; k < 6; k++) { const an = t * 2.6 + k * TAU / 6; glow(rgba(COL.chk, 1), 4); sparkle(v(-2 + Math.cos(an) * 13, Math.sin(an) * 9), .9, rgba(COL.chk, .95)); }
+        noGlow();
+      }
+      c.restore();
+    }
+
+    drawFxBack() {
+      for (const q of this.fx) {
+        const age = this.t - q.t0; if (age < 0) continue;
+        const k = age / q.life;
+        if (q.k === 'ring') {
+          c.strokeStyle = `rgba(255,255,255,${(1 - k) * .9})`; c.lineWidth = 1.2 * (1 - k) + .2; glow(rgba(this.col, 1), 8);
+          c.beginPath(); c.arc(this.bp.x, this.bp.y, 4 + 46 * ease(k), 0, TAU); c.stroke(); noGlow();
+          const fg = c.createRadialGradient(this.bp.x, this.bp.y, 0, this.bp.x, this.bp.y, 30);
+          fg.addColorStop(0, `rgba(255,255,255,${(1 - k) * .6})`); fg.addColorStop(1, 'rgba(255,255,255,0)');
+          c.fillStyle = fg; c.beginPath(); c.arc(this.bp.x, this.bp.y, 30, 0, TAU); c.fill();
+        }
+        if (q.k === 'rays') {
+          const fade = k < .15 ? k / .15 : 1 - (k - .15) / .85;
+          c.save(); c.translate(this.bp.x, this.bp.y); c.rotate(q.rot + age * .6); c.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+          for (let i = 0; i < 9; i++) {
+            const an = i / 9 * TAU, L = 46 + 8 * Math.sin(age * 5 + i);
+            const g = c.createLinearGradient(0, 0, Math.cos(an) * L, Math.sin(an) * L);
+            g.addColorStop(0, `hsla(${i * 40},100%,65%,${.6 * fade})`); g.addColorStop(1, `hsla(${i * 40},100%,65%,0)`);
+            c.fillStyle = g; c.beginPath(); c.moveTo(0, 0);
+            c.lineTo(Math.cos(an - .07) * L, Math.sin(an - .07) * L); c.lineTo(Math.cos(an + .07) * L, Math.sin(an + .07) * L); c.fill();
+          }
+          c.restore();
+        }
+      }
+    }
+    drawFxFront() {
+      for (const q of this.fx) {
+        const age = this.t - q.t0; if (age < 0) continue;
+        const k = age / q.life;
+        if (q.k === 'dust') {
+          const p = add(q.p, mul(q.v, age * (1 - k * .5)));
+          const tw = .5 + .5 * Math.sin(age * 18 + q.s * 40);
+          const col = q.white ? `rgba(255,255,255,${(1 - k) * (.5 + .5 * tw)})` : rgba(this.col2, (1 - k) * (.5 + .5 * tw));
+          glow(q.white ? rgba(this.col2, 1) : rgba(this.col2, 1), 3);
+          if (q.s > .5) sparkle(p, q.s * 1.8, col); else { c.fillStyle = col; dot(p, q.s); }
+          noGlow();
+        }
+        if (q.k === 'glint') { glow('rgba(255,255,255,1)', 3); sparkle(q.p, 1.4 * Math.sin(Math.PI * k), 'rgba(255,255,255,.95)'); noGlow(); }
+        if (q.k === 'confetti') {
+          const p = add(add(q.p, mul(q.v, age)), v(0, 14 * age * age));
+          c.save(); c.translate(p.x, p.y); c.rotate(age * 9); c.fillStyle = `hsla(${q.hue},95%,58%,${1 - k})`;
+          c.fillRect(-.9, -.45, 1.8, .9); c.restore();
+        }
+      }
+    }
+  }
+
+  const spiders = [...document.querySelectorAll('canvas[data-style]')].map(cv => new Spider(cv));
+  window.demoSpiders = spiders;   // để soi khi chỉnh
+  let last = performance.now();
+  function frame(now) {
+    let acc = clamp((now - last) / 1000, 0, .25); last = now;
+    while (acc > 0) { const dt = Math.min(acc, 1 / 60); acc -= dt; for (const s of spiders) s.update(dt); }
+    for (const s of spiders) s.draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  addEventListener('resize', () => spiders.forEach(s => s.resize()));
+
+  // ---------- nút ----------
+  const press = (sel, val, attr) => document.querySelectorAll(sel).forEach(b => b.setAttribute('aria-pressed', b.getAttribute(attr) === String(val) ? 'true' : 'false'));
+  function setTheme(t) { dark = t === 'dark'; document.documentElement.dataset.theme = t; press('[data-theme-btn]', t, 'data-theme-btn'); }
+  setTheme(dark ? 'dark' : 'light');
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.all) spiders.forEach((s, i) => setTimeout(() => s.react(b.dataset.all), i * 180));
+    if (b.dataset.one) spiders[+b.dataset.one].react(b.dataset.k);
+    if (b.dataset.zoom) { Z = +b.dataset.zoom; press('[data-zoom]', b.dataset.zoom, 'data-zoom'); spiders.forEach(s => s.resize()); }
+    if (b.dataset.themeBtn) setTheme(b.dataset.themeBtn);
+    if (b.hasAttribute('data-run')) { running = !running; b.setAttribute('aria-pressed', String(running)); }
+  });
+})();
+</script>
+</body>
+</html>

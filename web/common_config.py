@@ -625,7 +625,8 @@ def validate_staff(raw) -> list:
 # ================================================================== ĐỢT C – TỔNG ĐÀI
 PBX_KEY = "pbx"
 PBX_DEFAULT = {"servers": ["https://voipca.bkav.com", "https://voipcg.bkav.com"], "user": "", "queue_main": "6801",
-               "queue_overflow": "6803", "timegroup_id": "213", "normal_queues": {}, "normal_rows": {}}
+               "queue_overflow": "6803", "timegroup_id": "213", "p2_queue_main": "6805", "p2_queue_overflow": "6901",
+               "normal_queues": {}, "normal_rows": {}}
 PBX_ITEM = {
     "id": "pbx", "tab": "pbx", "label": "Tổng đài (server, tài khoản, hàng đợi, giờ bình thường)",
     "used_by": (("cau_hinh_truc", "cấu hình SML nghe 6801 / 6803, nới giờ tổng đài, trả lại như cũ"),),
@@ -655,8 +656,11 @@ def validate_pbx(raw) -> dict:
     if bad:
         errors.append("Server tổng đài phải dạng https://voipca.bkav.com: " + ", ".join(bad))
     out = {"servers": servers, "user": str(raw.get("user") or "").strip()[:100]}
-    for key, label in (("queue_main", "Hàng đợi chính"), ("queue_overflow", "Hàng đợi tràn"), ("timegroup_id", "Mã nhóm giờ")):
-        value = str(raw.get(key) or "").strip()
+    for key, label in (("queue_main", "Hàng đợi chính"), ("queue_overflow", "Hàng đợi tràn"), ("timegroup_id", "Mã nhóm giờ"),
+                       ("p2_queue_main", "Hàng đợi chính Phòng 2"), ("p2_queue_overflow", "Hàng đợi tràn Phòng 2")):
+        # thiếu khóa (vd lưu từ tab khác, gói cấu hình Tổng đài không mang ô này) -> giữ mặc định, KHÔNG ghi thành trống
+        # (03/11: lưu Nhân sự làm mất 6805 / 6901 -> ca kéo dài không thêm SML vào 6901); để trống có chủ ý vẫn giữ trống
+        value = str((raw.get(key) if key in raw else PBX_DEFAULT.get(key)) or "").strip()
         if value and not value.isdigit():
             errors.append(f"{label} phải là số.")
         out[key] = value

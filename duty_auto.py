@@ -61,11 +61,11 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
     (anh HuyLV chốt 27/10): tại mỗi thời điểm có ca bắt đầu / hết, xét những ai ĐANG trực lúc đó + việc được phân:
       - ca bắt đầu: người Nghe -> thêm vào hàng đợi; NV Phòng 1 của ca đó không Nghe -> gỡ; ca Chiều (loại pm) -> thêm
         người Nghe vào dòng ca trên CCS
-      - Work 59: lúc đó KHÔNG ai đang trực được phân Gọi đi -> mở cho người Nghe Phòng 1 đang trực (chưa mở trước đó);
-        có người Gọi đi -> không mở (tới khi người Gọi đi hết ca -> mốc lúc hết ca mở)
+      - Work 59 (chốt 03/11, mọi ca): có nhóm Gọi đi đang trực -> mở cho nhóm Gọi (Phòng 1), nhóm Nghe KHÔNG nhận (ai
+        đang mở thì ngắt); không có nhóm Gọi -> nhóm Nghe Phòng 1 vừa Nghe vừa nhận 59
       - chỉ còn 1 người trực -> người đó vừa Nghe vừa nhận Work 59 (kể cả được phân Gọi đi)
-      - Work 59 đã mở: có người Gọi đi vào ca -> ngắt (0%) người đang trực đã mở; còn lại giữ tới sáng hôm sau
-        (Báo cáo đầu ngày ngắt + chia hồ sơ)
+      - hết ca giữa ngày -> ngắt nhận việc mới (0%) ngay ở mốc hết ca; ca cuối ngày (không có mốc hết ca) giữ tới sáng
+        hôm sau. Hồ sơ đang giữ luôn để Báo cáo đầu ngày chia (acc ca ngày không ngắt, không chia)
     Ca tối (loại evening, thường hết sau giờ đóng tổng đài) chỉ tính vào 'ai đang trực'; hàng đợi + Work 59 của ca tối do
     mục 4 / 4a (lịch trực CCS) làm.
     -> {mã mốc 'mHHMM': {label, start 'HH:MM' (thời điểm), when, legacy ('sang'/'ca4'/'chieu'/'sau_chieu'), shifts:[id ca
@@ -111,7 +111,7 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
     opened, queued, lone_added, out = set(), set(), set(), {}
     for t in points:
         here = [e for e in entries if e["start"] <= t < e["end"]]
-        if not here:
+        if not here and not opened:
             continue
         starting = [e for e in here if e["start"] == t and not e["evening"]]
         accs = uniq(a for e in here for a in e["roles"])
@@ -128,18 +128,32 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
             rule = (f"Chỉ 1 người đang trực ({day_accs[0]}) → vừa Nghe vừa nhận Work 59"
                     + (f" (dù được phân {', '.join(role_name.get(r, r) for r in sorted(roles))})" if "nghe" not in roles else ""))
         elif goi:
-            # có người Gọi đi -> ngắt Work 59 cả nhóm Nghe đang được mở (anh HuyLV 27/10)
-            want, blocked = [], goi if p1(nghe) else []
-            close = [a for a in sorted(opened)]
+            # Có nhóm Gọi đi đang trực (mọi ca, sáng hay chiều) -> nhóm Gọi nhận Work 59, nhóm Nghe KHÔNG nhận: ai đang mở
+            # mà không thuộc nhóm Gọi thì ngắt (anh HuyLV chốt 03/11)
+            want, blocked = p1(goi), []
+            goi_low = {a.lower() for a in goi}
+            close = [a for a in sorted(opened) if a.lower() not in goi_low]
             close = [next((x for x in all_accs if x.lower() == a), a) for a in close]
-            why = f"có người Gọi đi: {', '.join(goi)}"
-            rule = (f"Có người được phân Gọi đi đang trực ({', '.join(goi)}) → nhóm Nghe KHÔNG nhận Work 59"
-                    + (f"; ngắt người đang mở: {', '.join(close)}" if close else ""))
+            why = f"có nhóm Gọi đi: {', '.join(goi)}"
+            rule = (f"Có nhóm Gọi đi đang trực ({', '.join(goi)}) → mở Work 59 cho nhóm Gọi: {', '.join(want) or 'không có'}"
+                    "; nhóm Nghe không nhận 59" + (f"; ngắt người đang mở: {', '.join(close)}" if close else ""))
+        elif not here:
+            want, blocked, why, rule = [], [], "không ai trực", "Không ai đang trực"
         else:
             want, blocked = p1(nghe), []
             why = "không ai Gọi đi"
             rule = (f"Không ai được phân Gọi đi → mở Work 59 cho cả nhóm Nghe Phòng 1 đang trực: "
                     f"{', '.join(want) or 'không có'}")
+        # Hết ca giữa ngày -> ngắt nhận việc MỚI (0%) ngay ở mốc hết ca, không đợi sáng hôm sau; danh sách đang giữ vẫn để
+        # Báo cáo đầu ngày chia (acc ca ngày không ngắt – xử lý ở bước ghi CCS). Ca cuối ngày không có mốc hết ca -> sáng
+        # hôm sau ngắt như cũ (anh HuyLV chốt 03/11)
+        on_duty = {a.lower() for a in accs} if here else set()
+        closing = {a.lower() for a in close}
+        gone = [next((x for x in all_accs if x.lower() == a), a) for a in sorted(opened)
+                if a not in on_duty and a not in closing]
+        if gone:
+            close = close + gone
+            rule += f"; hết ca → ngắt nhận việc mới: {', '.join(gone)}"
         if not lone and lone_added:
             # trước đó chỉ 1 người (không phải Nghe) được thêm vào hàng đợi -> giờ có người khác -> trả về đúng việc được phân
             back = [a for a in all_accs if a.lower() in lone_added and a.lower() not in {x.lower() for x in nghe}]
@@ -173,10 +187,11 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
             legacy = "sau_chieu"
         pm_rows = []
         for e in starting:
-            row_nghe = [a for a, r in e["roles"].items() if r == "nghe"]
-            if e["shift"].get("kind") == "pm" and e["shift"].get("ccs_row") and row_nghe:
-                pm_rows.append({"row": e["shift"]["ccs_row"], "dist": e["shift"].get("ccs_dist") or "", "accs": row_nghe,
-                                "shift": e["shift"]["name"]})
+            if e["shift"].get("kind") == "pm" and e["shift"].get("ccs_row"):
+                row_people = list(uniq(e["roles"].keys()))
+                if row_people:
+                    pm_rows.append({"row": e["shift"]["ccs_row"], "dist": e["shift"].get("ccs_dist") or "",
+                                    "accs": row_people, "shift": e["shift"]["name"]})
         out[f"m{t // 60:02d}{t % 60:02d}"] = {
             "label": label, "start": _hm(t), "when": when, "legacy": legacy,
             "shifts": [e["shift"]["id"] for e in starting], "people": accs, "nghe": nghe, "not_nghe_p1": not_nghe,
@@ -266,3 +281,50 @@ def explain_extended(ccs_roster: list, normal_rows: dict, day: datetime.date, st
 
 def event_time(start_hm: str, minutes_before: int) -> str:
     return _hm(_minutes(start_hm) - int(minutes_before))
+
+
+def roster_sync_diff(shifts, fin_cells: dict, expected: dict, ccs: dict, staff_master, fin_rows: set,
+                     tolerate: dict = None) -> list:
+    """So lịch ĐÃ CHỐT 1 ngày với lịch CCS theo từng dòng ca CCS (anh HuyLV chốt 03/11, THIET_KE §7.16).
+    shifts: các ca của ngày (cấu hình Xếp lịch); fin_cells: {shift_id: [acc]} lịch đã chốt; expected: {dòng CCS: [acc]}
+    người ĐÁNG RA có trên CCS theo lịch đã chốt (như lúc Nhập CCS); ccs: {dòng CCS: [acc]} đang có trên CCS;
+    fin_rows: các dòng lấy LỊCH ĐÃ CHỐT làm chuẩn (Thứ 7 hành chính, ngày lễ) – dòng khác lấy CCS làm chuẩn;
+    tolerate: {dòng: [acc]} có trên CCS cũng không tính là thừa (vd người Gọi đi sáng cả ngày, chưa tới mốc ca Chiều).
+    Chỉ người Phòng 1 (Nhân sự) được đồng bộ; Phòng 2 trên dòng dùng chung không đụng; acc ngoài Nhân sự chỉ báo.
+    -> [{row, dir: 'to_ccs' | 'to_fin', ...}]
+       to_ccs: add (thiếu trên CCS), extra (Phòng 1 thừa trên CCS), want (đủ danh sách Phòng 1), keep (không phải Phòng 1)
+       to_fin: sid (ca nhận người mới), add (có trên CCS, chưa có lịch đã chốt), remove [(sid, acc)] (không còn trên CCS)
+       unknown: acc trên CCS không có trong Nhân sự"""
+    people = staff_index(staff_master)
+    tolerate = tolerate or {}
+
+    def is_p1(a):
+        x = people.get(str(a).lower())
+        return x is not None and x.get("dept", "p1") == "p1"
+
+    low = lambda xs: {str(x).lower() for x in xs}
+    by_row = {}
+    for s in shifts:
+        if s.get("ccs_row") and s.get("push", True):
+            by_row.setdefault(s["ccs_row"], []).append(s["id"])
+    out = []
+    for row, sids in by_row.items():
+        on_ccs = list(ccs.get(row) or [])
+        ccs_p1 = [a for a in on_ccs if is_p1(a)]
+        unknown = [a for a in on_ccs if str(a).lower() not in people]
+        if row in fin_rows:
+            want = list(expected.get(row) or [])
+            add = [a for a in want if a.lower() not in low(on_ccs)]
+            ok = low(want) | low(tolerate.get(row) or [])
+            extra = [a for a in ccs_p1 if a.lower() not in ok]
+            keep = [a for a in on_ccs if not is_p1(a) or a.lower() in low(tolerate.get(row) or [])]
+            if add or extra or unknown:
+                out.append({"row": row, "dir": "to_ccs", "add": add, "extra": extra, "want": want, "keep": keep,
+                            "unknown": unknown})
+        else:
+            fin = [(sid, a) for sid in sids for a in fin_cells.get(sid) or []]
+            add = [a for a in ccs_p1 if a.lower() not in low(a2 for _, a2 in fin)]
+            remove = [(sid, a) for sid, a in fin if a.lower() not in low(on_ccs)]
+            if add or remove or unknown:
+                out.append({"row": row, "dir": "to_fin", "sid": sids[0], "add": add, "remove": remove, "unknown": unknown})
+    return out

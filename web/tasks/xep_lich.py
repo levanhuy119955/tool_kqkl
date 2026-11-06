@@ -193,8 +193,13 @@ def _run(ctx):
             skipped = len(results) - ok - len(bad)
             for it, st in bad:
                 ctx.log(f"[-] {it['date']:%d/%m} | {it['row']} | {', '.join(it['accs'])}: {st}")
-            ctx.log("[i] Nhớ tự bấm 'Gửi thông báo tới Acs' trên CCS nếu cần (tool không bấm).")
-            return RunResult(summary=f"Nhập CCS: {ok} ô đã ghi, {skipped} ô đã có sẵn, {len(bad)} ô lỗi.", problems=len(bad))
+            acs = sorted({st.split("chưa Gửi thông báo tới Acs", 1)[1].split("), vào CCS", 1)[0].lstrip(" (")
+                          for _it, st in results if "chưa Gửi thông báo tới Acs" in st})
+            for reason in acs:
+                ctx.log(f"[-] Chưa Gửi thông báo tới Acs: {reason} – vào CCS bấm tay.")
+            return RunResult(summary=f"Nhập CCS: {ok} ô đã ghi, {skipped} ô đã có sẵn, {len(bad)} ô lỗi"
+                             + (" · ⚠ chưa Gửi thông báo tới Acs – bấm tay." if acs else
+                                " · đã Gửi thông báo tới Acs." if ok else "."), problems=len(bad) + bool(acs))
         finally:
             try:
                 browser.close()

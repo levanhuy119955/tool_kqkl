@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nhện PPC Web</title>
+<style>
+:root {
+  --accent: #1f6cb5; --accent-soft: #e8f1fb; --accent-border: #c7d9ee;
+  --page-bg: #f3f5f8; --surface: #ffffff; --surface-subtle: #f8fafc; --sidebar-bg: #ffffff;
+  --text: #1e293b; --text-muted: #475569; --text-faint: #64748b;
+  --border: #e2e7ee; --border-strong: #cbd5e1;
+  --success: #166534; --success-soft: #dcfce7; --warning: #854d0e; --warning-soft: #fef3c7;
+  --danger: #b42318; --danger-soft: #fef2f2;
+  --radius: 10px; --font: "Segoe UI", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --accent: #69a8e1; --accent-soft: #1c3449; --accent-border: #315574;
+    --page-bg: #171b20; --surface: #20262d; --surface-subtle: #252c34; --sidebar-bg: #1d232a;
+    --text: #e7ebef; --text-muted: #a7b0b9; --text-faint: #818c97;
+    --border: #353d46; --border-strong: #46515c;
+    --success: #75c391; --success-soft: #20382a; --warning: #e6b75d; --warning-soft: #3a301d;
+    --danger: #ef8580; --danger-soft: #412523;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --accent: #69a8e1; --accent-soft: #1c3449; --accent-border: #315574;
+  --page-bg: #171b20; --surface: #20262d; --surface-subtle: #252c34; --sidebar-bg: #1d232a;
+  --text: #e7ebef; --text-muted: #a7b0b9; --text-faint: #818c97;
+  --border: #353d46; --border-strong: #46515c;
+  --success: #75c391; --success-soft: #20382a; --warning: #e6b75d; --warning-soft: #3a301d;
+  --danger: #ef8580; --danger-soft: #412523;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page-bg); color: var(--text); font: 14px/1.5 var(--font); min-height: 100vh; }
+.topbar { position: sticky; top: 0; z-index: 5; height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 16px;
+  background: var(--surface); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+.logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 15px; }
+.spacer { flex: 1; }
+.hint { color: var(--text-faint); font-size: 13px; transition: opacity .4s; white-space: nowrap; }
+.hint.gone { opacity: 0; }
+.icon-button { position: relative; width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-muted); display: grid; place-items: center; cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
+.icon-button:hover { background: var(--surface-subtle); color: var(--text); }
+.icon-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.nest-button svg { stroke-width: 1; }
+.nest-button.on { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.badge { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger);
+  color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.badge.zero { display: none; }
+.shake { animation: shake .6s ease; }
+@keyframes shake { 0%,100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-5deg); } }
+.layout { display: flex; min-height: calc(100vh - 56px); }
+.sidebar { width: 220px; flex: none; background: var(--sidebar-bg); border-right: 1px solid var(--border); padding: 16px 10px; }
+.sidebar a { display: block; padding: 8px 12px; border-radius: 8px; color: var(--text-muted); text-decoration: none; margin-bottom: 2px; }
+.sidebar a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.sidebar .group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); padding: 12px 12px 6px; }
+main { flex: 1; min-width: 0; padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; max-width: 1100px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+.card h1 { font-size: 20px; margin: 0 0 4px; }
+.muted { color: var(--text-muted); margin: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
+.button { border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 600 14px var(--font); padding: 9px 18px; border-radius: 8px;
+  cursor: pointer; transition: transform .12s, filter .2s; }
+.button.secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); font-weight: 500; }
+.button:disabled { opacity: .55; cursor: default; }
+.spider-press { transform: scale(.94); filter: brightness(1.15); }
+.seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); color: var(--text-muted); font: 500 13px var(--font); padding: 8px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.status { margin-left: auto; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-subtle); color: var(--text-muted); border: 1px solid var(--border); }
+.status.run { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.status.done { background: var(--success-soft); color: var(--success); border-color: transparent; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; position: relative; }
+.tile .label { color: var(--text-muted); font-size: 13px; }
+.tile .num { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tile.ok .num { color: var(--success); } .tile.err .num { color: var(--danger); } .tile.chk .num { color: var(--warning); }
+.tile.pulse { animation: pulse .6s ease; }
+@keyframes pulse { 30% { transform: scale(1.05); box-shadow: 0 0 0 4px var(--ring, var(--accent-border)); } 100% { transform: scale(1); box-shadow: none; } }
+.tile.ok { --ring: var(--success-soft); } .tile.err { --ring: var(--danger-soft); } .tile.chk { --ring: var(--warning-soft); }
+.log { height: 330px; overflow-y: auto; padding: 8px 0; font: 13px/1.6 Consolas, "Cascadia Mono", monospace; }
+.log-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.log-head h2 { font-size: 15px; margin: 0; }
+.log-line { display: flex; gap: 10px; align-items: baseline; padding: 3px 10px; border-radius: 6px; animation: appear .35s ease; }
+.log-line .t { color: var(--text-faint); flex: none; }
+.log-line .m { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag { flex: none; font: 600 11px var(--font); padding: 1px 8px; border-radius: 999px; }
+.tag.ok { background: var(--success-soft); color: var(--success); } .tag.err { background: var(--danger-soft); color: var(--danger); }
+.tag.chk { background: var(--warning-soft); color: var(--warning); }
+@keyframes appear { from { opacity: 0; transform: translateY(4px); } }
+.empty { color: var(--text-faint); padding: 40px 10px; text-align: center; font-family: var(--font); }
+.note { font-size: 13px; color: var(--text-faint); }
+#spiderCanvas { position: fixed; inset: 0; pointer-events: none; z-index: 50; }
+@media (max-width: 760px) {
+  .sidebar { display: none; }
+  main { padding: 16px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hint { display: none; }
+  .status { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">P</span>PPC Web</div>
+  <div class="spacer"></div>
+  <span class="hint" id="hint">Bấm vào tổ nhện để thả nhện ra →</span>
+  <button class="icon-button nest-button" id="nestBtn" type="button" title="Bật / tắt nhện" aria-pressed="false" aria-label="Bật tắt nhện">
+    <svg viewBox="0 0 24 24"><path id="nestPath"/></svg>
+  </button>
+  <button class="icon-button" id="bellBtn" type="button" title="Thông báo" aria-label="Thông báo">
+    <svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+    <span class="badge zero" id="badge">0</span>
+  </button>
+  <button class="icon-button" id="themeBtn" type="button" title="Đổi sáng / tối" aria-label="Đổi sáng tối">
+    <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+  </button>
+</header>
+<div class="layout">
+  <nav class="sidebar">
+    <div class="group">CCS</div>
+    <a href="#">Gán thư chưa xác định</a>
+    <a href="#" class="active">Xử lý mail tự động (AI)</a>
+    <a href="#">Tự động cấu hình trực</a>
+    <div class="group">Báo cáo</div>
+    <a href="#">Báo cáo đầu ngày</a>
+    <a href="#">Số liệu HTKH Thứ 7</a>
+  </nav>
+  <main>
+    <section class="card">
+      <h1>Xử lý mail tự động (AI)</h1>
+      <p class="muted">Trang demo giao diện nhện, chưa gắn vào web thật. Nhện chỉ làm màu, số liệu vẫn do task đếm.</p>
+      <div class="actions">
+        <button class="button" id="runBtn" type="button">▶ Chạy</button>
+        <button class="button secondary" id="notifyBtn" type="button">🔔 Giả lập thông báo mới</button>
+        <span class="seg" id="styleSeg" role="group" aria-label="Kiểu nhện"><button type="button" data-style="cyber">Neon</button><button type="button" data-style="mecha">Robot</button><button type="button" data-style="holo">Hologram</button></span>
+        <span class="status" id="status">Chưa chạy</span>
+      </div>
+    </section>
+    <section class="tiles">
+      <div class="tile"><div class="label">Đã xử lý</div><div class="num" id="nTotal">0/0</div></div>
+      <div class="tile ok" id="tileOk"><div class="label">Thành công</div><div class="num" id="nOk">0</div></div>
+      <div class="tile err" id="tileErr"><div class="label">Lỗi</div><div class="num" id="nErr">0</div></div>
+      <div class="tile chk" id="tileChk"><div class="label">Cần kiểm tra</div><div class="num" id="nChk">0</div></div>
+    </section>
+    <section class="card">
+      <div class="log-head"><h2>Log chạy</h2><span class="note">Mỗi dòng kết quả, nhện tha một hạt màu về ô thống kê</span></div>
+      <div class="log" id="log"><div class="empty">Bấm ▶ Chạy để xem nhện làm việc</div></div>
+    </section>
+  </main>
+</div>
+<canvas id="spiderCanvas" aria-hidden="true"></canvas>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const canvas = $('#spiderCanvas'), ctx = canvas.getContext('2d');
+  const nestBtn = $('#nestBtn'), bellBtn = $('#bellBtn'), runBtn = $('#runBtn'), logBox = $('#log');
+  const tiles = { ok: $('#tileOk'), err: $('#tileErr'), chk: $('#tileChk') };
+
+  // ---------- icon tổ nhện ----------
+  (() => {
+    const c = 12, n = 8, d = [];
+    for (let k = 0; k < n; k++) {
+      const a = k / n * Math.PI * 2 - Math.PI / 2;
+      d.push(`M${c} ${c}L${(c + Math.cos(a) * 10.5).toFixed(2)} ${(c + Math.sin(a) * 10.5).toFixed(2)}`);
+    }
+    for (const r of [3.2, 6.2, 9.2]) {
+      for (let k = 0; k < n; k++) {
+        const a1 = k / n * Math.PI * 2 - Math.PI / 2, a2 = (k + 1) / n * Math.PI * 2 - Math.PI / 2, am = (a1 + a2) / 2;
+        const p1 = [c + Math.cos(a1) * r, c + Math.sin(a1) * r], p2 = [c + Math.cos(a2) * r, c + Math.sin(a2) * r];
+        const q = [c + Math.cos(am) * r * 0.8, c + Math.sin(am) * r * 0.8];
+        d.push(`M${p1[0].toFixed(2)} ${p1[1].toFixed(2)}Q${q[0].toFixed(2)} ${q[1].toFixed(2)} ${p2[0].toFixed(2)} ${p2[1].toFixed(2)}`);
+      }
+    }
+    $('#nestPath').setAttribute('d', d.join(''));
+  })();
+
+  // ---------- canvas ----------
+  let W = 0, H = 0;
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = innerWidth; H = innerHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  addEventListener('resize', resize);
+
+  const TAU = Math.PI * 2, S = 0.95;
+  const v = (x, y) => ({ x, y });
+  const add = (a, b) => v(a.x + b.x, a.y + b.y), sub = (a, b) => v(a.x - b.x, a.y - b.y), mul = (a, k) => v(a.x * k, a.y * k);
+  const len = a => Math.hypot(a.x, a.y), dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const lerp = (a, b, t) => v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const wrap = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+  const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  const isDark = () => {
+    const t = document.documentElement.dataset.theme;
+    return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  };
+  const COL = { idle: [56, 189, 248], run: [167, 139, 250], ok: [34, 197, 94], err: [239, 68, 68], chk: [245, 158, 11], sleep: [100, 116, 139] };
+  // màu phụ pha cùng màu chính cho từng trạng thái
+  const COL2 = { idle: [167, 139, 250], run: [236, 72, 153], ok: [34, 211, 238], err: [249, 115, 22], chk: [250, 204, 21], sleep: [71, 85, 105] };
+  const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+
+  // ---------- con nhện ----------
+  const sp = { p: v(0, 0), h: Math.PI / 2, speed: 0, curl: 1, mode: 'nest', carry: null, tap: null, flash: 0, flashCol: null, scan: 0, col: COL.sleep.slice(), col2: COL2.sleep.slice() };
+  const R0 = 19 * S, ANG = [32, 70, 115, 155].map(d => d * Math.PI / 180), ATT = [2.6, 1.0, -0.6, -2.1], RM = [1.12, 1, .95, 1.1];
+  const legs = [];
+  for (let i = 0; i < 4; i++) for (const side of [-1, 1]) {
+    legs.push({ i, side, R: R0 * RM[i], group: (i + (side > 0 ? 1 : 0)) % 2, foot: v(0, 0), from: v(0, 0), to: v(0, 0),
+      t: 0, dur: .1, stepping: false, lift: 0, attach: v(0, 0), knee: v(0, 0), tip: v(0, 0), bend: 1 });
+  }
+  const fwd = () => v(Math.cos(sp.h), Math.sin(sp.h));
+  const right = () => v(-Math.sin(sp.h), Math.cos(sp.h));
+  function restOf(l, f, r) {
+    const attach = add(add(sp.p, mul(f, ATT[l.i] * S)), mul(r, l.side * 1.8 * S));
+    const dir = add(mul(f, Math.cos(ANG[l.i])), mul(r, l.side * Math.sin(ANG[l.i])));
+    return { attach, rest: add(attach, mul(dir, l.R * 0.8 * (1 - 0.62 * sp.curl))) };
+  }
+  const nestPoint = () => { const r = nestBtn.getBoundingClientRect(); return v(r.left + r.width / 2, r.top + r.height / 2 + 1); };
+  const spinneret = () => sub(sp.p, mul(fwd(), 12 * S));
+  sp.p = nestPoint();
+  for (const l of legs) l.foot = restOf(l, fwd(), right()).rest;
+
+  let DT = 0, time = 0, job = null, web = null, running = false;
+  const queue = [];
+  const mouse = { p: v(-999, -999), t: -99 };
+  let lastAct = performance.now();
+  const wander = { t: null, pause: 0 }, pat = { t: null, timer: 0 };
+
+  function brake() { sp.speed *= Math.max(0, 1 - DT * 10); }
+  function face(a) { const d = wrap(a - sp.h); sp.h += clamp(d, -9 * DT, 9 * DT); return Math.abs(d) < .08; }
+  function steer(t, maxSp, arrive = 4) {
+    const d = sub(t, sp.p), dd = len(d);
+    if (dd < arrive) { brake(); return true; }
+    const diff = wrap(Math.atan2(d.y, d.x) - sp.h);
+    sp.h += clamp(diff, -8 * DT, 8 * DT);
+    const ts = Math.min(maxSp, dd * 5) * Math.max(.12, Math.cos(diff));
+    sp.speed += (ts - sp.speed) * Math.min(1, DT * 9);
+    return false;
+  }
+
+  function runJob(j) {
+    j.t += DT;
+    if (j.type === 'tap') {
+      const r = j.el.getBoundingClientRect(), c = v(r.left + r.width / 2, r.top + r.height / 2);
+      if (j.phase === 0) { if (steer(v(c.x, r.bottom + 11 * S), 270, 3)) { j.phase = 1; j.t = 0; } return false; }
+      brake();
+      const ok = face(-Math.PI / 2);
+      if (j.phase === 1) { if (ok || j.t > .4) { j.phase = 2; j.t = 0; j.press && j.press(); } return false; }
+      sp.tap = v(c.x, r.bottom - 5 * S);
+      return j.t > .6;
+    }
+    if (j.type === 'deliver') {
+      const pr = logBox.getBoundingClientRect();
+      if (j.phase === 0) {
+        const lr = j.line.isConnected ? j.line.getBoundingClientRect() : null;
+        const y = clamp(lr ? lr.top + lr.height / 2 : pr.bottom - 20, pr.top + 14, pr.bottom - 14);
+        if (steer(v(pr.right - 34, y), 290, 4)) { j.phase = 1; j.t = 0; }
+        return false;
+      }
+      if (j.phase === 1) { brake(); face(Math.PI); if (j.t > .18) { sp.carry = j.col; j.phase = 2; j.t = 0; } return false; }
+      if (j.phase === 2) {
+        const tr = j.tile.getBoundingClientRect();
+        if (steer(v(tr.left + tr.width / 2, tr.top + tr.height / 2 + 4), 290, 5)) {
+          j.phase = 3; j.t = 0; sp.carry = null; sp.flash = .7; sp.flashCol = j.col;
+          j.tile.classList.remove('pulse'); void j.tile.offsetWidth; j.tile.classList.add('pulse');
+        }
+        return false;
+      }
+      brake();
+      return j.t > .12;
+    }
+    if (j.type === 'web') {
+      if (!j.c) { const pr = logBox.getBoundingClientRect(); j.c = v(pr.right - 80, pr.top + 80); }
+      if (j.phase === 0) {
+        if (steer(j.c, 250, 3)) { j.phase = 1; j.t = 0; web = { c: j.c, t0: time, trail: [], fadeAt: null, rot: Math.random() * TAU, col: j.col, col2: sp.col2.slice() }; }
+        return false;
+      }
+      sp.flash = .3; sp.flashCol = j.col;
+      if (j.phase === 1) { brake(); sp.h += DT * 7; if (j.t > 1) { j.phase = 2; j.t = 0; } return false; }
+      if (j.phase === 2) {
+        const s = Math.min(1, j.t / 3.6), rad = 5 + 30 * s, th = web.rot + s * TAU * 3.3;
+        steer(add(j.c, v(Math.cos(th) * rad, Math.sin(th) * rad)), 200, 0);
+        const sn = spinneret(), lp = web.trail[web.trail.length - 1];
+        if (!lp || dist(lp, sn) > 1.5) web.trail.push(sn);
+        if (s >= 1) { web.fadeAt = time; return true; }
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function idle() {
+    const md = dist(mouse.p, sp.p);
+    if (time - mouse.t < 1.2 && md < 180 && md > 34) {
+      steer(sub(mouse.p, mul(sub(mouse.p, sp.p), 28 / md)), 110, 6);
+      return;
+    }
+    if (wander.pause > 0) { wander.pause -= DT; brake(); return; }
+    if (!wander.t) wander.t = v(40 + Math.random() * (W - 80), 90 + Math.random() * (H - 130));
+    const burst = .55 + .45 * Math.max(0, Math.sin(time * 3.1) + .3);
+    if (steer(wander.t, 85 * burst, 6)) { wander.t = null; wander.pause = .6 + Math.random() * 2.4; }
+  }
+  function patrol() {
+    const pr = logBox.getBoundingClientRect();
+    pat.timer -= DT;
+    if (!pat.t || pat.timer <= 0) { pat.t = v(pr.left + 40 + Math.random() * (pr.width - 80), pr.top + 30 + Math.random() * (pr.height - 60)); pat.timer = 1.5 + Math.random() * 2; }
+    steer(pat.t, 70, 6);
+  }
+
+  function behave() {
+    if (sp.mode === 'nest') {
+      sp.curl = Math.min(1, sp.curl + DT * 3); sp.p = lerp(sp.p, nestPoint(), Math.min(1, DT * 8)); brake(); face(Math.PI / 2);
+      return;
+    }
+    if (sp.mode === 'home') {
+      sp.curl = Math.max(0, sp.curl - DT * 3);
+      if (steer(nestPoint(), 200, 3)) sp.mode = 'nest';
+      return;
+    }
+    if (sp.mode === 'sleep') {
+      if (steer(v(W - 46, H - 46), 70, 4)) sp.curl = Math.min(1, sp.curl + DT * 2);
+      return;
+    }
+    if (sp.curl > 0) { sp.curl = Math.max(0, sp.curl - DT * 2.2); brake(); if (sp.curl > .35) return; }
+    if (!job && queue.length) { job = queue.shift(); job.phase = 0; job.t = 0; job.age = 0; }
+    if (job) {
+      job.age += DT;
+      if (runJob(job) || job.age > 9) { job = null; sp.tap = null; sp.carry = null; }
+      return;
+    }
+    if (running) patrol(); else idle();
+    if (!running && performance.now() - lastAct > 45000) sp.mode = 'sleep';
+  }
+
+  function ik(l) {
+    const k = 1 - .45 * sp.curl, L1 = l.R * .5 * k, L2 = l.R * .56 * k;
+    const d0 = sub(l.foot, l.attach), base = Math.atan2(d0.y, d0.x);
+    const d = clamp(len(d0), Math.abs(L1 - L2) + .5, L1 + L2 - .3);
+    const b = Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+    const r = right();
+    let best = null, bestScore = -1e9;
+    for (const sgn of [1, -1]) {
+      const kn = add(l.attach, v(Math.cos(base + sgn * b) * L1, Math.sin(base + sgn * b) * L1));
+      const score = (kn.x - l.attach.x) * r.x * l.side + (kn.y - l.attach.y) * r.y * l.side + (sgn === l.bend ? 1.5 : 0);
+      if (score > bestScore) { bestScore = score; best = [kn, sgn]; }
+    }
+    if (best) { l.knee = best[0]; l.bend = best[1]; }
+    l.tip = add(l.attach, v(Math.cos(base) * d, Math.sin(base) * d));
+  }
+
+  function updateLegs() {
+    const f = fwd(), r = right(), vel = mul(f, sp.speed);
+    const busy = [false, false];
+    for (const l of legs) if (l.stepping) busy[l.group] = true;
+    for (const l of legs) {
+      const { attach, rest } = restOf(l, f, r);
+      l.attach = attach;
+      if (sp.tap && l.i === 0) {
+        l.lift = .5 + .5 * Math.sin(time * 24 + (l.side > 0 ? Math.PI : 0));
+        l.foot = add(add(sp.tap, mul(r, l.side * 3 * S)), mul(f, -l.lift * 4 * S));
+        l.stepping = false;
+      } else if (sp.curl > .3) {
+        l.foot = lerp(l.foot, rest, Math.min(1, DT * 10)); l.lift = 0; l.stepping = false;
+      } else if (l.stepping) {
+        l.to = add(rest, mul(vel, .11));
+        l.t += DT / l.dur;
+        const t = Math.min(1, l.t);
+        l.foot = lerp(l.from, l.to, ease(t)); l.lift = Math.sin(Math.PI * t);
+        if (t >= 1) { l.stepping = false; l.lift = 0; if (style !== 'mecha' && fx.ripples.length < 40) fx.ripples.push({ p: l.foot, t0: time, col: sp.col2.slice() }); }
+      } else {
+        const want = add(rest, mul(vel, .11)), err = dist(l.foot, want);
+        const thresh = sp.speed > 8 ? .36 * l.R : .14 * l.R;
+        if (err > 2 * l.R) l.foot = want;
+        else if (err > thresh && !busy[1 - l.group]) {
+          l.stepping = true; l.t = 0; l.from = l.foot; l.to = want; l.dur = clamp(.13 - sp.speed * .00025, .06, .13);
+          busy[l.group] = true;
+        }
+      }
+      ik(l);
+    }
+  }
+
+  function update() {
+    behave();
+    const f = fwd();
+    sp.p = add(sp.p, mul(f, sp.speed * DT));
+    if (sp.mode !== 'nest') sp.p = v(clamp(sp.p.x, 10, W - 10), clamp(sp.p.y, 10, H - 10));
+    updateLegs();
+    if (sp.speed > 150 && fx.sparks.length < 60 && Math.random() < DT * 45) {
+      const a = sp.h + Math.PI + (Math.random() - .5) * 1.2;
+      fx.sparks.push({ p: sub(sp.p, mul(f, 12 * S)), v: v(Math.cos(a) * 30, Math.sin(a) * 30), t0: time, col: (Math.random() < .5 ? sp.col : sp.col2).slice() });
+    }
+    const scanning = sp.mode === 'active' && ((job && job.type === 'deliver' && job.phase === 1) || (running && !job));
+    sp.scan += ((scanning ? 1 : 0) - sp.scan) * Math.min(1, DT * 5);
+    sp.flash = Math.max(0, sp.flash - DT);
+    const tgt = (sp.mode === 'sleep' || sp.mode === 'nest') ? COL.sleep : sp.carry ? sp.carry
+      : sp.flash > 0 ? sp.flashCol : running ? COL.run : COL.idle;
+    const tgt2 = COL2[Object.keys(COL).find(k => COL[k] === tgt) || 'idle'];
+    for (let i = 0; i < 3; i++) {
+      sp.col[i] += (tgt[i] - sp.col[i]) * Math.min(1, DT * 6);
+      sp.col2[i] += (tgt2[i] - sp.col2[i]) * Math.min(1, DT * 6);
+    }
+  }
+
+  // ---------- vẽ ----------
+  const fx = { ripples: [], sparks: [] };
+  let style = 'cyber';
+  try { style = localStorage.getItem('ppc-spider-style') || 'cyber'; } catch (e) {}
+  function poly(pts) {
+    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.closePath();
+  }
+  // đa giác cắt vát quanh tâm c, trục dọc theo thân
+  function facet(c, along, across, n, f, r, rot) {
+    const pts = [];
+    for (let k = 0; k < n; k++) {
+      const a = rot + k / n * TAU;
+      pts.push(add(c, add(mul(f, Math.cos(a) * along), mul(r, Math.sin(a) * across))));
+    }
+    return pts;
+  }
+  // đoạn chân thuôn dần từ p0 tới p1
+  function shard(p0, p1, w0, w1) {
+    const d = sub(p1, p0), L = len(d) || 1, n = v(-d.y / L, d.x / L);
+    poly([add(p0, mul(n, w0)), add(p1, mul(n, w1)), sub(p1, mul(n, w1)), sub(p0, mul(n, w0))]);
+  }
+  function line(...pts) { ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y); ctx.stroke(); }
+  function ellipse(c, rx, ry, a) { ctx.beginPath(); ctx.ellipse(c.x, c.y, rx, ry, a, 0, TAU); }
+  function glow(c, b) { ctx.shadowColor = c; ctx.shadowBlur = b; }
+  function noGlow() { ctx.shadowBlur = 0; }
+  function dot(p, rad) { ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, TAU); ctx.fill(); }
+
+  function drawWeb() {
+    if (!web) return;
+    let a = 1;
+    if (web.fadeAt !== null) { a = 1 - (time - web.fadeAt - 3) / 2.5; if (a <= 0) { web = null; return; } a = Math.min(1, a); }
+    const RW = 42, grow = clamp((time - web.t0) / .9, 0, 1);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = rgba(web.col, .8 * a); ctx.lineWidth = .8;
+    glow(rgba(web.col, a), 5);
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const an = web.rot + k * TAU / 8;
+      ctx.moveTo(web.c.x, web.c.y);
+      ctx.lineTo(web.c.x + Math.cos(an) * RW * grow, web.c.y + Math.sin(an) * RW * grow);
+    }
+    ctx.stroke();
+    const tr = web.trail;
+    if (tr.length > 1) {
+      ctx.beginPath(); ctx.moveTo(tr[0].x, tr[0].y);
+      for (const p of tr) ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      // xung năng lượng chạy dọc sợi tơ
+      if (web.fadeAt !== null) {
+        const q = tr[Math.floor((time * 140) % tr.length)];
+        ctx.fillStyle = `rgba(255,255,255,${a})`; glow(rgba(web.col2, a), 12); dot(q, 1.8);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawFx() {
+    fx.ripples = fx.ripples.filter(q => time - q.t0 < .5);
+    ctx.lineWidth = .7;
+    for (const q of fx.ripples) {
+      const k = (time - q.t0) / .5;
+      ctx.strokeStyle = rgba(q.col, (1 - k) * .5);
+      ctx.beginPath(); ctx.arc(q.p.x, q.p.y, (1.5 + 6 * k) * S, 0, TAU); ctx.stroke();
+    }
+    fx.sparks = fx.sparks.filter(q => time - q.t0 < .6);
+    for (const q of fx.sparks) {
+      const age = time - q.t0, p = add(q.p, mul(q.v, age));
+      ctx.fillStyle = rgba(q.col, (1 - age / .6) * .9);
+      ctx.fillRect(p.x - .8, p.y - .8, 1.6, 1.6);
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    const dark = isDark(), col = sp.col, cs = a => rgba(col, a), cs2 = a => rgba(sp.col2, a);
+    // dải màu từ màu chính (p0) sang màu phụ (p1)
+    const grad = (p0, p1, a) => { const g = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y); g.addColorStop(0, cs(a)); g.addColorStop(1, cs2(a)); return g; };
+    const holo = style === 'holo', mecha = style === 'mecha';
+    drawWeb();
+    drawFx();
+    const f = fwd(), r = right();
+    const sway = Math.sin(time * 9) * Math.min(1, sp.speed / 120) * .6 * S;
+    const breathe = 1 + .04 * Math.sin(time * 2.2) * sp.curl;
+    const A = add(sub(sp.p, mul(f, 6.4 * S)), mul(r, sway)), C = add(sp.p, mul(f, .4 * S)), Hd = add(sp.p, mul(f, 4.3 * S));
+    const flick = holo ? .8 + .2 * Math.sin(time * 37) * Math.sin(time * 11) : 1;
+    const docked = sp.mode === 'nest' || sp.mode === 'sleep';
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+    // tia quét phía trước khi đọc log
+    if (sp.scan > .02) {
+      const tip = add(Hd, mul(f, 46 * S)), g = ctx.createLinearGradient(Hd.x, Hd.y, tip.x, tip.y);
+      g.addColorStop(0, cs(.3 * sp.scan)); g.addColorStop(1, cs(0));
+      ctx.fillStyle = g; poly([Hd, add(tip, mul(r, 15 * S)), sub(tip, mul(r, 15 * S))]); ctx.fill();
+    }
+
+    // bóng đổ
+    if (!holo) {
+      const o = v(2.2 * S, 3.2 * S);
+      ctx.save();
+      ctx.globalAlpha = dark ? .4 : .16; ctx.strokeStyle = ctx.fillStyle = '#000'; ctx.lineWidth = 1.2 * S;
+      for (const l of legs) line(add(l.attach, o), add(l.knee, mul(o, 1.5)), add(l.tip, mul(o, .25 + l.lift * 1.8)));
+      ellipse(add(A, o), 6.4 * S * breathe, 4.8 * S * breathe, sp.h); ctx.fill();
+      ellipse(add(C, o), 4.3 * S, 3.5 * S, sp.h); ctx.fill();
+      ctx.restore();
+    }
+    // quầng sáng theo trạng thái
+    const gg = ctx.createRadialGradient(sp.p.x, sp.p.y, 0, sp.p.x, sp.p.y, 26 * S);
+    gg.addColorStop(0, cs((dark ? .3 : .16) * (docked ? .4 : 1))); gg.addColorStop(.55, cs2((dark ? .12 : .07) * (docked ? .4 : 1))); gg.addColorStop(1, cs2(0));
+    ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(sp.p.x, sp.p.y, 26 * S, 0, TAU); ctx.fill();
+
+    // chân
+    for (const l of legs) {
+      const w = 1 + l.lift * .3;
+      if (holo) {
+        ctx.globalAlpha = flick;
+        ctx.strokeStyle = grad(l.attach, l.tip, .9); ctx.lineWidth = .75 * S; glow(cs(1), 4 * S);
+        line(l.attach, l.knee, l.tip); noGlow();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = mecha ? '#b4bcc8' : '#121826';
+        ctx.strokeStyle = mecha ? '#323946' : 'rgba(0,0,0,0)'; ctx.lineWidth = .45;
+        shard(l.attach, l.knee, 1.05 * S * w, .75 * S * w); ctx.fill(); if (mecha) ctx.stroke();
+        shard(l.knee, l.tip, .7 * S * w, .2 * S * w); ctx.fill(); if (mecha) ctx.stroke();
+        ctx.lineWidth = .4 * S;
+        if (mecha) ctx.strokeStyle = 'rgba(255,255,255,.8)';
+        else { ctx.strokeStyle = grad(l.attach, l.tip, .95); glow(cs(1), 3 * S); }
+        line(l.attach, l.knee, l.tip); noGlow();
+      }
+      // khớp gối và mũi chân
+      ctx.fillStyle = '#0b0f17';
+      if (!holo) dot(l.knee, .85 * S);
+      const jc = l.i % 2 ? cs2 : cs;
+      ctx.fillStyle = jc(.95); glow(jc(1), 4 * S); dot(l.knee, .45 * S);
+      ctx.fillStyle = cs2(.95);
+      if (l.lift < .1 && !docked) dot(l.tip, .4 * S);
+      noGlow();
+    }
+
+    // thân
+    const abd = facet(A, 6.4 * S * breathe, 4.8 * S * breathe, 8, f, r, Math.PI / 8);
+    const ceph = facet(C, 4.3 * S, 3.5 * S, 6, f, r, 0);
+    const chevron = (c, s) => [add(sub(c, mul(f, 1.2 * s)), mul(r, 3.6 * s)), add(c, mul(f, .8 * s)), sub(sub(c, mul(f, 1.2 * s)), mul(r, 3.6 * s))];
+    if (holo) {
+      ctx.globalAlpha = flick;
+      for (const pts of [abd, ceph]) {
+        poly(pts); ctx.fillStyle = cs(.12); ctx.fill();
+        ctx.strokeStyle = grad(add(sp.p, mul(f, 6 * S)), sub(sp.p, mul(f, 13 * S)), .95); ctx.lineWidth = .7 * S; glow(cs(1), 5 * S); ctx.stroke(); noGlow();
+      }
+      ctx.strokeStyle = cs2(.5); ctx.lineWidth = .4 * S;
+      for (let k = -2; k <= 2; k++) {
+        const c = add(A, mul(f, k * 1.9 * S)), half = Math.sqrt(Math.max(0, 1 - (k * 1.9 / 6.4) ** 2)) * 4.6 * S;
+        line(add(c, mul(r, half)), sub(c, mul(r, half)));
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      for (const [pts, c, rad] of [[abd, A, 7.5 * S], [ceph, C, 5 * S]]) {
+        const g = ctx.createRadialGradient(c.x - 1.6 * S, c.y - 1.8 * S, .3, c.x, c.y, rad);
+        if (mecha) { g.addColorStop(0, '#f8fafc'); g.addColorStop(.45, '#aeb7c4'); g.addColorStop(1, '#4b5462'); }
+        else { g.addColorStop(0, '#34405a'); g.addColorStop(.5, '#141b2a'); g.addColorStop(1, '#06080d'); }
+        poly(pts); ctx.fillStyle = g; ctx.fill();
+        if (mecha) { ctx.strokeStyle = '#2b313c'; ctx.lineWidth = .5; ctx.stroke(); }
+        else { ctx.strokeStyle = grad(add(c, mul(f, rad)), sub(c, mul(f, rad)), .8); ctx.lineWidth = .5 * S; glow(cs(1), 3 * S); ctx.stroke(); noGlow(); }
+      }
+      ctx.strokeStyle = mecha ? 'rgba(43,49,60,.6)' : cs2(.55); ctx.lineWidth = .4 * S;
+      line(add(A, mul(f, 5.4 * S)), sub(A, mul(f, 6 * S)));
+      line(...chevron(sub(A, mul(f, 2.4 * S)), .8 * S));
+      line(...chevron(add(A, mul(f, 2.6 * S)), .6 * S));
+    }
+    // lõi năng lượng
+    const pulse = docked ? .8 : 1 + .2 * Math.sin(time * 4.2), core = sub(A, mul(f, .4 * S));
+    glow(cs(1), 10 * S); ctx.fillStyle = cs(docked ? .5 : .95); dot(core, 1.7 * S * pulse); noGlow();
+    ctx.fillStyle = `rgba(255,255,255,${docked ? .4 : .9})`; dot(core, .6 * S);
+    ctx.strokeStyle = cs2(docked ? .3 : .85); ctx.lineWidth = .4 * S; glow(cs2(1), 5 * S);
+    ctx.beginPath(); ctx.arc(core.x, core.y, 2.5 * S * pulse, time * 2, time * 2 + TAU * .7); ctx.stroke(); noGlow();
+
+    // răng nanh
+    ctx.fillStyle = holo ? cs(.5) : mecha ? '#8a93a1' : '#1b2232';
+    for (const s of [-1, 1]) { shard(add(Hd, mul(r, s * .8 * S)), add(add(Hd, mul(f, 2.4 * S)), mul(r, s * .45 * S)), .5 * S, .12 * S); ctx.fill(); }
+    // kính mắt quét
+    const vb = add(Hd, mul(f, -.5 * S)), vm = add(Hd, mul(f, .6 * S));
+    ctx.strokeStyle = cs(docked ? .45 : 1); ctx.lineWidth = .85 * S; glow(cs(1), 6 * S);
+    ctx.beginPath(); ctx.moveTo(vb.x + r.x * 1.6 * S, vb.y + r.y * 1.6 * S);
+    ctx.quadraticCurveTo(vm.x, vm.y, vb.x - r.x * 1.6 * S, vb.y - r.y * 1.6 * S); ctx.stroke();
+    // điểm sáng chạy qua lại trên kính
+    if (!docked) {
+      const k = Math.sin(time * 5) * 1.3 * S, sp1 = add(add(vb, mul(f, .45 * S)), mul(r, k));
+      ctx.fillStyle = 'rgba(255,255,255,.95)'; dot(sp1, .38 * S);
+    }
+    noGlow();
+
+    // khối dữ liệu đang tha
+    if (sp.carry) {
+      const b = add(Hd, mul(f, 3.6 * S)), cc = rgba(sp.carry, 1);
+      ctx.strokeStyle = rgba(sp.carry, .55); ctx.lineWidth = .4;
+      for (const l of legs) if (l.i === 0) line(l.tip, b);
+      ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(time * 3);
+      glow(cc, 10); ctx.fillStyle = rgba(sp.carry, .9); ctx.fillRect(-1.7 * S, -1.7 * S, 3.4 * S, 3.4 * S);
+      noGlow(); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = .4; ctx.strokeRect(-1.7 * S, -1.7 * S, 3.4 * S, 3.4 * S);
+      ctx.restore();
+    }
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    let acc = clamp((now - last) / 1000, 0, .25); last = now;
+    while (acc > 0) {
+      DT = Math.min(acc, 1 / 60); acc -= DT; time += DT;
+      if (!Number.isFinite(sp.p.x + sp.p.y + sp.h + sp.speed + sp.curl)) { sp.p = nestPoint(); sp.h = Math.PI / 2; sp.speed = 0; sp.curl = 1; for (const l of legs) { l.foot = sp.p; l.stepping = false; } }
+      update();
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  document.addEventListener('visibilitychange', () => { last = performance.now(); });
+  requestAnimationFrame(frame);
+
+  // ---------- bật / tắt ở tổ ----------
+  let on = false;
+  try { on = localStorage.getItem('ppc-spider') === '1'; } catch (e) {}
+  const hint = $('#hint');
+  function setOn(val) {
+    on = val;
+    try { localStorage.setItem('ppc-spider', on ? '1' : '0'); } catch (e) {}
+    nestBtn.classList.toggle('on', on);
+    nestBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    nestBtn.title = on ? 'Tắt nhện (nhện bò về tổ)' : 'Bật nhện';
+    hint.classList.toggle('gone', on);
+    if (on) { sp.mode = 'active'; lastAct = performance.now(); }
+    else { queue.length = 0; job = null; sp.tap = null; sp.carry = null; sp.mode = 'home'; }
+  }
+  setOn(on);
+  nestBtn.addEventListener('click', () => setOn(!on));
+  const active = () => on && sp.mode !== 'home' && sp.mode !== 'nest';
+  function wake() { lastAct = performance.now(); if (on && sp.mode === 'sleep') sp.mode = 'active'; }
+  addEventListener('mousemove', e => { mouse.p = v(e.clientX, e.clientY); mouse.t = time; wake(); });
+  addEventListener('keydown', wake);
+  function urgent(j) { wake(); queue.unshift(j); job = null; sp.tap = null; sp.carry = null; }
+
+  // ---------- thông báo ----------
+  let unread = 0;
+  function notify() {
+    unread++;
+    const b = $('#badge'); b.textContent = unread; b.classList.remove('zero');
+    bellBtn.classList.remove('shake'); void bellBtn.offsetWidth; bellBtn.classList.add('shake');
+    if (active()) urgent({ type: 'tap', el: bellBtn, press: () => { bellBtn.classList.remove('shake'); void bellBtn.offsetWidth; bellBtn.classList.add('shake'); } });
+  }
+  $('#notifyBtn').addEventListener('click', notify);
+  function setStyle(st) {
+    style = st;
+    try { localStorage.setItem('ppc-spider-style', st); } catch (e) {}
+    for (const b of document.querySelectorAll('#styleSeg button')) b.classList.toggle('on', b.dataset.style === st);
+  }
+  setStyle(style);
+  $('#styleSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setStyle(b.dataset.style); });
+  bellBtn.addEventListener('click', () => { unread = 0; $('#badge').classList.add('zero'); });
+  $('#themeBtn').addEventListener('click', () => {
+    document.documentElement.dataset.theme = isDark() ? 'light' : 'dark';
+  });
+
+  // ---------- task giả lập (số liệu do "code" đếm, nhện chỉ tha hạt) ----------
+  const TOTAL = 16, counts = { ok: 0, err: 0, chk: 0 };
+  const MSG = {
+    ok: ['AI xử lý xong: đóng hồ sơ bằng GHPS', 'AI xử lý xong: đóng hồ sơ bằng MuaCKS', 'AI xử lý xong: đóng hồ sơ bằng DXLMua + ICD liên kết'],
+    err: ['LỖI: CCS không phản hồi khi Ghi lại', 'LỖI: không mở được nội dung thư'],
+    chk: ['Chuyển NV: AI chưa chắc (tin cậy 0.62)', 'Để NV xử lý: hồ sơ đang do người khác giữ'],
+  };
+  const TAG = { ok: 'Thành công', err: 'Lỗi', chk: 'Cần kiểm tra' };
+  let n = 0, timer = null;
+  const pad = x => String(x).padStart(2, '0');
+  function addLog(kind, text) {
+    const d = new Date(), el = document.createElement('div');
+    el.className = 'log-line';
+    el.innerHTML = `<span class="t">${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}</span><span class="m"></span>` +
+      (TAG[kind] ? `<span class="tag ${kind}">${TAG[kind]}</span>` : '');
+    el.querySelector('.m').textContent = text;
+    logBox.appendChild(el);
+    logBox.scrollTop = logBox.scrollHeight;
+    return el;
+  }
+  function render() {
+    $('#nOk').textContent = counts.ok; $('#nErr').textContent = counts.err; $('#nChk').textContent = counts.chk;
+    $('#nTotal').textContent = `${n}/${TOTAL}`;
+  }
+  function setStatus(text, cls) { const s = $('#status'); s.textContent = text; s.className = 'status ' + (cls || ''); }
+  function step() {
+    n++;
+    const roll = Math.random(), kind = roll < .66 ? 'ok' : roll < .84 ? 'chk' : 'err';
+    counts[kind]++;
+    render();
+    const id = 2900000 + Math.floor(Math.random() * 99999);
+    const line = addLog(kind, `── Hồ sơ #${String(id).slice(0, 3)}•••${String(id).slice(-2)}  => ${MSG[kind][Math.floor(Math.random() * MSG[kind].length)]}`);
+    if (active()) {
+      const ds = queue.filter(j => j.type === 'deliver');
+      if (ds.length >= 3) queue.splice(queue.indexOf(ds[0]), 1);
+      queue.push({ type: 'deliver', line, tile: tiles[kind], col: COL[kind] });
+    }
+    setStatus(`Đang chạy ${n}/${TOTAL}`, 'run');
+    if (n >= TOTAL) {
+      clearInterval(timer); running = false; runBtn.disabled = false;
+      addLog('info', `===== Xong: ${counts.ok} thành công, ${counts.err} lỗi, ${counts.chk} cần kiểm tra`);
+      setStatus('Hoàn tất', 'done');
+      if (active()) queue.push({ type: 'web', col: counts.err ? COL.chk : COL.ok });
+      lastAct = performance.now();
+    }
+  }
+  runBtn.addEventListener('click', () => {
+    if (running) return;
+    running = true; runBtn.disabled = true; n = 0; counts.ok = counts.err = counts.chk = 0; render();
+    logBox.innerHTML = '';
+    addLog('info', 'Bắt đầu chạy – quét hàng đợi Work 126');
+    setStatus(`Đang chạy 0/${TOTAL}`, 'run');
+    if (active()) {
+      queue.length = 0;
+      urgent({ type: 'tap', el: runBtn, press: () => { runBtn.classList.add('spider-press'); setTimeout(() => runBtn.classList.remove('spider-press'), 220); } });
+    }
+    timer = setInterval(step, 1100);
+  });
+})();
+</script>
+</body>
+</html>

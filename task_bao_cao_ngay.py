@@ -291,7 +291,7 @@ def read_rps_rate(context, ccs_user, ccs_pass, report_date, log_callback, stop_e
         try:
             ddl.wait_for(timeout=15000)
         except Exception:
-            return None, ["Không vào được trang thống kê rps (sai tài khoản/mật khẩu?)."]
+            return None, ["Không vào được trang thống kê rps (kiểm tra tài khoản / mật khẩu rps hoặc trang rps đổi giao diện)."]
 
         ddl.select_option(RPS_YESTERDAY_VALUE)
         chosen = ddl.locator("option:checked").inner_text().strip()
@@ -593,17 +593,28 @@ def _vala_web_otp(page, log_callback, stop_event, pause_event) -> bool:
     Trả về True nếu đã xử lý (đăng nhập xong), False nếu không chạy trên web."""
     if not _web_prompt_available():
         return False
-    # Chỉ hỏi OTP khi trang ĐÚNG là đang chờ mã (có ô nhập OTP) – không thì Vala chưa gửi tin nhắn nào
-    for _ in range(20):
+    # Chỉ hỏi OTP khi trang ĐÚNG là đang chờ mã (có ô nhập OTP) – không thì Vala chưa gửi tin nhắn nào.
+    # Bước chọn cách xác thực (SMS / TOTP) có thể hiện chậm sau 'Tiếp theo' -> gặp lúc nào thì bấm SMS lúc đó.
+    sms_clicked = False
+    for _ in range(40):
         if not _vala_on_login(page):
             return True
         if page.locator(_OTP_BOX_CSS).count() or page.get_by_role(
                 "textbox", name=re.compile(r"OTP", re.IGNORECASE)).count():
             break
+        btn_sms = page.get_by_role("button", name=re.compile(r"Xác thực bằng\s*SMS", re.IGNORECASE))
+        try:
+            if not sms_clicked and btn_sms.count() and btn_sms.first.is_visible():
+                btn_sms.first.click(timeout=5000)
+                sms_clicked = True
+                log_callback("[VALA] Đã chọn 'Xác thực bằng SMS' – Vala gửi mã OTP về điện thoại.")
+        except Exception:
+            pass
         page.wait_for_timeout(500)
     else:
-        raise RuntimeError(f"Vala chưa chuyển sang bước nhập OTP (sai tài khoản / mật khẩu, hoặc giao diện đăng nhập đổi). "
-                           f"{_vala_otp_diag(page)}")
+        # KHÔNG viết cụm 'sai ... mật khẩu' ở đây: web coi đó là mật khẩu Bkav sai và đánh lỗi cả lượt
+        raise RuntimeError(f"Vala chưa chuyển sang bước nhập OTP (giao diện đăng nhập Vala đổi / tải chậm, hoặc tài khoản "
+                           f"đăng nhập Vala chưa đúng). {_vala_otp_diag(page)}")
     for attempt in range(1, 4):
         check_pause_and_stop(stop_event, pause_event)
         log_callback(f"[VALA] [⚠️ CẦN XÁC THỰC] Nhập mã OTP Vala trên web (chuông 🔔 / hộp yêu cầu của lượt này) – lần {attempt}/3.")
@@ -685,7 +696,7 @@ def _vala_login_inner(page, user, password, log_callback, stop_event, pause_even
         page.get_by_test_id("login-page-password-input").fill(password)
         page.get_by_role("button", name="Tiếp theo").click()
         page.wait_for_timeout(2500)
-        btn_sms = page.get_by_role("button", name="Xác thực bằng SMS")
+        btn_sms = page.get_by_role("button", name=re.compile(r"Xác thực bằng\s*SMS", re.IGNORECASE))
         if btn_sms.count() and btn_sms.first.is_visible():
             btn_sms.first.click()           # chỉ yêu cầu gửi mã OTP về điện thoại của chính người dùng
             page.wait_for_timeout(1500)

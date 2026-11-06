@@ -2221,7 +2221,7 @@ def run_ra_soat_log_nkxl(target_year: int, target_month: int, target_day: int | 
             # Menu "Tìm kiếm" chỉ xuất hiện sau khi đăng nhập thành công
             page.get_by_role("link", name="Tìm kiếm", exact=True).wait_for(timeout=15000)
         except Exception:
-            raise RuntimeError(f"Đăng nhập CCS ({host_label(ccs_host)}) thất bại (sai tài khoản/mật khẩu hoặc CCS không phản hồi).")
+            raise RuntimeError(f"Đăng nhập CCS ({host_label(ccs_host)}) thất bại (CCS không phản hồi, hoặc tài khoản / mật khẩu CCS chưa đúng).")
         log_callback(f"[+] Đã kết nối và đăng nhập sẵn sàng hệ thống CCS ({host_label(ccs_host)}).")
 
         if scanner:

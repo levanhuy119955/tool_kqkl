@@ -1532,7 +1532,7 @@ class RosterUI:
                  "• NV / ô nào lỗi: ghi log, làm tiếp các NV / ô khác; cuối cùng liệt kê 'DANH SÁCH CẦN KIỂM TRA TAY'.\n"
                  "• Chrome / trang CCS bị sập: tự mở lại, đăng nhập lại rồi làm tiếp.\n"
                  "• Xong: đọc lại bảng CCS từng tuần để xác nhận các ô vừa ghi đã có đủ NV.\n"
-                 "Xong vào CCS kiểm tra rồi TỰ bấm 'Gửi thông báo tới Acs' (tool không bấm nút này)."),
+                 "Ghi xong tool tự bấm 'Gửi thông báo tới Acs' từng tuần (chờ + thử lại); không được thì báo để bấm tay."),
                 ("⏹ Dừng", lambda: self.stop_event.set(), "#7F1D1D",
                  "Dừng thao tác đang chạy với CCS (đọc lịch / nhập lịch / lấy danh sách ca) sau bước hiện tại. "
                  "Các ô đã ghi trước đó vẫn giữ trên CCS.")):
@@ -2518,7 +2518,7 @@ class RosterUI:
             for it, r in err + warn:
                 self.log(f"[{'-' if r.startswith('LỖI') else '!'}]   {xl.fmt_day(it['date'])} · {it['row']} · "
                          f"{', '.join(it['accs'])}: {r}")
-            self.log("[i] Vào CCS kiểm tra lại rồi tự bấm 'Gửi thông báo tới Acs'.")
+            self.log("[i] Vào CCS kiểm tra lại (tool đã tự bấm 'Gửi thông báo tới Acs' – xem dòng [Gửi Acs] ở trên).")
         self.run_bg(_job, _done, f"Nhập {len(items)} ô lên CCS")
 
     # ==================== TAB LỊCH TRỰC LỄ ====================
@@ -2562,8 +2562,8 @@ class RosterUI:
                 ("📋 Copy ảnh", self.do_hol_copy, "#334155", "Copy ảnh lịch lễ vừa xuất để dán (Ctrl+V) vào Vala / Zalo."),
                 ("⬆ Nhập lên CCS", self.do_hol_push, "#B45309",
                  "Nhập các ô của bảng nháp lịch lễ lên CCS 'Tạo lịch làm việc' - giống nhập lịch tuần: chỉ THÊM, không xóa; NV / ô lỗi "
-                 "thì ghi log và làm tiếp; Chrome sập thì tự mở lại; xong đọc lại bảng CCS để kiểm tra. Tự bấm 'Gửi thông báo "
-                 "tới Acs' trên CCS."),
+                 "thì ghi log và làm tiếp; Chrome sập thì tự mở lại; xong đọc lại bảng CCS để kiểm tra. Ghi xong tool tự bấm 'Gửi "
+                 "thông báo tới Acs'."),
                 ("✔ Chốt lịch lễ", self.do_hol_finalize, "#047857",
                  "Lưu bảng nháp lịch lễ làm lịch đã chốt: mở lại được bằng '📂 Mở lịch lễ đã chốt' và dùng để cân đối các đợt lễ sau "
                  "(ai đã trực nhiều thì đợt sau ít được chọn hơn).")):

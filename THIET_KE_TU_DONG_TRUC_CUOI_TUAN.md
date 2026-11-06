@@ -195,3 +195,62 @@ hàng đợi 6801 / 6803 (giống nhau trên 2 server), có nút **"Lấy từ t
 - Test (scratchpad): test_timeline.py (các trường hợp), test_e2e_day.py (Thứ 7 trọn ngày trên tổng đài giả),
   test_e2e_tet.py (ngày Tết: giờ + 4 hàng đợi + trả lại).
 - Thứ 2-6: chưa áp dụng (giờ hành chính cả phòng đi làm, lịch trực không có người làm hành chính -> không biết ai Gọi đi).
+
+### 7.15 Work 59 theo ca + sửa lỗi 03/11 (anh HuyLV chốt 03/11 – thay phần Work 59 của 7.14)
+- **Mọi ca:** có nhóm Gọi đi đang trực → mở Work 59 cho **nhóm Gọi** (Phòng 1), nhóm Nghe **không** nhận (ai đang mở thì
+  ngắt). Không có nhóm Gọi → nhóm Nghe vừa Nghe vừa nhận 59. Chỉ còn 1 người trực → Nghe + 59 (giữ như cũ).
+- **Hết ca giữa ngày** → ngắt nhận việc **mới** (0%) ngay ở mốc hết ca. **Ca cuối ngày** (Ca 4 20h, ca tối 24h) không
+  ngắt lúc hết ca → sáng hôm sau Báo cáo đầu ngày ngắt.
+- Hồ sơ 59 đang giữ: NV phải xử lý hết; tool không chia giữa ngày. Sáng ngày làm việc kế tiếp Báo cáo đầu ngày chia
+  hồ sơ của người **không** thuộc acc nhận 59 hằng ngày; acc hằng ngày không ngắt, không chia.
+- CCS ca Chiều: mốc ca Chiều đưa **mọi người** của ca Chiều lên dòng CCS (cả Gọi đi bị giữ lại lúc Nhập CCS Thứ 5).
+- Giờ tổng đài: FreePBX tạo lại mọi dòng (mã mới) mỗi lần Submit nhóm giờ, 2 server khác mã → tool tìm dòng theo thứ
+  áp dụng, không theo mã; không thấy đúng 1 dòng → Lỗi; lưu xong đọc lại kiểm tra (log 505/509 báo 'đã đúng' sai).
+
+### 7.16 Rà soát = đồng bộ Lịch đã chốt ↔ Lịch CCS + rà soát tổng đài (anh HuyLV chốt 03/11 – A + B đã code 03/11, chưa thử thật)
+**A. Đồng bộ lịch (mỗi lượt rà soát, mọi ngày từ hôm nay trở đi trong lịch đã chốt / lịch CCS):**
+
+| Ca | Chuẩn | Lệch -> |
+|---|---|---|
+| Thứ 7: Trực sớm AC 7h30-11h30, Sáng HC, Chiều 13h-17h (ca có phân Nghe/Gọi/Mail/Chat) | Lịch đã chốt | sửa CCS |
+| Ngày lễ (lịch trực lễ đã chốt) | Lịch đã chốt | sửa CCS |
+| Ca 4 12h-20h, ca tối kéo dài, Thứ 2-6, Chủ nhật | Lịch CCS | sửa lịch đã chốt + lập lại mốc còn lại |
+
+- Sửa CCS: tùy chọn **Chỉ thêm** (CCS thừa người -> chỉ cảnh báo) / **Ghi đè** (gỡ người thừa khỏi CCS). Không đẩy sớm người
+  Gọi đi sáng làm cả ngày lên ca Chiều trước mốc ca Chiều.
+- Sửa lịch đã chốt: người mới từ CCS phân mặc định **Nghe** + **bôi vàng** "phân việc mặc định – xem lại" ở Lịch đã chốt;
+  lưu lịch sử "đồng bộ từ CCS lúc hh:mm: thêm / bớt ai".
+- Chỉ người Phòng 1 (Nhân sự); Phòng 2 trên dòng dùng chung không đụng; acc ngoài Nhân sự chỉ báo. Ca không có dòng CCS bỏ qua.
+- Có thay đổi -> log + Vala (người nhận như cấu hình hiện tại) + 🔔; lịch đổi -> lập lại các mốc chưa tới giờ (như ✔ Chốt).
+
+**B. Rà soát tổng đài (giữ + thêm):** so lần đọc trước ("có người sửa tay") + so **trạng thái đúng theo lịch** lúc đó
+("đang lệch so với lịch": hàng đợi, giờ nới / trả); so voipca ↔ voipcg; phát hiện lưu mà chưa Apply Config; ô **Rà soát tổng đài: tự sửa tổng đài cho khớp lịch trực** Bật / Tắt (mặc định Tắt = chỉ báo; chuẩn = lịch
+SAU khi đồng bộ ở A; chỉ sửa tổng đài – hàng đợi thiếu thì thêm, thừa chỉ gỡ khi 1a Ghi đè; giờ chưa nới / chưa trả thì sửa –
+không bao giờ sửa lịch theo tổng đài); chống báo lặp (báo lần đầu + khi hết lệch); nhắc 'Lấy từ tổng đài hiện tại' khi
+tổng đài khác danh sách bình thường kéo dài.
+- Code A (03/11): mục 7 duty_step_sync (Tắt / Chạy thử / Chạy thật, mặc định Chạy thử) + 7a duty_sync_ccs_mode
+  (Chỉ thêm / Ghi đè); cau_hinh_truc._sync_rosters (đọc 'Lịch làm việc' các tuần có ngày đã chốt trong 21 ngày tới, quy nhãn
+  dòng theo xl.norm), duty_auto.roster_sync_diff (thuần logic); lịch hôm nay đổi -> _plan(replan=True) (không trả lại, mốc
+  đã qua giữ, mốc ca tối mới đang trong ca chạy bù); rà soát chạy cả ngày không có mốc việc (từ giờ mở tổng đài);
+  _work 'auto' -> Xếp lịch bôi vàng (đổi việc / chốt lại thì hết); _sync ghi chú hiện ở khung cảnh báo Xếp lịch.
+  Test: tests/test_fix_0311.py mục 6.
+- Mục đích (anh HuyLV 03/11): rà soát = người HẬU KIỂM định kỳ giữa Lịch đã chốt, CCS và tổng đài để cập nhật kịp thời lịch
+  SẮP TỚI. Ca / lịch ĐÃ QUA -> chỉ ghi log dòng ⚠ (vàng), không đồng bộ, không gửi Vala / 🔔 (tránh báo lặp mỗi lượt).
+- Code B (03/11): _expected_now (tổng đài ĐÁNG RA lúc này: mốc T7/CN/lễ đang hiệu lực – Nghe phải có, NV Phòng 1 đang
+  trực không Nghe không được có; Ca 4 T2-6 đang trực; ca kéo dài đã tới mốc – SML P1 + P2, giờ tới hết ca; giờ ca lễ),
+  _deviations (lệch từng server), so voipca ↔ voipcg, chưa Apply Config (đã có), ô duty_check_autofix (mặc định Tắt;
+  Bật -> _autofix: thêm thiếu, gỡ người không Nghe chỉ khi 1a Ghi đè, đặt giờ), chống báo lặp state['alerts'] (báo lệch mới
+  + hết lệch; còn lệch chỉ log), nhắc 'Lấy từ tổng đài hiện tại' khi T2-6 khác danh sách bình thường >= 2 ngày.
+  Lưu ý: ca kéo dài thêm SML cả Phòng 1 + Phòng 2 có trong Nhân sự (code từ 26/10). Test: tests/test_fix_0311.py mục 7.
+
+### 7.17 Work 59 T7/CN/lễ chỉ theo lịch đã chốt + tránh xung đột Báo cáo đầu ngày (anh HuyLV chốt 06/11 – đã code, chưa thử thật)
+- Mốc đầu tiên trong ngày T7/CN/lễ (state `w59_reset_day`): đọc thật % Work 59 acc Phòng 1 (Work 59 – tất cả acc + Acc ca
+  ngày); ai đang nhận mà lịch không cho nhận -> ngắt 0%, kể cả acc ca ngày. % ngày thường ghi `w59_weekday` (trừ acc trực
+  đêm, acc tool tự mở). Các mốc sau ngắt cả acc ca ngày (`_close_w59(keep_daily=False)`).
+- Sáng ngày làm việc kế tiếp: `restore_weekday_w59` trả đúng % cũ + bỏ khỏi `w59_opened`; gọi ở lượt lập kế hoạch 06:45 VÀ
+  Báo cáo đầu ngày trước bàn giao (ai chạy trước làm, chạy lại không sao).
+- Báo cáo đầu ngày 08:00 Thứ 7: chia hồ sơ cho người lịch đang cho nhận 59 (`w59_receivers_now`, chỉ khi mục 3 Chạy thật);
+  không ngắt người tool mở trong chính hôm đó (`w59_opened.days`). Test: tests/test_w59_weekend_reset.py.
+- Trả lại Thứ 2 (chốt 06/11, A + B): (A) lúc ngắt có trong ô Acc ca ngày (`w59_weekday.daily`) mà nay đã bỏ ra -> giữ 0%;
+  (B) đọc lại % trước, ai đã có người đặt % tay (khác 0) -> giữ nguyên; chỉ trả ai còn 0%. Người bật tay (không ở ô) vẫn trả.
+  Hoãn (C): rà soát cuối tuần đọc % 59 thật, lệch lịch -> báo Vala.

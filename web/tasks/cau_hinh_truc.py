@@ -17,8 +17,10 @@ Chạy thật / chạy thử theo TỪNG PHẦN (hàng đợi, giờ tổng đà
 tick -> mọi phần chỉ ghi log. Bấm ✔ Chốt lịch ở Xếp lịch -> resync_sessions() tính lại ngay các mốc Thứ 7 / CN.
 """
 
+import dataclasses
 import datetime
 import json
+import re
 from pathlib import Path
 
 from web.tasks import ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, vala_config_field
@@ -51,6 +53,7 @@ STEPS = {
     "restore": ("trả lại buổi sáng", "duty_restore", ("queues", "timegroup")),
     "ca4": ("Ca 4 Thứ 2-6", "duty_wd_ca4", ("queues",)),
     "ca4w59": ("Work 59 Ca 4 Thứ 2-6", None, ()),   # thêm 27/10 – chưa lưu thì Chạy thử
+    "sync": ("đồng bộ lịch đã chốt ↔ lịch CCS", None, ()),   # thêm 03/11 – chưa lưu thì Chạy thử
     # Ngày lễ (thêm 27/10) – nhóm riêng ở tab Cấu hình, chưa lưu thì Chạy thử
     "hol_ss": ("hàng đợi theo ca lễ", None, ()),
     "hol_hours": ("giờ tổng đài ngày lễ", None, ()),
@@ -58,9 +61,13 @@ STEPS = {
 }
 # Ngày lễ dùng mục riêng thay cho mục Thứ 7 / CN cùng việc
 HOL_STEPS = {"ss": "hol_ss", "w59": "hol_w59"}
-HOL_CATEGORY = "Ngày lễ (lịch đã chốt ở Xếp lịch → Lịch trực Lễ) – mỗi mục chọn: Tắt / Chạy thử / Chạy thật"
 STEP_OPTIONS = ("Tắt (tự làm tay)", "Chạy thử (chỉ ghi log)", "Chạy thật")
-STEP_CATEGORY = "Việc tool làm – mỗi mục chọn: Tắt / Chạy thử (chỉ ghi log) / Chạy thật"
+# Nhóm ô ở tab Cấu hình (thứ tự = thứ tự hiện; dòng đầu của chú thích = tóm tắt, phần sau bấm "chi tiết" mới hiện)
+CAT_GEN = "⚙️ Chung"
+CAT_WE = "📅 Thứ 7, Chủ nhật – theo lịch đã chốt (mục 1–3)"
+CAT_EVE = "🌙 Ca tối · Ca 4 Thứ 2-6 · trả lại buổi sáng – theo lịch CCS (mục 4–6)"
+CAT_HOL = "🎌 Ngày lễ – theo Xếp lịch → Lịch trực Lễ (mục L1–L3)"
+CAT_CHK = "🔎 Rà soát định kỳ – hậu kiểm lịch trực + tổng đài (mục 7)"
 VERIFY_MINUTES = 5
 # Ô 'Buổi' khi chạy tay (mốc hẹn giờ dùng mã 'mHHMM' của duty_auto.session_plan): chọn mốc đầu tiên thuộc buổi đó
 SESSION_NAMES = {"sang": "Sáng", "ca4": "Ca 4 (12h)", "chieu": "Chiều", "sau_chieu": "Sau khi 1 ca hết (Work 59)"}
@@ -207,6 +214,12 @@ def _pbx(ctx):
     return {
         "servers": servers, "user": str(cfg.get("user") or "").strip(), "password": load_secret("pbx_password") or "",
         "queues": [q for q in (str(cfg.get("queue_main") or "6801"), str(cfg.get("queue_overflow") or "6803")) if q],
+        # Hàng đợi Phòng 2 (anh HuyLV 31/10): Phòng 1 bình thường có trong 6901 (tràn P2); 6805 (chính P2) chỉ khi sự vụ.
+        # Gỡ NV Phòng 1 ở CẢ 2; thêm người Nghe chỉ vào 6901; KHÔNG BAO GIỜ thêm / gỡ SML Phòng 2. Ô để trống = không làm.
+        "p2_queues": [{"q": q, "add": add} for q, add in (
+            (str(cfg.get("p2_queue_main", "6805") or "").strip(), False),
+            (str(cfg.get("p2_queue_overflow", "6901") or "").strip(), True)) if q],
+        "p1_smls": _p1_smls(_staff(ctx)),
         "timegroup": str(cfg.get("timegroup_id") or "").strip(),
         "normal_queues": cfg.get("normal_queues") if isinstance(cfg.get("normal_queues"), dict) else {},
         "normal_rows": cfg.get("normal_rows") if isinstance(cfg.get("normal_rows"), dict) else {},
@@ -265,6 +278,18 @@ def _session_actions(ctx, p, plan, key, baseline, staff) -> list:
             else:
                 out.append(f"Hàng đợi {q}: không đổi ({len(new)} người)")
             baseline[q] = new
+        for x in p.get("p2_queues") or []:
+            q = x["q"]
+            cur = [str(s) for s in baseline.get(q) or []]
+            new = _p2_target(cur, nghe, remove, p["p1_smls"], mode, x["add"])
+            added, removed = [s for s in new if s not in cur], [s for s in cur if s not in new]
+            if added or removed:
+                out.append(f"Hàng đợi {_q_label(p, q)}: " + " · ".join(
+                    ([f"➕ thêm {pbx.fmt_smls(added, names)}"] if added else [])
+                    + ([f"➖ gỡ {pbx.fmt_smls(removed, names)}"] if removed else [])))
+            else:
+                out.append(f"Hàng đợi {_q_label(p, q)}: không đổi")
+            baseline[q] = new
         no_sml = [a for a in plan["nghe"] + plan["not_nghe_p1"] if not duty_auto.smls_of([a], staff)]
         if no_sml:
             out.append(f"Bỏ qua (chưa có SML trong Nhân sự): {', '.join(no_sml)}")
@@ -297,8 +322,18 @@ def _extended_actions(p, x, baseline, staff, w59=False) -> list:
     for q in p["queues"]:
         cur = [str(s) for s in baseline.get(q) or []]
         new = duty_auto.queue_target(cur, add, [], set(), "add")
-        out.append(f"Hàng đợi {q}: ➕ thêm {pbx.fmt_smls([s for s in new if s not in cur], names)}")
+        added = [s for s in new if s not in cur]
+        out.append(f"Hàng đợi {q}: ➕ thêm {pbx.fmt_smls(added, names)}" if added else f"Hàng đợi {q}: không đổi (đã có đủ)")
         baseline[q] = new
+    add_p1 = [s for s in add if s in p["p1_smls"]]
+    for y in p.get("p2_queues") or []:
+        cur = [str(s) for s in baseline.get(y["q"]) or []]
+        new = _p2_target(cur, add_p1, [], p["p1_smls"], "add", y["add"])
+        if new != cur:
+            out.append(f"Hàng đợi {_q_label(p, y['q'])}: ➕ thêm {pbx.fmt_smls([s for s in new if s not in cur], names)}")
+        else:
+            out.append(f"Hàng đợi {_q_label(p, y['q'])}: không đổi")
+        baseline[y["q"]] = new
     if x.get("unknown"):
         out.append(f"Bỏ qua (chưa có trong Nhân sự): {', '.join(x['unknown'])}")
     people = {str(a.get("acc", "")).lower(): a for a in staff}
@@ -311,6 +346,31 @@ def _extended_actions(p, x, baseline, staff, w59=False) -> list:
 
 def _p1_smls(staff):
     return {str(p.get("sml")).strip() for p in staff if p.get("dept") == "p1" and str(p.get("sml") or "").strip()}
+
+
+def _p2_target(current, nghe, remove, p1, mode, add) -> list:
+    """Hàng đợi Phòng 2 (6805 / 6901): CHỈ đụng SML Phòng 1. Gỡ như hàng đợi Phòng 1 (Thêm: NV Phòng 1 làm buổi đó mà không
+    Nghe · Ghi đè: mọi SML Phòng 1 không Nghe); thêm người Nghe Phòng 1 chỉ khi add (6901). SML Phòng 2 giữ nguyên."""
+    drop = (set(p1) - set(nghe)) if mode == "overwrite" else (set(remove) & set(p1))
+    out = [s for s in current if s not in drop]
+    if add:
+        out += [s for s in dict.fromkeys(nghe) if s in p1 and s not in out]
+    return out
+
+
+def _p1_restore(current, p1_normal, p1) -> list:
+    """Trả hàng đợi Phòng 2 về bình thường: phần Phòng 2 giữ đúng như đang có trên tổng đài (thứ tự giữ nguyên),
+    phần Phòng 1 = đúng danh sách bình thường đã lưu"""
+    return [s for s in current if s not in p1] + [s for s in dict.fromkeys(p1_normal) if s in p1]
+
+
+def _all_queues(p) -> list:
+    """Hàng đợi Phòng 1 (6801 / 6803, + hàng đợi Tết) rồi tới hàng đợi Phòng 2 (6805 / 6901)"""
+    return p["queues"] + [x["q"] for x in p.get("p2_queues") or [] if x["q"] not in p["queues"]]
+
+
+def _q_label(p, q) -> str:
+    return f"{q} (Phòng 2 – phần Phòng 1)" if q not in p["queues"] else q
 
 
 def step_mode(cfg, key) -> str:
@@ -385,9 +445,36 @@ def _mode_text(steps, keys=STEPS) -> str:
 _APPLY_FAILED = []
 
 
-def _for_each_server(ctx, p, real_queues, real_timegroup, fn):
+def _journal(group_id, base, kind, key, added, removed):
+    """Sổ ghi tool đã đổi gì (chỉ lần lưu thật) trên từng server: hàng đợi -> SML tool thêm / gỡ (thêm rồi gỡ = triệt
+    tiêu), giờ tổng đài -> mã dòng (theo cấu hình bình thường). Sáng hôm sau ô 5a Tắt chỉ trả đúng phần này"""
+    state = load_state(group_id)
+    srv = state.setdefault("tool_changes", {}).setdefault(base.rstrip("/"), {})
+    if kind == "rows":
+        srv["rows"] = list(dict.fromkeys(srv.get("rows", []) + [str(r) for r in added]))
+    else:
+        q = srv.setdefault("queues", {}).setdefault(str(key), {"added": [], "removed": []})
+        for mine, other, xs in ((q["added"], q["removed"], added), (q["removed"], q["added"], removed)):
+            for x in map(str, xs):
+                if x in other:
+                    other.remove(x)
+                elif x not in mine:
+                    mine.append(x)
+    save_state(group_id, state)
+
+
+def _undo_tool(current, change, normal) -> list:
+    """Chỉ trả phần tool đã đổi về mặc định: gỡ SML tool thêm (nếu không có trong danh sách mặc định), thêm lại SML tool
+    gỡ (nếu có trong mặc định). SML người sửa tay giữ nguyên"""
+    drop = {x for x in change.get("added", []) if x not in normal}
+    back = [x for x in change.get("removed", []) if x in normal and x not in current]
+    return [x for x in current if x not in drop] + back
+
+
+def _for_each_server(ctx, p, real_queues, real_timegroup, fn, record=True):
     """Mở từng server tổng đài, đăng nhập, gọi fn(session); có lưu thật (hoặc còn thay đổi chưa Apply từ lần trước)
-    -> Apply Config, chờ xong. 1 server Apply lỗi -> ghi lại, vẫn làm server sau"""
+    -> Apply Config, chờ xong. 1 server Apply lỗi -> ghi lại, vẫn làm server sau.
+    record: ghi sổ tool_changes mọi lần lưu thật (lượt trả về bình thường thì không)"""
     import pbx
     from playwright.sync_api import sync_playwright
     from web.runner.bridge import check_pause_and_stop
@@ -400,6 +487,8 @@ def _for_each_server(ctx, p, real_queues, real_timegroup, fn):
             try:
                 session = pbx.PbxSession(page, base, p["user"], p["password"], ctx.log, dry_run=not real_queues,
                                          names=_sml_names(_staff(ctx)), dry_timegroup=not real_timegroup)
+                if record:
+                    session.on_saved = lambda kind, key, a, b, base=session.base: _journal(ctx.group_id, base, kind, key, a, b)
                 session.login()
                 results.append(fn(session))
                 if (real_queues or real_timegroup) and (session.changed or session.pending_apply()):
@@ -428,7 +517,11 @@ def _title(ctx, text, steps, keys=STEPS):
 
 
 def _read_server(s, p) -> dict:
-    return {"queues": {q: s.read_queue(q) for q in p["queues"]},
+    queues = {q: s.read_queue(q) for q in p["queues"]}
+    for x in p.get("p2_queues") or []:
+        if x["q"] not in queues:
+            queues[x["q"]] = [sml for sml in s.read_queue(x["q"]) if sml in p.get("p1_smls", ())]
+    return {"queues": queues,
             "rows": s.read_timegroup(p["timegroup"]) if p["timegroup"] else {}}
 
 
@@ -446,6 +539,12 @@ def _remember(ctx, s, p, day, label):
     save_state(ctx.group_id, state)
 
 
+def pbx_fmt(smls, names) -> str:
+    import pbx
+
+    return pbx.fmt_smls(sorted(smls), names)
+
+
 def _diff_server(old, new, names) -> list:
     import pbx
 
@@ -458,31 +557,249 @@ def _diff_server(old, new, names) -> list:
         if added or removed:
             out.append(f"Hàng đợi {q}: ➕ thêm {pbx.fmt_smls(added, names)} · ➖ gỡ {pbx.fmt_smls(removed, names)} "
                        f"(giờ có {len(now)} người)")
-    for rid, row in (new.get("rows") or {}).items():
-        prev = (old.get("rows") or {}).get(rid)
+    # so theo ngày áp dụng, không theo mã dòng (FreePBX đổi mã mỗi lần Submit, 2 server khác mã)
+    old_rows = {pbx.row_sig(r): r for r in (old.get("rows") or {}).values()}
+    new_rows = {pbx.row_sig(r): r for r in (new.get("rows") or {}).values()}
+    for sig, row in new_rows.items():
+        prev = old_rows.get(sig)
         if prev is None:
             out.append(f"Giờ tổng đài: có dòng mới {pbx.row_days(row)} "
                        f"{pbx.row_time(row, 'start')}–{pbx.row_time(row, 'finish')}")
             continue
         a = f"{pbx.row_time(prev, 'start')}–{pbx.row_time(prev, 'finish')}"
         b = f"{pbx.row_time(row, 'start')}–{pbx.row_time(row, 'finish')}"
-        if a != b or str(prev.get("wday_start")) != str(row.get("wday_start")) \
-                or str(prev.get("wday_finish")) != str(row.get("wday_finish")):
-            out.append(f"Giờ tổng đài {pbx.row_days(prev)} {a} → {pbx.row_days(row)} {b}")
-    for rid, row in (old.get("rows") or {}).items():
-        if rid not in (new.get("rows") or {}):
+        if a != b:
+            out.append(f"Giờ tổng đài {pbx.row_days(prev)} {a} → {b}")
+    for sig, row in old_rows.items():
+        if sig not in new_rows:
             out.append(f"Giờ tổng đài: dòng {pbx.row_days(row)} {pbx.row_time(row, 'start')}–{pbx.row_time(row, 'finish')} "
                        "đã bị xóa")
     return out
 
 
 CHECK_VALA_OPTIONS = ("Gửi mọi lượt (kể cả không thay đổi)", "Chỉ khi có thay đổi / lỗi", "Không gửi")
+SYNC_CCS_OPTIONS = ("Chỉ thêm (CCS thừa người -> chỉ cảnh báo)", "Ghi đè (gỡ người Phòng 1 thừa khỏi CCS)")
+SYNC_DAYS_AHEAD = 21        # đồng bộ các ngày đã chốt từ hôm nay tới N ngày tới
+
+
+def _sync_rosters(ctx, steps, today, now=None) -> tuple:
+    """Đồng bộ Lịch đã chốt ↔ Lịch CCS (anh HuyLV chốt 03/11, THIET_KE §7.16), mọi ngày đã chốt từ hôm nay:
+      - Thứ 7 ca hành chính (Trực sớm, Sáng, Chiều) + ngày lễ: LỊCH ĐÃ CHỐT là chuẩn -> sửa CCS (Chỉ thêm / Ghi đè)
+      - ca khác (Ca 4, ca tối, Thứ 2-6, CN): LỊCH CCS là chuẩn -> sửa lịch đã chốt (người mới: Nghe mặc định, bôi vàng)
+    Ca ĐÃ QUA (hôm nay đã hết giờ ca) -> chỉ ghi log (dòng ⚠ vàng), không sửa gì – hậu kiểm, chỉ cập nhật lịch sắp tới.
+    Chỉ người Phòng 1. Người Gọi đi sáng làm cả ngày Thứ 7 không đưa lên ca Chiều trước mốc ca Chiều.
+    -> (các dòng thay đổi để báo, vấn đề, hôm nay có đổi lịch đã chốt không)"""
+    import duty_auto
+    import task_xep_lich as xl
+    from playwright.sync_api import sync_playwright
+
+    mode = steps.get("sync", "off")
+    if mode == "off":
+        ctx.log("   • Mục 'đồng bộ lịch' đang Tắt ở tab Cấu hình – bỏ qua.")
+        return [], [], False
+    real = mode == "real"
+    overwrite = str(ctx.cfg.get("duty_sync_ccs_mode") or "").lower().startswith("ghi")
+    now = now or datetime.datetime.now()
+    before = int(ctx.cfg.get("duty_minutes_before") or 30)
+    cfg, done, staff = xl.load_cfg(), xl.load_done(), _staff(ctx)
+    last = today + datetime.timedelta(days=SYNC_DAYS_AHEAD)
+    days = sorted(datetime.date.fromisoformat(k) for k, v in done.items()
+                  if isinstance(v, dict) and today.isoformat() <= k <= last.isoformat())
+    if not days:
+        ctx.log("   • Không có ngày nào đã ✔ Chốt lịch từ hôm nay – không có gì để đồng bộ.")
+        return [], [], False
+    changes, problems, today_fin = [], [], False
+    unknown = {}      # acc trên CCS chưa có trong Nhân sự -> gộp 1 dòng cuối (thường là Phòng 2 / phòng khác)
+    to_push, fin_changed = [], set()
+    with sync_playwright() as pw:
+        browser, page = xl.open_ccs_session(pw, ctx.user_acc, ctx.user_pwd, ctx.log, ctx.stop_event)
+        try:
+            page.get_by_role("link", name="Lịch làm việc", exact=True).click()
+            fl = page.frame_locator('iframe[name="pnlcontent"]')
+            fl.locator("#cbweek").wait_for(timeout=20000)
+            ccs_all = {}
+            for mon in sorted({d - datetime.timedelta(days=d.weekday()) for d in days}):
+                xl._select_week(page, fl, mon)
+                ccs_all.update(xl._read_week_grid(page, mon))
+            for day in days:
+                iso, rec = day.isoformat(), done[day.isoformat()]
+                kind = xl.day_kind(day)
+                shifts = [x for x in cfg["shifts"] if x["days"] in (kind, "hol") and x["id"] in rec] or \
+                    [x for x in cfg["shifts"] if x["days"] == kind]
+                cells = {(iso, x["id"]): list(rec.get(x["id"], [])) for x in shifts}
+                work = {xl.work_key(a, iso, sid): xl._saved_work(w)
+                        for sid, m in (rec.get("_work") or {}).items() for a, w in m.items()}
+                hol = duty_auto.roster_kind(cfg, cells, day) == "hol"
+                items, _notes = xl.holiday_push_items(cfg, cells) if hol else xl.push_items(cfg, cells, work)
+                expected, dist = {}, {}
+                for it in items:
+                    if it["date"] == day:
+                        row = expected.setdefault(it["row"], [])
+                        row.extend(a for a in it["accs"] if a not in row)
+                        dist[it["row"]] = it["dist"]
+                for x in shifts:
+                    if x.get("ccs_row"):
+                        dist.setdefault(x["ccs_row"], x.get("ccs_dist") or "")
+                tolerate = {}
+                if day.weekday() == 5 and not hol:
+                    held = xl.goi_full_day(cfg, cells, work, iso)
+                    for x in shifts:
+                        if x.get("kind") != "pm" or not x.get("ccs_row"):
+                            continue
+                        accs = [a for a in cells.get((iso, x["id"])) or [] if a.lower() in held]
+                        hours = xl.shift_hours(x) or xl.BAND_HOURS.get("pm")
+                        at = duty_auto.event_time(duty_auto._hm(hours[0]), before) if hours else "13:00"
+                        if day < now.date() or (day == now.date() and now.strftime("%H:%M") >= at):
+                            row = expected.setdefault(x["ccs_row"], [])     # đã tới mốc ca Chiều -> phải có trên CCS
+                            row.extend(a for a in accs if a not in row)
+                        else:
+                            tolerate.setdefault(x["ccs_row"], []).extend(accs)
+                if hol:
+                    fin_rows = {x["ccs_row"] for x in shifts if x.get("ccs_row")}
+                elif day.weekday() == 5:
+                    fin_rows = {x["ccs_row"] for x in shifts if x.get("ccs_row") and x.get("kind") in ("early", "am", "pm")}
+                else:
+                    fin_rows = set()
+                # nhãn dòng trên CCS có thể khác khoảng trắng / gạch nối -> quy về đúng tên dòng trong Xếp lịch
+                by_norm = {xl.norm(label): accs for label, accs in (ccs_all.get(iso) or {}).items()}
+                ccs_day = {x["ccs_row"]: by_norm.get(xl.norm(x["ccs_row"]), []) for x in shifts if x.get("ccs_row")}
+                diff = duty_auto.roster_sync_diff(shifts, {x["id"]: cells[(iso, x["id"])] for x in shifts}, expected,
+                                                  ccs_day, staff, fin_rows, tolerate)
+                # ca đã qua (hôm nay, hết giờ ca – mọi ca cùng dòng CCS) -> chỉ ghi log ⚠, không đồng bộ
+                ended = set()
+                if day == now.date():
+                    by_row_end = {}
+                    for x in shifts:
+                        hours = xl.shift_hours(x) or xl.BAND_HOURS.get(x.get("kind"))
+                        if x.get("ccs_row") and hours:
+                            by_row_end[x["ccs_row"]] = max(by_row_end.get(x["ccs_row"], 0), hours[1])
+                    mins = now.hour * 60 + now.minute
+                    ended = {row for row, end in by_row_end.items() if mins >= end}
+                for d in diff:
+                    head = f"{xl.fmt_day(day)} · {d['row']}"
+                    if d["row"] in ended:
+                        what = (f"thiếu trên CCS: {', '.join(d['add'])}" if d["dir"] == "to_ccs" and d["add"] else "") or \
+                            (f"CCS có thêm: {', '.join(d['add'])}" if d["dir"] == "to_fin" and d["add"] else "")
+                        more = (f"CCS thừa: {', '.join(d['extra'])}" if d["dir"] == "to_ccs" and d["extra"] else "") or \
+                            (f"lịch đã chốt có mà CCS không có: {', '.join(a for _, a in d['remove'])}"
+                             if d["dir"] == "to_fin" and d["remove"] else "")
+                        txt = "; ".join(x for x in (what, more) if x) or f"acc ngoài Nhân sự: {', '.join(d['unknown'])}"
+                        changes.append(f"⚠ {head} (ca đã qua – chỉ ghi log, không đồng bộ): lịch đã chốt khác CCS – {txt}")
+                        continue
+                    for acc in d["unknown"]:
+                        unknown.setdefault(acc, f"{day:%d/%m}")
+                    if d["dir"] == "to_ccs":
+                        if d["add"]:
+                            changes.append(f"{head}: Lịch đã chốt có {', '.join(d['add'])} mà CCS chưa có → "
+                                           + ("đã thêm lên CCS" if real else "SẼ thêm lên CCS (chạy thử)"))
+                        if d["extra"]:
+                            changes.append(f"{head}: CCS có {', '.join(d['extra'])} mà Lịch đã chốt không có → "
+                                           + (("đã gỡ khỏi CCS" if real else "SẼ gỡ khỏi CCS (chạy thử)") if overwrite else
+                                              "giữ nguyên (7a Chỉ thêm) – gỡ tay nếu sai"))
+                        if d["add"] or (overwrite and d["extra"]):
+                            accs = d["want"] + [a for a in d["keep"] if a not in d["want"]] if overwrite else d["add"]
+                            to_push.append({"date": day, "row": d["row"], "dist": dist.get(d["row"], ""), "accs": accs,
+                                            "replace": overwrite and bool(d["extra"])})
+                        continue
+                    if not d["add"] and not d["remove"]:
+                        continue
+                    txt = ", ".join(x for x in (f"thêm {', '.join(d['add'])}" if d["add"] else "",
+                                                f"bớt {', '.join(a for _, a in d['remove'])}" if d["remove"] else "") if x)
+                    changes.append(f"{head}: CCS {txt} → " + ("đã cập nhật Lịch đã chốt" if real else
+                                                             "SẼ cập nhật Lịch đã chốt (chạy thử)"))
+                    if not real:
+                        continue
+                    for sid, a in d["remove"]:
+                        rec[sid] = [x for x in rec.get(sid, []) if x.lower() != a.lower()]
+                        (rec.get("_work") or {}).get(sid, {}).pop(a, None)
+                    rec[d["sid"]] = list(rec.get(d["sid"], [])) + d["add"]
+                    if day.weekday() >= 5 or hol:       # Thứ 7 / CN / lễ có phân việc -> Nghe mặc định + bôi vàng
+                        for a in d["add"]:
+                            rec.setdefault("_work", {}).setdefault(d["sid"], {})[a] = {"primary": "nghe", "extras": [],
+                                                                                       "auto": True}
+                    note = f"đồng bộ từ CCS lúc {now:%H:%M %d/%m} – {d['row']}: {txt}"
+                    rec["_sync"] = (list(rec.get("_sync") or []) + [note])[-10:]
+                    fin_changed.add(iso)
+                    today_fin = today_fin or day == today
+            if to_push and real:
+                ctx.log(f"   • Ghi lên CCS {len(to_push)} ô:")
+                for it, st in xl.push_to_ccs(page, to_push, ctx.log, ctx.stop_event):
+                    if st.startswith("LỖI") or "chưa Gửi thông báo tới Acs" in st:
+                        problems.append(f"Đồng bộ lên CCS {xl.fmt_day(it['date'])} {it['row']}: {st}")
+        finally:
+            browser.close()
+    if unknown:
+        changes.append(f"Acc trên lịch CCS chưa có trong Nhân sự (không đồng bộ, ca tối không thêm SML): {', '.join(sorted(unknown, key=str.lower))}"
+                       " – nếu là người trực (vd Phòng 2) thì thêm vào Nhân sự.")
+    if fin_changed:
+        # lượt chạy chỉ ghi vào bộ nhớ của lượt -> 'roster_done_sync' (persist_keys) để máy chủ ghi các ngày này vào
+        # Lịch đã chốt của Xếp lịch khi lượt xong
+        prev = dict(xl.read_config().get("roster_done_sync") or {})
+        xl.update_config({xl.DONE_KEY: done, "roster_done_sync": {**prev, **{d: done[d] for d in fin_changed}}})
+    return changes, problems, today_fin
+
+
+# dòng log kỹ thuật của các bước con (đăng nhập...) – lượt rà soát chạy mỗi N phút nên ẩn cho gọn; lỗi vẫn hiện
+_CHECK_QUIET = ("Đăng nhập thành công", "Đã đăng nhập trang quản trị", "[Lịch trực CCS] [i]", "Mở Vala để gửi")
+
+
+def _outlook(ctx, p, day, hm, exp, steps, events) -> dict:
+    """Việc còn lại hôm nay theo kế hoạch (mốc chưa tới giờ, bỏ lượt rà soát) -> {mã mốc: 'HH:MM việc'} – mô tả theo lịch
+    CCS vừa đọc (ai được thêm SML / mở Work 59) để người dùng biết mốc tới sẽ làm gì"""
+    import duty_auto
+
+    staff = _staff(ctx)
+    people = duty_auto.staff_index(staff)
+    ccs = (exp or {}).get("ccs") or []
+    ext = {x["label"]: x for x in duty_auto.extended_shifts(ccs, p["normal_rows"], day, staff)} if p["normal_rows"] else {}
+    rows = {r["label"]: r for r in ccs}
+    ran = {x.split(":", 1)[1] for x in _ledger(load_state(ctx.group_id), day)["ran"] if x.startswith("ext:")}
+
+    def mode(key):
+        return {"real": "", "dry": " [chạy thử]"}.get(steps.get(key), " [TẮT]")
+
+    out = {}
+    for e in sorted(events, key=lambda e: e["time"]):
+        kind, _, label = e["id"].partition(":")
+        if kind == "chk" or e["time"] <= hm and not e.get("late"):
+            continue
+        if kind == "ext" and label in ext and label in ran:
+            x = ext[label]
+            text = (f"{label}: ✔ đã cấu hình sớm (giờ tới {x['end']}) – tới mốc không làm lại; rà soát giữ đúng theo lịch "
+                    "CCS (ai bị bỏ: gỡ SML + ngắt Work 59 · ai mới vào: thêm SML + mở Work 59)")
+        elif kind == "ext" and label in ext:
+            x = ext[label]
+            text = f"{label}: nới giờ đóng tổng đài {x['normal_finish']} → {x['end']}{mode('ext')}"
+            who = [a for a in x["p1"] + x["p2"] if duty_auto.smls_of([a], staff)]
+            no_sml = [a for a in x["p1"] + x["p2"] if a not in who]
+            p2q = [x["q"] for x in p.get("p2_queues") or [] if x["add"]] if any(a in x["p1"] for a in who) else []
+            text += f" · thêm SML {', '.join(who)} vào {' + '.join(p['queues'] + p2q)}" if who else ""
+            text += f" · ⚠ {', '.join(no_sml)} CHƯA CÓ SML trong Nhân sự – không thêm được vào hàng đợi" if no_sml else ""
+            text += f" · mở Work 59: {', '.join(x['p1'])}{mode('ext59')}" if x["p1"] else ""
+            text += f" · bỏ qua (chưa có trong Nhân sự): {', '.join(x['unknown'])}" if x["unknown"] else ""
+        elif kind == "ext":
+            text = f"{label}: lịch CCS không còn người trực ca kéo dài → tới mốc sẽ không làm gì"
+        elif kind == "ca":
+            accs = (rows.get(label) or {}).get("accs") or []
+            known = [a for a in accs if a.lower() in people]
+            text = f"{label}: kiểm tra SML {', '.join(known) or '(không ai trong Nhân sự)'} có trong hàng đợi, thiếu thì thêm{mode('ca4')}"
+            text += f" · bỏ qua (chưa có trong Nhân sự): {', '.join(a for a in accs if a not in known)}" if len(known) < len(accs) else ""
+        elif kind == "ca59":
+            accs = [a for r in ccs if r["label"] in _ca4_labels() for a in r.get("accs") or []]
+            p1 = [a for a in accs if (people.get(a.lower()) or {}).get("dept", "p1") == "p1" and a.lower() in people]
+            text = f"mở Work 59 cho người trực Ca 4: {', '.join(p1) or '(không ai)'}{mode('ca4w59')}"
+        else:
+            text = e.get("label") or e["id"]
+        out[e["id"]] = f"{e['time']} {text}"
+    return out
 
 
 def _check(ctx, p, day) -> tuple:
-    """Rà soát: đọc lại 2 server, so với lần cấu hình / rà soát trước -> GHI LOG thay đổi (vd có người sửa tay) + gửi Vala
-    cho quản trị (Người nhận Vala) + người chạy: không thay đổi -> tin ngắn; có thay đổi / lỗi -> tin chi tiết để vào
-    kiểm tra (anh HuyLV 27/10). Không sửa lại gì; chỉ lỗi (server không đọc được, chưa Apply) mới 🔔"""
+    """Rà soát (hậu kiểm, anh HuyLV 03/11) – log + Vala theo góc nhìn người dùng:
+      ① Lịch trực: có gì MỚI so với lần trước (đồng bộ Lịch đã chốt ↔ Lịch CCS, mục 7) – lịch hôm nay đổi -> lập lại mốc
+      ② Tổng đài: có người sửa tay không, đúng lịch lúc này không (ô 'tự sửa'), 2 server có giống nhau không
+      ③ Kế hoạch còn lại hôm nay: mốc tới sẽ làm gì (🆕 = mới / đổi so với lần rà soát trước)
+    Chỗ đã báo mà vẫn còn chỉ ghi 1 dòng đếm, không gửi lại; lỗi mới mới 🔔"""
     import duty_auto
 
     _check_pbx(p)
@@ -491,87 +808,577 @@ def _check(ctx, p, day) -> tuple:
     watch = state.get("watch") if (state.get("watch") or {}).get("day") == day.isoformat() else None
     found, fresh, errors = [], False, []
     reads = {}
+    dry_run = bool(ctx.params.get("dry_run"))
+    today = day == datetime.date.today()
+    log = ctx.log
+
+    def quiet(msg, *a, **k):
+        if not any(x in str(msg) for x in _CHECK_QUIET):
+            log(msg, *a, **k)
 
     def work(s):
         reads[s.base] = _read_server(s, p)
         if s.pending_apply():
             errors.append(f"{s.name}: còn thay đổi đã lưu nhưng CHƯA Apply Config (nút Apply Config đang đỏ) – vào trang "
                           "tổng đài bấm Apply.")
-            ctx.log(f"[{s.name}] [!] Còn thay đổi CHƯA Apply Config.")
+
     now = datetime.datetime.now().strftime("%H:%M")
-    ctx.log(f"===== RÀ SOÁT TỔNG ĐÀI lúc {now} (chỉ đọc, không sửa gì) =====")
-    ctx.log("Bước 1/2 – Đọc hàng đợi + giờ tổng đài trên từng server, so với lần tool cấu hình / rà soát trước:")
+    steps = _steps(ctx)
+    prev_all = state.get("alerts") or {}
+    prev = prev_all if prev_all.get("_day") == day.isoformat() else {"_day": day.isoformat()}
+    ctx.log = quiet
     try:
-        _for_each_server(ctx, p, False, False, work)
-    except InterruptedError:
-        raise
-    except Exception as exc:
-        errors.append(f"Không đọc được tổng đài: {str(exc).splitlines()[0][:200]}")
-        ctx.log(f"   [!] {errors[-1]}")
-    for base in p["servers"]:
-        if base not in reads and not any(base.split("//")[-1].split(".")[0] in e for e in errors):
-            errors.append(f"{base.split('//')[-1]}: chưa đọc được (lỗi đăng nhập / mạng?).")
-    for base, seen in reads.items():
-        name = base.split("//")[-1].split(".")[0]
-        old = ((watch or {}).get("servers") or {}).get(base)
-        if not old:
-            ctx.log(f"[{name}] Hôm nay chưa có mốc để so – ghi lại hiện trạng, lần rà soát sau sẽ so với lần này.")
-            fresh = True
-            continue
-        diff = _diff_server(old, seen, names)
-        if not diff:
-            ctx.log(f"[{name}] ✔ Không ai sửa – giống lúc {old.get('at')} ({old.get('by')}).")
-        else:
-            ctx.log(f"[{name}] [!] CÓ NGƯỜI SỬA so với lúc {old.get('at')} ({old.get('by')}):")
-        for line in diff:
-            ctx.log(f"      • {line}")
-            found.append({"at": now, "server": name, "text": line, "since": old.get("at")})
-    state = load_state(ctx.group_id)
-    watch = state.get("watch") if (state.get("watch") or {}).get("day") == day.isoformat() else {"day": day.isoformat()}
-    for base, seen in reads.items():
-        watch.setdefault("servers", {})[base] = {**seen, "at": now, "by": "rà soát"}
-    state["watch"] = watch
-    if found:
-        state["watch_changes"] = ((state.get("watch_changes") or []) + [{**f, "day": day.isoformat()} for f in found])[-100:]
-    save_state(ctx.group_id, state)
-    if found:
-        summary = f"Rà soát {now}: phát hiện {len(found)} thay đổi so với lần trước (xem log)."
-    else:
-        summary = f"Rà soát {now}: " + ("đã ghi hiện trạng làm mốc so sánh." if fresh else "không thay đổi.")
-    if errors:
-        summary += f" {len(errors)} lỗi."
-    # ---- Bước 2: gửi Vala
-    mode = str(ctx.cfg.get("duty_check_vala") or CHECK_VALA_OPTIONS[0])
-    bad = bool(found or errors)
-    ctx.log("Bước 2/2 – Gửi Vala:")
-    if mode.startswith("Không") or (mode.startswith("Chỉ") and not bad):
-        ctx.log("   • Không gửi (" + ("tab Cấu hình chọn 'Không gửi'" if mode.startswith("Không") else
-                                    "không có thay đổi / lỗi – tab Cấu hình chọn 'Chỉ khi có thay đổi / lỗi'") + ").")
-        return summary, []
-    head = f"[Rà soát tổng đài] {duty_auto.WEEKDAY_NAMES[day.weekday()]} {day:%d/%m} lúc {now}"
-    if not bad:
-        lines = [f"{head}: ✔ Không có thay đổi"
-                 + (" (lượt đầu – đã ghi hiện trạng làm mốc so sánh)." if fresh else
-                    f" so với lần trước ({', '.join(sorted({str(((watch or {}).get('servers') or {}).get(b, {}).get('at') or '?') for b in reads}))}).")]
-    else:
-        lines = [f"{head}: ⚠ CÓ THAY ĐỔI / LỖI – vào kiểm tra, xử lý:"]
-        for f in found:
-            lines.append(f"• [{f['server']}] {f['text']} (so với lúc {f['since']})")
+        ctx.log(f"===== RÀ SOÁT {now} · {duty_auto.WEEKDAY_NAMES[day.weekday()]} {day:%d/%m}"
+                + (" · CHẠY THỬ (chỉ ghi log, không sửa gì)" if dry_run else "") + " =====")
+        # ---- ① lịch trực
+        ctx.log("① Lịch trực – Lịch đã chốt so với lịch CCS:")
+        synced, sync_problems, today_fin, sync_keys = [], [], False, {}
+        try:
+            synced, sync_problems, today_fin = _sync_rosters(ctx, steps, day)
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            sync_problems.append(f"Chưa đồng bộ được lịch: {str(exc).splitlines()[0][:200]}")
+        past = [x for x in synced if x.startswith("⚠")]               # ca đã qua: chỉ ghi log (vàng), không Vala / 🔔
+        sync_keys = {f"sync:{x}": x for x in synced if not x.startswith("⚠")}
+        synced = [x for k, x in sync_keys.items() if not isinstance(prev.get(k), dict)]
+        old = [x for k, x in sync_keys.items() if isinstance(prev.get(k), dict)]
+        for k, x in sync_keys.items():
+            prev.setdefault(k, {"at": now, "text": x})
+        for line in synced + past:
+            ctx.log(f"   • {line}")
+        for e in sync_problems:
+            ctx.log(f"   [!] {e}")
+        if old:
+            ctx.log(f"   • {len(old)} chỗ đã báo ở lượt trước, vẫn còn (không báo lại) – xem lượt "
+                    f"{min(prev[k]['at'] for k in sync_keys if k not in {f'sync:{x}' for x in synced})}.")
+        if steps.get("sync") != "off" and not synced and not old and not sync_problems:
+            ctx.log("   ✔ Không có gì thay đổi – 2 lịch khớp nhau.")
+        if synced and steps.get("sync") == "real" and any("Lịch đã chốt" in x and "đã cập nhật" in x for x in synced):
+            ctx.log("   ⇒ Đã lưu Lịch đã chốt: mở Xếp lịch (và tải lại ảnh lịch) sẽ thấy lịch mới – người mới thêm phân "
+                    "Nghe, bôi vàng (Thứ 7 / CN / lễ).")
+        errors += sync_problems
+        # ---- ② tổng đài
+        ctx.log("② Tổng đài (voipca, voipcg):")
+        try:
+            _for_each_server(ctx, p, False, False, work)
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            errors.append(f"Không đọc được tổng đài: {str(exc).splitlines()[0][:200]}")
+        for base in p["servers"]:
+            if base not in reads and not any(base.split("//")[-1].split(".")[0] in e for e in errors):
+                errors.append(f"{base.split('//')[-1]}: chưa đọc được (lỗi đăng nhập / mạng?).")
+        ok_manual, ok_plan = [], []
+        for base, seen in reads.items():
+            name = base.split("//")[-1].split(".")[0]
+            old_seen = ((watch or {}).get("servers") or {}).get(base)
+            if not old_seen:
+                fresh = True
+                continue
+            diff = _diff_server(old_seen, seen, names)
+            if not diff:
+                ok_manual.append(old_seen.get("at"))
+            for line in diff:
+                ctx.log(f"   [!] [{name}] có người sửa tay (so với {old_seen.get('at')}): {line}")
+                found.append({"at": now, "server": name, "text": line, "since": old_seen.get("at")})
+        alerts, fixed, exp, fix_error, remembered = {}, [], None, "", False
+        autofix = str(ctx.cfg.get("duty_check_autofix") or "").startswith("Bật")
+        fix_real = not dry_run
+        if reads and today:
+            try:
+                exp = _expected_now(ctx, p, day, datetime.datetime.now())
+                if not exp["ccs_ok"]:
+                    # không biết ca tối / Ca 4 đang có ai -> so tiếp sẽ 'trả giờ' nhầm giữa ca kéo dài: bỏ so + tự sửa lượt này
+                    errors.append("Không đọc được lịch CCS → lượt này KHÔNG so tổng đài với lịch và KHÔNG tự sửa "
+                                  "(tránh trả giờ / gỡ SML nhầm khi đang có ca kéo dài).")
+                    exp = None
+                for base, seen in reads.items() if exp else []:
+                    name = base.split("//")[-1].split(".")[0]
+                    devs = _deviations(exp, seen, p)
+                    if not devs:
+                        ok_plan.append(name)
+                    for key, text in devs:
+                        alerts[f"{name}:{key}"] = f"[{name}] {text}"
+            except InterruptedError:
+                raise
+            except Exception as exc:
+                errors.append(f"Không so được tổng đài với lịch: {str(exc).splitlines()[0][:300]}")
+        bases = list(reads)
+        same = True
+        for other in bases[1:]:
+            for line in _diff_server(reads[bases[0]], reads[other], names):
+                same = False
+                key = f"2server:{line}"
+                alerts[key] = f"{bases[0].split('//')[-1].split('.')[0]} ≠ {other.split('//')[-1].split('.')[0]}: {line}"
+        if reads:
+            good = []
+            if fresh:
+                good.append("lượt đầu hôm nay – đã ghi hiện trạng làm mốc so")
+            elif len(ok_manual) == len(reads):
+                good.append(f"không ai sửa tay từ {max(str(x) for x in ok_manual)}")
+            if today and len(ok_plan) == len(reads):
+                good.append("đúng như lịch trực lúc này")
+            if len(reads) > 1 and same:
+                good.append("2 server giống nhau")
+            if good:
+                ctx.log("   ✔ " + " · ".join(good) + ".")
+        if alerts and autofix and exp:
+            overwrite = str(ctx.cfg.get("duty_queue_mode") or "").lower().startswith("ghi")
+            plan_alerts = [k for k in alerts if not k.startswith("2server:")]
+            if plan_alerts:
+                try:
+                    fixed = _autofix(ctx, p, exp, overwrite, fix_real)
+                    remembered = fix_real          # _autofix đã đọc lại 2 server SAU khi sửa làm mốc so
+                    if not fix_real:
+                        for line in fixed:
+                            ctx.log(f"   • Tự sửa (chạy thử – chưa lưu): {line}")
+                        fixed = []
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    fix_error = str(exc).splitlines()[0][:300]
+                    errors.append(f"Tự sửa tổng đài chưa được: {fix_error}")
+        # Work 59 theo sổ 'tool đã làm': người bị bỏ khỏi lịch -> ngắt 0% (hồ sơ đang giữ để Báo cáo đầu ngày chia);
+        # người mới vào ca mà mốc mở 59 đã chạy -> mở bù 100%
+        cut59 = [d["acc"] for d in (exp or {}).get("cut59") or []]
+        open59 = (exp or {}).get("open59") or []
+        for d in (exp or {}).get("cut59") or []:
+            alerts[f"w59:cắt:{d['acc']}"] = f"{d['acc']} đã bỏ khỏi {d['row']} nhưng Work 59 vẫn mở (tool đã mở)"
+        for d in open59:
+            alerts[f"w59:mở:{d['acc']}"] = f"{d['acc']} mới vào {d['why']} nhưng Work 59 chưa mở"
+        if (cut59 or open59) and autofix:
+            if not fix_real:
+                if cut59:
+                    ctx.log(f"   • Tự sửa (chạy thử – chưa lưu): SẼ ngắt Work 59 (0%) cho {', '.join(cut59)}")
+                if open59:
+                    ctx.log(f"   • Tự sửa (chạy thử – chưa lưu): SẼ mở Work 59 (100%) cho {', '.join(d['acc'] for d in open59)}")
+            else:
+                try:
+                    done_cut, done_open, probs = _w59_review(ctx, day, cut59, open59)
+                    if done_cut:
+                        fixed.append(f"ngắt Work 59 (0%) cho {', '.join(done_cut)} – hồ sơ đang giữ để Báo cáo đầu ngày chia")
+                    if done_open:
+                        fixed.append(f"mở Work 59 (100%) cho {', '.join(done_open)} – sáng mai Báo cáo đầu ngày ngắt + chia")
+                    errors += probs
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    fix_error = str(exc).splitlines()[0][:300]
+                    errors.append(f"Chưa mở / ngắt được Work 59 ({', '.join(cut59 + [d['acc'] for d in open59])}): "
+                                  f"{fix_error} – làm tay.")
+        if exp and autofix and fix_real and not fix_error and exp.get("duty"):
+            # tự sửa đã thêm SML cho người đang trực (kể cả người mới vào ca) -> ghi sổ để lỡ bị bỏ thì gỡ lại
+            _ledger_add(ctx.group_id, day, items=exp["duty"])
         for e in errors:
-            lines.append(f"• [LỖI] {e}")
-        lines.append("Tool KHÔNG tự sửa lại. Xem log lượt rà soát" + (f" #{ctx.run_id}" if getattr(ctx, "run_id", None) else "")
-                     + " / tab 📅 Hôm nay & sắp tới của 'Tự động cấu hình trực'.")
-    problems = []
+            alerts[f"lỗi:{e[:80]}"] = f"[LỖI] {e}"
+        if reads and day.weekday() < 5 and not alerts:
+            first = reads[bases[0]]
+            for q in p["queues"]:
+                normal = {str(x) for x in p["normal_queues"].get(q) or []}
+                cur = set(first["queues"].get(q) or [])
+                planned = set((exp or {}).get("have", {}).get(q) or {})      # tool chủ động thêm (Ca 4, ca tối) -> không tính
+                more, less = cur - normal - planned, normal - cur
+                if normal and (more or less):
+                    alerts[f"bt:{q}:{','.join(sorted(more))}|{','.join(sorted(less))}"] = (
+                        f"Hàng đợi {q} khác danh sách bình thường đã lưu (thêm {pbx_fmt(more, names)}, thiếu {pbx_fmt(less, names)})")
+        # chống báo lặp: chỉ báo chỗ lệch MỚI + chỗ đã HẾT lệch; chỗ còn lệch chỉ đếm
+        drift = state.get("normal_drift") or {}
+        new_alerts, still, gone = [], [], []
+        for key, text in alerts.items():
+            if key.startswith("bt:"):
+                since = drift.setdefault(key, day.isoformat())
+                if (day - datetime.date.fromisoformat(since)).days >= DRIFT_DAYS and key not in prev:
+                    new_alerts.append(f"{text} liên tục từ {datetime.date.fromisoformat(since):%d/%m} – nếu đây là danh sách "
+                                      "mới, vào tab Cấu hình → Tổng đài bấm 'Lấy từ tổng đài hiện tại' rồi 'Dùng kết quả vừa lấy'.")
+                    prev[key] = {"at": now, "text": text}
+                continue
+            if isinstance(prev.get(key), dict):
+                still.append(f"{text} (từ {prev[key]['at']})")
+            else:
+                new_alerts.append(text)
+                prev[key] = {"at": now, "text": text}
+        for key in [k for k in prev if k != "_day" and k not in alerts and k not in sync_keys]:
+            if not key.startswith(("bt:", "sync:")) and isinstance(prev[key], dict):
+                gone.append(prev[key]["text"].replace("[LỖI] ", "đã hết lỗi – "))
+            prev.pop(key)
+        for text in new_alerts:
+            ctx.log(f"   ⚠ {text}" if not text.startswith("[LỖI]") else f"   {text}")
+        for line in fixed:
+            ctx.log(f"   ✔ Đã tự sửa: {line}")
+        if alerts and not autofix and any(not k.startswith(("2server:", "lỗi:", "bt:")) for k in alerts):
+            ctx.log("   • Ô 'tự sửa tổng đài' đang Tắt → chỉ báo, không sửa.")
+        if still:
+            ctx.log(f"   • {len(still)} chỗ lệch đã báo, vẫn còn (không báo lại): " + "; ".join(still))
+        for text in gone:
+            ctx.log(f"   ✔ Hết lệch: {text}")
+        errors = [e for e in errors if f"[LỖI] {e}" in new_alerts]      # lỗi cũ đã báo -> không 🔔 lại
+        # ---- ③ kế hoạch còn lại hôm nay
+        plan_new, outlook = [], {}
+        if today:
+            ctx.log("③ Kế hoạch còn lại hôm nay:")
+            st = load_state(ctx.group_id)
+            events = ((st.get("plan") or {}).get(day.isoformat()) or {}).get("events") or []
+            ext_list = duty_auto.extended_shifts(exp["ccs"] or [], p["normal_rows"], day, _staff(ctx))                 if exp and p["normal_rows"] else []
+            ext_now = {x["label"] for x in ext_list}
+            ext_plan = {e["id"].split(":", 1)[1] for e in events if e["id"].startswith("ext:")}
+            changed = today_fin or (exp is not None and _on(steps, "ext") and ext_now != ext_plan)
+            if changed and not dry_run:
+                buf = []
+                ctx.log = lambda m, *a, **k: buf.append(str(m))       # lập lại kế hoạch: chỉ ghi kết quả, không cả trang log
+                try:
+                    _plan(ctx, p, steps, day, replan=True)
+                finally:
+                    ctx.log = quiet
+                st = load_state(ctx.group_id)
+                events = ((st.get("plan") or {}).get(day.isoformat()) or {}).get("events") or []
+                ctx.log("   • Lịch hôm nay đổi → đã lập lại các mốc còn lại:")
+            elif changed:
+                ctx.log("   • Lịch hôm nay đổi → chạy thật sẽ lập lại các mốc (lượt chạy thử: kế hoạch chưa đổi). Mốc ca tối đọc "
+                        "lịch CCS lúc chạy nên vẫn theo lịch mới.")
+                before = int(ctx.cfg.get("duty_minutes_before") or 30)
+                events = events + [{"id": f"ext:{x['label']}", "time": duty_auto.event_time(x["start"], before), "late": True}
+                                   for x in ext_list if x["label"] not in ext_plan]
+            old_outlook = st.get("outlook") if (st.get("outlook") or {}).get("_day") == day.isoformat() else {}
+            if exp is None and old_outlook:
+                # chưa đọc được lịch CCS -> không đoán lại kế hoạch (tránh báo nhầm 'không còn ai trực ca tối'), giữ như lần trước
+                ctx.log("   • Chưa đọc được lịch CCS – kế hoạch giữ như lượt trước:")
+                outlook = {k: v for k, v in (old_outlook or {}).items() if k != "_day" and v.split(" ", 1)[0] > now}
+            else:
+                outlook = _outlook(ctx, p, day, now, exp, {k: step_mode(ctx.cfg, k) for k in STEPS}, events)
+            for key, text in outlook.items():
+                is_new = bool(old_outlook) and old_outlook.get(key) != text and not key.startswith("ver:")
+                ctx.log(f"   • {'🆕 ' if is_new else ''}{text}")
+                if is_new:
+                    plan_new.append(text)
+            if not outlook:
+                ctx.log("   • Không còn mốc nào hôm nay.")
+            chk = [e["time"] for e in events if e["id"].startswith("chk:") and e["time"] > now]
+            if chk:
+                ctx.log(f"   • Rà soát tiếp: {', '.join(chk[:4])}{' …' if len(chk) > 4 else ''}")
+            for key in [k for k in old_outlook if k != "_day" and k not in outlook]:
+                if old_outlook[key] > now:       # mốc chưa tới mà bị bỏ (lịch đổi)
+                    ctx.log(f"   • 🆕 Bỏ mốc: {old_outlook[key]}")
+                    plan_new.append(f"Bỏ mốc: {old_outlook[key]}")
+        # ---- lưu trạng thái
+        state = load_state(ctx.group_id)
+        state["normal_drift"] = {k: v for k, v in drift.items() if k in alerts}
+        state["alerts"] = prev
+        if today and not dry_run:
+            state["outlook"] = {"_day": day.isoformat(), **outlook}
+        watch = state.get("watch") if (state.get("watch") or {}).get("day") == day.isoformat() else {"day": day.isoformat()}
+        for base, seen in reads.items() if not remembered else []:      # đã tự sửa -> giữ mốc đọc sau khi sửa
+            watch.setdefault("servers", {})[base] = {**seen, "at": now, "by": "rà soát"}
+        state["watch"] = watch
+        if found:
+            state["watch_changes"] = ((state.get("watch_changes") or []) + [{**f, "day": day.isoformat()} for f in found])[-100:]
+        save_state(ctx.group_id, state)
+        parts = [f"Rà soát {now}:"]
+        parts.append(f"lịch đổi {len(synced)}" if synced else "lịch không đổi")
+        parts.append(f"tổng đài bị sửa tay {len(found)}" if found else "tổng đài không ai sửa")
+        if new_alerts:
+            parts.append(f"lệch mới {len(new_alerts)}")
+        if fixed:
+            parts.append(f"tự sửa {len(fixed)}")
+        if plan_new:
+            parts.append(f"kế hoạch đổi {len(plan_new)}")
+        if errors:
+            parts.append(f"{len(errors)} lỗi")
+        summary = parts[0] + " " + ", ".join(parts[1:]) + "."
+        # ---- gửi Vala
+        mode = str(ctx.cfg.get("duty_check_vala") or CHECK_VALA_OPTIONS[0])
+        bad = bool(found or errors or synced or new_alerts or fixed or gone or plan_new)
+        if mode.startswith("Không") or (mode.startswith("Chỉ") and not bad):
+            ctx.log("Vala: không gửi (" + ("tab Cấu hình chọn 'Không gửi'" if mode.startswith("Không") else
+                                        "không có gì mới – tab Cấu hình chọn 'Chỉ khi có thay đổi / lỗi'") + ").")
+            return summary, []
+        head = f"[Rà soát] {duty_auto.WEEKDAY_NAMES[day.weekday()]} {day:%d/%m} {now}" + (" (chạy thử)" if dry_run else "")
+        if not bad:
+            lines = [f"{head}: ✔ Không có gì mới – lịch, tổng đài, kế hoạch như lần trước."]
+        else:
+            lines = [f"{head}: có thay đổi – xem và xử lý nếu cần:"]
+            if synced:
+                lines.append("① Lịch trực:")
+                lines += [f"• {x}" for x in synced]
+            tg = ([f"• [{f['server']}] sửa tay: {f['text']}" for f in found] + [f"• {x}" for x in new_alerts]
+                  + [f"• Đã tự sửa: {x}" for x in fixed] + [f"• Hết lệch: {x}" for x in gone])
+            if fix_error:
+                tg.append("• Ô 'tự sửa' Bật nhưng sửa CHƯA ĐƯỢC – vào xử lý tay.")
+            elif new_alerts and not autofix:
+                tg.append("• (ô 'tự sửa' đang Tắt – tool chỉ báo)")
+            if tg:
+                lines.append("② Tổng đài:")
+                lines += tg
+            if plan_new:
+                lines.append("③ Kế hoạch (mới / đổi):")
+                lines += [f"• {x}" for x in plan_new]
+            lines.append("Chi tiết: log lượt" + (f" #{ctx.run_id}" if getattr(ctx, "run_id", None) else "")
+                         + " · tab 📅 Hôm nay & sắp tới của 'Tự động cấu hình trực'.")
+        problems = []
+        try:
+            _send_vala(ctx, "\n".join(lines), with_runner=True, echo=False)
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            problems.append(f"Chưa gửi được Vala rà soát: {str(exc).splitlines()[0][:200]}")
+        return summary, (problems + (errors if bad else []) + ([f"Lịch trực: {len(synced)} chỗ mới (xem mục ① trong log)"] if synced else [])
+                         + [f"Lệch lịch: {x}" for x in new_alerts if not x.startswith("[LỖI]")])
+    finally:
+        ctx.log = log
+
+
+AUTOFIX_OPTIONS = ("Tắt – chỉ báo", "Bật – tự sửa tổng đài cho khớp lịch trực")
+DRIFT_DAYS = 2      # tổng đài khác danh sách bình thường liên tục >= N ngày -> nhắc 'Lấy từ tổng đài hiện tại'
+
+
+def _expected_now(ctx, p, day, now) -> dict:
+    """Tổng đài ĐÁNG RA thế nào lúc 'now' theo lịch trực (SAU khi đồng bộ, Đợt 2 §7.16):
+      have: {hàng đợi: {SML: lý do}} phải có · absent: {hàng đợi: {SML: lý do}} không được có (NV Phòng 1 đang trực mà không
+      Nghe, Thứ 7 / CN / lễ) · hours: (giờ mở, giờ đóng, lý do) của dòng nhóm giờ thứ hôm nay · row: dòng bình thường của thứ đó.
+    Chỉ xét việc ĐANG / ĐÃ tới mốc trong hôm nay (trước giờ ca N phút) – mốc chưa tới không tính."""
+    import duty_auto
+    import pbx
+
+    staff = _staff(ctx)
+    names = _sml_names(staff)
+    before = int(ctx.cfg.get("duty_minutes_before") or 30)
+    hm = now.strftime("%H:%M")
+    have, absent = {}, {}
+    p1 = {str(x.get("acc", "")).lower() for x in staff if x.get("dept", "p1") == "p1"}
+    led = _ledger(load_state(ctx.group_id), day)
+    ran = set(led["ran"])
+    duty = []       # ai đang phải có SML trong hàng đợi lúc này + theo dòng lịch nào (tự sửa xong -> ghi vào sổ)
+
+    def need(q, smls, why):
+        for sml in smls:
+            have.setdefault(q, {}).setdefault(str(sml), why)
+
+    def on_duty(acc, src, row, end, smls):
+        if smls:
+            duty.append({"acc": acc, "src": src, "row": row, "end": end, "smls": list(smls)})
+
+    row = next(((rid, r) for rid, r in (p["normal_rows"] or {}).items() if pbx.row_covers(r, day.weekday())), None)
+    hours = (pbx.row_time(row[1], "start"), pbx.row_time(row[1], "finish"), "giờ bình thường") if row else None
+    roster = _day_roster(ctx, day)
+    hol = bool(roster) and duty_auto.roster_kind(roster[0], roster[1], day) == "hol"
+    dp = _day_pbx(ctx, p, day, hol)
+    p2_add = [x["q"] for x in p.get("p2_queues") or [] if x["add"]]
+    # Thứ 7 / CN / lễ: mốc đang hiệu lực (mốc cuối cùng đã tới giờ)
+    if roster and (day.weekday() >= 5 or hol):
+        sessions = duty_auto.session_plan(roster[0], roster[1], roster[2], day, staff)
+        done = [x for x in sessions.values() if x.get("start") and duty_auto.event_time(x["start"], before) <= hm]
+        if done:
+            sess = done[-1]
+            why = f"mốc {sess['start']} ({sess['label']}) – Nghe"
+            for q in dp["queues"] + p2_add:
+                need(q, duty_auto.smls_of(sess["nghe"], staff), why)
+            for a in sess["nghe"]:
+                on_duty(a, "fin", "ngày", "23:59", duty_auto.smls_of([a], staff))
+            if not sess.get("lone"):
+                nghe = {a.lower() for a in sess["nghe"]}
+                off = [x["acc"] for x in sess.get("present") or [] if not x["evening"] and x["acc"].lower() in p1
+                       and x["acc"].lower() not in nghe]
+                for q in dp["queues"] + [x["q"] for x in p.get("p2_queues") or []]:
+                    for sml in duty_auto.smls_of(off, staff):
+                        absent.setdefault(q, {})[sml] = f"mốc {sess['start']} – đang trực nhưng không được phân Nghe"
+        if hol:
+            hh = duty_auto.holiday_hours(roster[0], roster[1], day)
+            if hh:
+                hours = (hh[0], hh[1], "giờ ca lễ")
+    # Lịch CCS: Ca 4 Thứ 2-6 + ca kéo dài (đã tới mốc, chưa hết ca)
+    ccs_ok = True
     try:
-        _send_vala(ctx, "\n".join(lines), with_runner=True)
-    except InterruptedError:
-        raise
+        ccs = _ccs_roster(ctx, day)
     except Exception as exc:
-        problems.append(f"Chưa gửi được Vala rà soát: {str(exc).splitlines()[0][:200]}")
-    return summary, problems + (errors if bad else [])
+        ccs, ccs_ok = [], False
+        ctx.log(f"   [!] Không đọc được lịch CCS để tính tổng đài đáng ra thế nào: {str(exc).splitlines()[0][:150]}")
+    if day.weekday() < 5 and not hol:
+        for r in ccs:
+            if r["label"] in _ca4_labels() and r.get("accs"):
+                start = duty_auto._hm(duty_auto._minutes(r["start"]))
+                if duty_auto.event_time(start, before) <= hm < duty_auto._hm(duty_auto._minutes(r["end"])):
+                    targets, _n = _shift_targets(p, r["accs"], staff)
+                    for sml, qs in targets.items():
+                        for q in qs:
+                            need(q, [sml], f"{r['label']} đang trực")
+                    end = duty_auto._hm(duty_auto._minutes(r["end"]))
+                    for a in r["accs"]:
+                        on_duty(a, "ccs", r["label"], end, [x for x in duty_auto.smls_of([a], staff) if x in targets])
+    ext_list = duty_auto.extended_shifts(ccs, p["normal_rows"], day, staff) if p["normal_rows"] else []
+    if p["normal_rows"]:
+        for x in ext_list:
+            # mốc ca kéo dài đã tới giờ, hoặc đã chạy (kể cả Chạy ngay sớm)
+            if (duty_auto.event_time(x["start"], before) <= hm or f"ext:{x['label']}" in ran) and hm <= x["end"]:
+                why = f"ca kéo dài {x['label']} {x['start']}–{x['end']}"
+                smls = duty_auto.smls_of(x["p1"] + x["p2"], staff)
+                for q in dp["queues"]:
+                    need(q, smls, why)
+                for q in p2_add:
+                    need(q, [sml for sml in smls if sml in p["p1_smls"]], why)
+                for acc in x["p1"] + x["p2"]:
+                    on_duty(acc, "ccs", x["label"], x["end"], duty_auto.smls_of([acc], staff))
+                if hours and duty_auto._minutes(x["end"]) > duty_auto._minutes(hours[1]):
+                    hours = (hours[0], x["end"], why)
+    # Sổ 'tool đã làm' (anh HuyLV 03/11): người tool đã thêm SML / mở Work 59 mà nay KHÔNG còn trên dòng lịch đó (ca chưa
+    # hết) -> gỡ SML tool đã thêm + ngắt 59. Ca theo lịch CCS (Ca 4, ca kéo dài): không đọc được CCS -> không kết luận;
+    # Thứ 7 / CN / lễ: theo lịch đã chốt (bỏ hẳn khỏi các ca ngày hôm đó – đổi ca thì mốc buổi sau tự xử lý)
+    iso = day.isoformat()
+    weekend = bool(roster) and (day.weekday() >= 5 or hol)
+    fin_day = set()
+    if weekend:
+        evening = {x["id"] for x in roster[0].get("shifts", []) if x.get("kind") == "evening"}
+        fin_day = {a.lower() for (d, sid), accs in roster[1].items() if d == iso and sid not in evening for a in accs or []}
+    on_row = {}
+    for r in ccs:
+        on_row.setdefault(r["label"], set()).update(a.lower() for a in r.get("accs") or [])
+    drop, dropped = {}, []
+    items = list(led["items"].values())
+    for it in items:
+        if hm > it.get("end", ""):
+            continue
+        if it["src"] == "ccs" and ccs_ok:
+            gone = it["acc"].lower() not in on_row.get(it["row"], set())
+        elif it["src"] == "fin" and weekend:
+            gone = it["acc"].lower() not in fin_day
+        else:
+            continue
+        if not gone:
+            continue
+        dropped.append(it)
+        where = it["row"] if it["src"] == "ccs" else "lịch đã chốt hôm nay"
+        why = f"{it['acc']} đã bỏ khỏi {where} – SML tool đã thêm"
+        for q in dp["queues"] + p2_add:
+            normal = {str(x) for x in (p["normal_queues"].get(q) or [])}
+            for sml in it.get("smls") or []:
+                if sml not in (have.get(q) or {}) and sml not in normal:
+                    drop.setdefault(q, {})[sml] = why
+    # Work 59: ngắt người bị bỏ (tool đã mở, chưa ngắt) nếu không còn dòng lịch nào khác giữ 59 / không còn ca sau đó
+    gone_keys = {id(it) for it in dropped}
+    cut59 = []
+    for it in dropped:
+        acc = it["acc"].lower()
+        if not it.get("w59") or it.get("cut") or acc in {x["acc"].lower() for x in cut59}:
+            continue
+        if any(x["acc"].lower() == acc and x.get("w59") and not x.get("cut") and id(x) not in gone_keys for x in items):
+            continue
+        if any(acc in on_row.get(r["label"], set()) and duty_auto._minutes(r["end"]) > duty_auto._minutes(hm) for r in ccs):
+            continue
+        cut59.append({"acc": it["acc"], "row": it["row"] if it["src"] == "ccs" else "lịch đã chốt hôm nay"})
+    # Work 59: người MỚI vào ca mà mốc mở 59 đã chạy -> mở bù (chỉ khi mục đó Chạy thật; acc ca ngày vốn nhận việc -> bỏ)
+    open59 = []
+    have59 = {x["acc"].lower() for x in items if x.get("w59") and not x.get("cut")}
+    daily = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
+
+    def want59(acc, src, row, end, why):
+        low = acc.lower()
+        if low in p1 and low not in have59 and low not in daily and low not in {x["acc"].lower() for x in open59}:
+            open59.append({"acc": acc, "src": src, "row": row, "end": end, "why": why})
+
+    if step_mode(ctx.cfg, "ext59") == "real":
+        for x in ext_list:
+            if f"ext:{x['label']}" in ran and hm <= x["end"]:
+                for acc in x["p1"]:
+                    want59(acc, "ccs", x["label"], x["end"], f"{x['label']} (mốc ca kéo dài đã chạy)")
+    if "ca4w59" in ran and step_mode(ctx.cfg, "ca4w59") == "real" and day.weekday() < 5 and not hol:
+        for r in ccs:
+            if r["label"] in _ca4_labels() and hm < duty_auto._hm(duty_auto._minutes(r["end"])):
+                for acc in _ca4w59_people([r], staff)[0]:
+                    want59(acc, "ccs", r["label"], duty_auto._hm(duty_auto._minutes(r["end"])),
+                           f"{r['label']} (mốc mở 59 Ca 4 đã chạy)")
+    if weekend and step_mode(ctx.cfg, "hol_w59" if hol else "w59") == "real":
+        opened = {}
+        sessions = duty_auto.session_plan(roster[0], roster[1], roster[2], day, staff)
+        for key, sess in sorted(sessions.items(), key=lambda kv: kv[1].get("start") or ""):
+            if f"ss:{key}" not in ran:
+                continue
+            w59, blocked = _w59_people(sess)
+            for acc in w59 if not blocked else []:
+                opened[acc.lower()] = (acc, sess)
+            for acc in sess.get("w59_close") or []:
+                opened.pop(acc.lower(), None)
+        for acc, sess in opened.values():
+            want59(acc, "fin", "ngày", "23:59", f"mốc {sess['start']} {sess['label']} (đã chạy)")
+    return {"have": have, "absent": absent, "hours": hours, "row": row, "names": names, "ccs": ccs,
+            "drop": drop, "dropped": dropped, "cut59": cut59, "open59": open59, "duty": duty, "ccs_ok": ccs_ok}
 
 
-def _send_vala(ctx, message, with_runner=False):
+def _deviations(exp, seen, p) -> list:
+    """Chỗ tổng đài (1 server, đọc lúc này) KHÁC 'đáng ra' -> [(mã, mô tả)]"""
+    import pbx
+
+    out = []
+    names = exp["names"]
+    for q, want in exp["have"].items():
+        cur = set((seen.get("queues") or {}).get(q) or [])
+        miss = [sml for sml in want if sml not in cur]
+        if miss and q in (seen.get("queues") or {}):
+            reasons = sorted({want[x] for x in miss})
+            out.append((f"thiếu:{q}:{','.join(sorted(miss))}",
+                        f"Hàng đợi {q} THIẾU {pbx.fmt_smls(miss, names)} ({'; '.join(reasons)})"))
+    for q, bad in exp["absent"].items():
+        cur = set((seen.get("queues") or {}).get(q) or [])
+        extra = [sml for sml in bad if sml in cur]
+        if extra:
+            out.append((f"thừa:{q}:{','.join(sorted(extra))}",
+                        f"Hàng đợi {q} CÒN {pbx.fmt_smls(extra, names)} ({bad[extra[0]]})"))
+    for q, bad in (exp.get("drop") or {}).items():
+        cur = set((seen.get("queues") or {}).get(q) or [])
+        extra = [sml for sml in bad if sml in cur]
+        if extra:
+            out.append((f"bỏ:{q}:{','.join(sorted(extra))}",
+                        f"Hàng đợi {q} CÒN {pbx.fmt_smls(extra, names)} ({bad[extra[0]]})"))
+    if exp["hours"] and exp["row"]:
+        hits = pbx.match_row(seen.get("rows") or {}, exp["row"][1])
+        start, finish, why = exp["hours"]
+        if len(hits) != 1:
+            out.append((f"giờ:dòng:{len(hits)}", f"Giờ tổng đài: tìm thấy {len(hits)} dòng {pbx.row_days(exp['row'][1])} "
+                                                  "(cần đúng 1) – kiểm tra tay nhóm giờ"))
+        else:
+            r = (seen.get("rows") or {})[hits[0]]
+            now_t = (pbx.row_time(r, "start"), pbx.row_time(r, "finish"))
+            if now_t != (start, finish):
+                out.append((f"giờ:{now_t[0]}-{now_t[1]}>{start}-{finish}",
+                            f"Giờ tổng đài {pbx.row_days(r)} đang {now_t[0]}–{now_t[1]}, đáng ra {start}–{finish} ({why})"))
+    return out
+
+
+def _autofix(ctx, p, exp, overwrite, real=True) -> list:
+    """Bật 'tự sửa': sửa TỔNG ĐÀI cho khớp lịch trực (không bao giờ sửa lịch theo tổng đài). Hàng đợi: thiếu thì thêm; người
+    đang trực không Nghe chỉ gỡ khi mục 1a Ghi đè. Giờ: đặt đúng giờ đáng ra. real=False (lượt Chạy thử): chỉ ghi log.
+    -> các dòng đã làm (Chạy thử: các dòng SẼ làm)"""
+    import duty_auto
+
+    done = []
+    p1 = p["p1_smls"]
+
+    def work(s):
+        for q in _all_queues(p):
+            add = list((exp["have"].get(q) or {}).keys())
+            rem = list((exp["absent"].get(q) or {}).keys()) if overwrite else []
+            drop = set((exp.get("drop") or {}).get(q) or {})       # SML tool tự thêm cho ca đã bị bỏ -> gỡ cả khi Chỉ thêm
+            if not add and not rem and not drop:
+                continue
+            current = s.read_queue(q)
+            if q in p["queues"] or q in (_day_pbx(ctx, p, datetime.date.today(), False).get("queues") or []):
+                target = duty_auto.queue_target(current, add, rem, p1, "add")
+            else:
+                target = _p2_target(current, [x for x in add if x in p1], rem, p1, "add", True)
+            target = [x for x in target if x not in drop]
+            if target != current and s.write_queue(q, target):
+                done.append(f"[{s.name}] hàng đợi {q} {'' if real else 'SẼ '}sửa theo lịch")
+        if exp["hours"] and exp["row"] and p["timegroup"]:
+            (hs, ms), (hf, mf) = exp["hours"][0].split(":"), exp["hours"][1].split(":")
+            if s.write_timegroup(p["timegroup"], {exp["row"][0]: {"hour_start": hs, "minute_start": ms,
+                                                                  "hour_finish": hf, "minute_finish": mf}},
+                                 p["normal_rows"]):
+                done.append(f"[{s.name}] giờ tổng đài {'' if real else 'SẼ '}→ {exp['hours'][0]}–{exp['hours'][1]}")
+        if real:
+            _remember(ctx, s, p, datetime.date.today(), "tự sửa theo lịch (rà soát)")
+    _for_each_server(ctx, p, real, real, work)
+    return done
+
+
+def _send_vala(ctx, message, with_runner=False, echo=True):
     """Gửi Vala cho 'Người nhận Vala' (tab Cấu hình) – with_runner: thêm cả người chạy (acc của lượt / lịch hẹn giờ)"""
     from task_bao_cao_ngay import send_via_vala
     from web.tasks import vala_recipients
@@ -579,8 +1386,8 @@ def _send_vala(ctx, message, with_runner=False):
     to = [x.strip() for x in (vala_recipients(ctx, "duty_vala_recipients") or "").split(";") if x.strip()]
     if with_runner and ctx.user_acc and ctx.user_acc.lower() not in {x.lower() for x in to}:
         to.append(ctx.user_acc)
-    ctx.log(f"   • Gửi tới: {', '.join(to) or ctx.user_acc}")
-    for line in message.splitlines():
+    ctx.log(f"{'   • ' if echo else 'Vala: '}Gửi tới: {', '.join(to) or ctx.user_acc}")
+    for line in message.splitlines() if echo else []:
         ctx.log(f"     | {line}")
     send_via_vala(message, ctx.user_acc, ctx.user_pwd, "; ".join(to) or None, ctx.log, ctx.stop_event, ctx.pause_event)
 
@@ -608,16 +1415,33 @@ def _ongoing_extended(ctx, p, now) -> tuple:
     return [x for x in shifts if duty_auto.event_time(x["start"], before) <= hm <= x["end"]], ""
 
 
-def _restore(ctx, p, steps, reason="", check_ccs=False) -> str:
-    """check_ccs (bấm tay): đang có ca kéo dài trên lịch CCS -> giữ giờ nới + SML người trực ca đó, chỉ trả phần còn lại"""
+RESTORE_MANUAL_OPTIONS = ("Tắt – chỉ trả lại phần tool đã đổi", "Bật – trả về mặc định cả phần người sửa tay")
+
+
+def _force_restore(ctx) -> bool:
+    return str(ctx.cfg.get("duty_restore_manual") or "").startswith("Bật")
+
+
+def _restore(ctx, p, steps, reason="", check_ccs=False, only_tool=False) -> str:
+    """check_ccs (bấm tay): đang có ca kéo dài trên lịch CCS -> giữ giờ nới + SML người trực ca đó, chỉ trả phần còn lại.
+    only_tool (ô 5a Tắt): chỉ trả đúng SML / dòng giờ tool đã đổi theo sổ tool_changes, phần sửa tay giữ nguyên"""
     import duty_auto
 
     _check_pbx(p, need_normal=True)
     real = _real(steps, "restore")
     dry = not real
     _title(ctx, "TRẢ TỔNG ĐÀI VỀ BÌNH THƯỜNG", steps, ("restore",))
+    journal = load_state(ctx.group_id).get("tool_changes") or {}
+    if only_tool and not journal:
+        ctx.log("⚠ Không có sổ ghi chi tiết tool đã đổi gì (thay đổi từ trước bản cập nhật 05/11) → lần này trả TOÀN BỘ "
+                "về mặc định như cũ (phần sửa tay cũng bị trả).")
+        only_tool = False
+    if only_tool:
+        ctx.log("⚠ Ô 'Trả lại cả phần sửa tay' TẮT → chỉ trả đúng SML / giờ tool đã đổi, phần người sửa tay GIỮ NGUYÊN.")
     ctx.log(f"Đưa hàng đợi {', '.join(p['queues'])} + giờ tổng đài về cấu hình bình thường đã lưu ở tab Cấu hình → "
-            f"Tổng đài {reason}".rstrip() + ".")
+            f"Tổng đài {reason}".rstrip() + "."
+            + (f" Hàng đợi Phòng 2 {', '.join(x['q'] for x in p['p2_queues'] if x['add'])}: chỉ trả phần SML Phòng 1, "
+               "SML Phòng 2 giữ nguyên." if any(x["add"] for x in p.get("p2_queues") or []) else ""))
     keep_rows, keep_smls, skip_tg = {}, [], False
     if check_ccs:
         now = datetime.datetime.now()
@@ -641,12 +1465,35 @@ def _restore(ctx, p, steps, reason="", check_ccs=False) -> str:
                     f"tổng đài tới {end} và SML những người này trong hàng đợi; sáng mai lượt hẹn giờ trả nốt.")
 
     def work(s):
-        for q in p["queues"]:
+        jr = journal.get(s.base) or {}
+        for q in _all_queues(p) if only_tool else ():
+            ch = (jr.get("queues") or {}).get(q) or {}
+            if not ch.get("added") and not ch.get("removed"):
+                ctx.log(f"[{s.name}] Hàng đợi {q}: tool không đổi gì – giữ nguyên.")
+                continue
+            ctx.log(f"[{s.name}] Hàng đợi {q}: tool đã thêm {s.fmt(ch.get('added', []))} · đã gỡ "
+                    f"{s.fmt(ch.get('removed', []))} → chỉ trả phần này (ai có trong danh sách mặc định thì giữ).")
+            s.write_queue(q, _undo_tool(s.read_queue(q), ch, [str(x) for x in p["normal_queues"].get(q) or []]))
+        for q in () if only_tool else p["queues"]:
             normal = [str(x) for x in p["normal_queues"].get(q) or []]
             if normal:
                 s.write_queue(q, normal + [x for x in keep_smls if x not in normal])
             else:
                 ctx.log(f"[{s.name}] [!] Chưa lưu danh sách bình thường của hàng đợi {q} – bỏ qua hàng đợi này.")
+        for x in () if only_tool else p.get("p2_queues") or []:
+            q = x["q"]
+            if not x["add"]:
+                ctx.log(f"[{s.name}] Hàng đợi {q} (Phòng 2): không trả lại – ngày thường Phòng 1 không có trong hàng đợi này "
+                        "(chỉ cấu hình tay khi sự vụ).")
+                continue
+            if q not in p["normal_queues"]:
+                ctx.log(f"[{s.name}] [!] Chưa lưu danh sách bình thường của hàng đợi {q} (bấm 'Lấy từ tổng đài hiện tại') – "
+                        "bỏ qua, không đụng hàng đợi Phòng 2.")
+                continue
+            p1_normal = [str(sml) for sml in p["normal_queues"][q] if str(sml) in p["p1_smls"]]
+            current = s.read_queue(q)
+            keep_p1 = [sml for sml in keep_smls if sml in p["p1_smls"]]
+            s.write_queue(q, _p1_restore(current, p1_normal + [k for k in keep_p1 if k not in p1_normal], p["p1_smls"]))
         for q, smls in ((load_state(ctx.group_id).get("tet_backup") or {}).get(s.base) or {}).items():
             ctx.log(f"[{s.name}] Hàng đợi Tết {q}: trả về danh sách trước khi tool sửa ({len(smls)} người).")
             s.write_queue(q, list(smls))
@@ -656,16 +1503,28 @@ def _restore(ctx, p, steps, reason="", check_ccs=False) -> str:
             for rid, end in keep_rows.items():
                 if rid in rows:
                     rows[rid]["hour_finish"], rows[rid]["minute_finish"] = end.split(":")
-            s.write_timegroup(p["timegroup"], rows)
+            if only_tool:
+                rows = {rid: r for rid, r in rows.items() if str(rid) in (jr.get("rows") or [])}
+            if rows:
+                s.write_timegroup(p["timegroup"], rows, p["normal_rows"])
+            else:
+                ctx.log(f"[{s.name}] Giờ tổng đài: tool không đổi – giữ nguyên.")
         _remember(ctx, s, p, datetime.date.today(), "trả về bình thường" + (" – chạy thử, chưa đổi" if dry else ""))
-    _for_each_server(ctx, p, real, real, work)
+    _for_each_server(ctx, p, real, real, work, record=False)
     if not dry:
         state = load_state(ctx.group_id)
         state.pop("pending_restore", None)
         state.pop("tet_backup", None)
+        state.pop("tool_changes", None)
         save_state(ctx.group_id, state)
         if keep_rows or keep_smls or skip_tg:
             _mark_pending(ctx.group_id, "ca kéo dài đang trực lúc bấm tay trả về bình thường", datetime.date.today())
+            for base in p["servers"]:       # phần giữ lại vẫn là của tool -> ghi sổ để sáng mai trả nốt
+                for q in _all_queues(p):
+                    normal = [str(x) for x in p["normal_queues"].get(q) or []]
+                    _journal(ctx.group_id, base, "queue", q, [x for x in keep_smls if x not in normal], [])
+                if keep_rows or skip_tg:
+                    _journal(ctx.group_id, base, "rows", None, list(keep_rows or p["normal_rows"]), [])
     return ("Trả tổng đài về bình thường" + (" – chạy thử, chưa lưu" if dry else " – xong")
             + (" (giữ giờ nới / SML cho ca kéo dài đang trực)" if keep_rows or keep_smls else "")
             + (" (giữ nguyên giờ tổng đài – không đọc được lịch CCS)" if skip_tg else ""))
@@ -709,7 +1568,11 @@ def _session(ctx, p, steps, day, key) -> tuple:
         return f"{day:%d/%m}: lịch đã chốt không có mốc {name} – không cần cấu hình.", []
     problems = []
     ccs_part = bool(plan.get("pm_rows")) and _on(steps, "ccs")
-    w59_part = _on(steps, "w59") and bool(plan.get("w59") or plan.get("goi_pm") or plan.get("w59_close"))
+    # lần đầu trong ngày T7/CN/lễ: ngắt Work 59 ngày thường của người lịch không cho nhận (kể cả acc ca ngày)
+    plan["_reset59"] = load_state(ctx.group_id).get("w59_reset_day") != day.isoformat()
+    plan["_keep59"] = _w59_open_after(duty_auto.session_plan(cfg, cells, work, day, staff), key=key)
+    w59_part = _on(steps, "w59") and bool(plan.get("w59") or plan.get("goi_pm") or plan.get("w59_close")
+                                          or plan["_reset59"])
     afternoon = ccs_part or w59_part
     n_steps = 2 + ccs_part + w59_part
     mode = "overwrite" if str(ctx.cfg.get("duty_queue_mode") or "").lower().startswith("ghi") else "add"
@@ -738,7 +1601,10 @@ def _session(ctx, p, steps, day, key) -> tuple:
         ctx.log(f"   • Bỏ qua (chưa có SML trong Nhân sự – chỉ ghi log): {', '.join(missing)}")
     remove_smls = duty_auto.smls_of(plan["not_nghe_p1"], staff)
     tally = {"add": set(), "remove": set()}
-    ctx.log(f"Bước 2/{n_steps} – Hàng đợi {' + '.join(p['queues'])} trên {len(p['servers'])} server tổng đài:")
+    ctx.log(f"Bước 2/{n_steps} – Hàng đợi {' + '.join(p['queues'])} trên {len(p['servers'])} server tổng đài"
+            + (f" + hàng đợi Phòng 2 {' + '.join(x['q'] for x in p['p2_queues'])} (chỉ SML Phòng 1: gỡ ở cả hai, thêm người "
+               f"Nghe chỉ vào {' + '.join(x['q'] for x in p['p2_queues'] if x['add']) or 'không hàng đợi nào'})"
+               if p.get("p2_queues") else "") + ":")
     if _on(steps, "ss"):
         _check_pbx(p)
         p1 = _p1_smls(staff)
@@ -751,6 +1617,15 @@ def _session(ctx, p, steps, day, key) -> tuple:
                 tally["add"].update(x for x in target if x not in current)
                 tally["remove"].update(x for x in current if x not in target)
                 s.write_queue(q, target)
+            for x in p.get("p2_queues") or []:
+                current = s.read_queue(x["q"])
+                target = _p2_target(current, nghe_smls, remove_smls, p1, mode, x["add"])
+                tally["add"].update(sml for sml in target if sml not in current)
+                tally["remove"].update(sml for sml in current if sml not in target)
+                if target == current:
+                    ctx.log(f"[{s.name}] Hàng đợi {_q_label(p, x['q'])}: không cần đổi.")
+                else:
+                    s.write_queue(x["q"], target)
             _remember(ctx, s, p, day, f"mốc {plan['start']} {plan['label']}" + (" – chạy thử, chưa đổi" if dry else ""))
         _for_each_server(ctx, p, _real(steps, "ss"), False, work_q)
         if not dry:
@@ -760,6 +1635,17 @@ def _session(ctx, p, steps, day, key) -> tuple:
         ctx.log("   • Mục 1 đang Tắt ở tab Cấu hình – không đổi hàng đợi.")
     if afternoon:
         problems += _afternoon_ccs(ctx, plan, day, steps, ccs_part, w59_part, n_steps)
+    if _real(steps, "ss") or (w59_part and _real(steps, "w59")):
+        items = [{"acc": a, "src": "fin", "row": "ngày", "end": "23:59", "smls": duty_auto.smls_of([a], staff)}
+                 for a in plan["nghe"]] if _real(steps, "ss") else []
+        cut = []
+        if w59_part and _real(steps, "w59"):
+            w59, blocked = _w59_people(plan)
+            bad = _failed_accs(w59 + list(plan.get("w59_close") or []), [x for x in problems if "Work 59" in x])
+            items += [{"acc": a, "src": "fin", "row": "ngày", "end": "23:59", "smls": [], "w59": True}
+                      for a in ([] if blocked else w59) if a.lower() not in bad]
+            cut = [a for a in plan.get("w59_close") or [] if a.lower() not in bad]
+        _ledger_add(ctx.group_id, day, ran=[f"ss:{key}"], items=items, cut=cut)
     names = _sml_names(staff)
     import pbx
 
@@ -853,6 +1739,10 @@ def _compare_finalized(ctx, day, ccs_label, ccs_p1):
         ctx.log(f"         – CÓ trên CCS nhưng KHÔNG có trong lịch đã chốt: {', '.join(only_ccs)}")
     if only_fin:
         ctx.log(f"         – CÓ trong lịch đã chốt nhưng KHÔNG có trên CCS: {', '.join(only_fin)}")
+    mode = step_mode(ctx.cfg, "sync")
+    ctx.log("         ⇒ Lịch đã chốt " + ("sẽ được cập nhật theo CCS ở lượt Rà soát kế tiếp (mục 7)." if mode == "real" else
+                                         "KHÔNG tự cập nhật: mục 7 'Đồng bộ lịch' đang " + ("Chạy thử" if mode == "dry" else "Tắt")
+                                         + " – sửa tay ở Xếp lịch hoặc bật mục 7."))
 
 
 def _afternoon_ccs(ctx, plan, day, steps, ccs_part, w59_part, n) -> list:
@@ -875,7 +1765,7 @@ def _afternoon_ccs(ctx, plan, day, steps, ccs_part, w59_part, n) -> list:
                     ctx.log("   ⇒ CHƯA GHI lên CCS (mục 2 đang Chạy thử).")
                 else:
                     for it, st in xl.push_to_ccs(page, items, ctx.log, ctx.stop_event):
-                        if st.startswith("LỖI"):
+                        if st.startswith("LỖI") or "chưa Gửi thông báo tới Acs" in st:
                             problems.append(f"CCS ca chiều {it['row']}: {st}")
                     if not problems:
                         ctx.log("   ⇒ ✔ Đã ghi lên CCS.")
@@ -883,8 +1773,10 @@ def _afternoon_ccs(ctx, plan, day, steps, ccs_part, w59_part, n) -> list:
                 return problems
             ctx.log(f"Bước {n}/{n} – Work 59 lúc {plan['start']} (theo quy tắc ở Bước 1): {plan.get('rule') or ''}")
             label = "mục L3" if steps.get("_hol") else "mục 3"
+            if plan.get("_reset59"):
+                problems += _w59_reset(ctx, page, day, plan.get("_keep59") or [], _real(steps, "w59"), label)
             if plan.get("w59_close"):
-                problems += _close_w59(ctx, page, plan["w59_close"], _real(steps, "w59"), label)
+                problems += _close_w59(ctx, page, plan["w59_close"], _real(steps, "w59"), label, keep_daily=False)
             if why:
                 ctx.log(f"   • Không mở: {why}.")
             elif not w59:
@@ -917,7 +1809,10 @@ def _open_w59(ctx, page, accs, real, step_label) -> list:
     if opened:
         state = load_state(ctx.group_id)
         prev = (state.get("w59_opened") or {}).get("accs") or []
-        state["w59_opened"] = {"accs": list(dict.fromkeys(prev + opened)), "at": datetime.date.today().isoformat()}
+        days = dict((state.get("w59_opened") or {}).get("days") or {})
+        days.update({a: datetime.date.today().isoformat() for a in opened})
+        state["w59_opened"] = {"accs": list(dict.fromkeys(prev + opened)), "at": datetime.date.today().isoformat(),
+                               "days": days}       # days: Báo cáo đầu ngày không ngắt người mới mở trong chính hôm đó
         save_state(ctx.group_id, state)
     ctx.log(f"   ⇒ ✔ Đã mở: {', '.join(a for a, ok in done.items() if ok) or 'không ai'}"
             + (f" · [!] chưa mở được: {', '.join(failed)}" if failed else "")
@@ -925,14 +1820,16 @@ def _open_w59(ctx, page, accs, real, step_label) -> list:
     return [f"Chưa mở được nhận việc Work 59 cho {a} – kiểm tra tay." for a in failed]
 
 
-def _close_w59(ctx, page, accs, real, step_label) -> list:
-    """Có người được phân Gọi đi vào ca -> ngắt nhận việc Work 59 (0%) người đã mở trước đó. Acc ca ngày (vốn nhận việc
-    hằng ngày) không ngắt. Vẫn giữ ghi lại w59_opened -> sáng hôm sau Báo cáo đầu ngày chia hồ sơ như cũ"""
-    daily = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
+def _close_w59(ctx, page, accs, real, step_label, keep_daily=True) -> list:
+    """Ngắt nhận việc Work 59 mới (0%) người đã mở trước đó (nhóm Gọi vào ca / hết ca giữa ngày). Acc ca ngày (vốn nhận việc
+    hằng ngày) không ngắt – trừ mốc T7/CN/lễ (keep_daily=False: chỉ theo lịch đã chốt, sáng ngày làm việc kế tiếp trả lại).
+    Vẫn giữ ghi lại w59_opened -> sáng hôm sau Báo cáo đầu ngày chia hồ sơ như cũ"""
+    daily = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []} if keep_daily else set()
     cut = [a for a in accs if a.lower() not in daily]
     keep = [a for a in accs if a.lower() in daily]
-    ctx.log(f"   • Có người Gọi đi vào ca → NGẮT nhận việc Work 59 (0%): {', '.join(cut) or 'không ai'}"
-            + (f" · không ngắt acc ca ngày: {', '.join(keep)}" if keep else ""))
+    ctx.log(f"   • NGẮT nhận việc Work 59 mới (0%): {', '.join(cut) or 'không ai'}"
+            + (f" · không ngắt acc ca ngày: {', '.join(keep)}" if keep else "")
+            + " – hồ sơ đang giữ để Báo cáo đầu ngày chia (acc ca ngày không cần chia)")
     if not cut:
         return []
     if not real:
@@ -946,6 +1843,167 @@ def _close_w59(ctx, page, accs, real, step_label) -> list:
     ctx.log(f"   ⇒ ✔ Đã ngắt: {', '.join(a for a, ok in done.items() if ok) or 'không ai'}"
             + (f" · [!] chưa ngắt được: {', '.join(failed)}" if failed else ""))
     return [f"Chưa ngắt được nhận việc Work 59 cho {a} – kiểm tra tay." for a in failed]
+
+
+def _w59_open_after(plans, key=None, upto=None, before=0) -> list:
+    """Ai được nhận Work 59 theo lịch đã chốt ngay sau mốc 'key' (hoặc sau mốc cuối đã chạy tới giờ 'upto' HH:MM – mốc chạy
+    sớm 'before' phút): cộng dồn mở / ngắt của các mốc từ đầu ngày"""
+    import duty_auto
+
+    opened = {}
+    for k in sorted(plans):
+        pl = plans[k]
+        if (key and k > key) or (upto and duty_auto.event_time(pl["start"], before) > upto):
+            break
+        w59, _why = _w59_people(pl)
+        opened.update({a.lower(): a for a in w59})
+        for a in pl.get("w59_close") or []:
+            opened.pop(a.lower(), None)
+    return list(opened.values())
+
+
+def _w59_candidates(ctx) -> list:
+    """Acc Phòng 1 có thể đang nhận Work 59 ngày thường: ô 'Work 59 – tất cả acc' + 'Acc ca ngày'"""
+    import duty_auto
+
+    people = duty_auto.staff_index(_staff(ctx))
+    seen, out = set(), []
+    for a in list(ctx.cfg.get("work59_all_accs") or []) + list(ctx.cfg.get("daily_day_accs") or []):
+        a = str(a).strip()
+        if a and a.lower() not in seen and (people.get(a.lower()) or {}).get("dept", "p1") == "p1":
+            seen.add(a.lower())
+            out.append(a)
+    return out
+
+
+def _w59_reset(ctx, page, day, keep, real, step_label) -> list:
+    """T7/CN/lễ, mốc đầu tiên trong ngày (anh HuyLV chốt 06/11): lịch đã chốt là chuẩn -> đọc thật % Work 59 của acc
+    Phòng 1; ai đang nhận mà lịch không cho nhận lúc này (ngoài 'keep') -> ngắt 0%, kể cả acc ca ngày. Mức % ngày thường
+    được ghi lại (w59_weekday) để sáng ngày làm việc kế tiếp trả lại – trừ acc trực đêm (Báo cáo đầu ngày lo) và acc tool
+    tự mở (w59_opened). Đã có ghi nhớ từ hôm trước (CN sau T7, lễ liền nhau) thì giữ mức % cũ"""
+    from task_chuyen_viec_59 import enable_receiving
+
+    keep_low = {a.lower() for a in keep}
+    cand = [a for a in _w59_candidates(ctx) if a.lower() not in keep_low]
+    ctx.log(f"   • Mốc đầu tiên hôm nay: bỏ trạng thái Work 59 ngày thường – đọc % nhận việc của "
+            f"{', '.join(cand) or 'không ai'} (người lịch cho nhận lúc này: {', '.join(keep) or 'không ai'})")
+    state = load_state(ctx.group_id)
+    if not cand:
+        if real:
+            state["w59_reset_day"] = day.isoformat()
+            save_state(ctx.group_id, state)
+        return []
+    frame = page.frame_locator('iframe[name="pnlcontent"]')
+    cur = enable_receiving(page, frame, cand, ctx.log, ctx.stop_event, ctx.pause_event, percent=None)
+    on = {a: v for a, v in cur.items() if v and v != "0"}
+    unknown = [a for a, v in cur.items() if v is None]
+    night = {str(a).lower() for a in ctx.cfg.get("daily_night_accs") or []}
+    tool = {str(a).lower() for a in (state.get("w59_opened") or {}).get("accs") or []}
+    rec = {a: v for a, v in on.items() if a.lower() not in night | tool}
+    ctx.log(f"   • Đang nhận mà lịch không cho nhận → NGẮT 0%: {', '.join(f'{a} ({v}%)' for a, v in on.items()) or 'không ai'}"
+            + (f" · ghi lại để sáng ngày làm việc kế tiếp trả: {', '.join(rec)}" if rec else "")
+            + (f" · không đọc được: {', '.join(unknown)}" if unknown else ""))
+    if not real:
+        ctx.log(f"   ⇒ CHƯA ĐỔI trên CCS ({step_label} đang Chạy thử).")
+        return []
+    done = enable_receiving(page, frame, list(on), ctx.log, ctx.stop_event, ctx.pause_event, percent="0") if on else {}
+    state = load_state(ctx.group_id)
+    wk = state.get("w59_weekday") or {"accs": {}, "at": day.isoformat()}
+    have = {a.lower() for a in wk["accs"]}
+    new = {a: v for a, v in rec.items() if done.get(a) and a.lower() not in have}
+    wk["accs"].update(new)
+    # ai đang ở ô Acc ca ngày lúc ngắt -> Thứ 2 chỉ trả nếu vẫn còn trong ô (anh bỏ ra cuối tuần thì giữ 0%)
+    daily_now = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
+    wk["daily"] = list(wk.get("daily") or []) + [a for a in new if a.lower() in daily_now]
+    if wk["accs"]:
+        state["w59_weekday"] = wk
+    state["w59_reset_day"] = day.isoformat()
+    save_state(ctx.group_id, state)
+    failed = [a for a, ok in done.items() if not ok]
+    return ([f"Chưa ngắt được Work 59 ngày thường của {a} – kiểm tra tay." for a in failed]
+            + [f"Không đọc được % Work 59 của {a} (chưa phân công vào work 59?) – kiểm tra tay." for a in unknown])
+
+
+def restore_weekday_w59(ctx, today=None) -> list:
+    """Sáng ngày làm việc kế tiếp sau T7/CN/lễ: trả lại % Work 59 ngày thường đã ghi lúc ngắt (w59_weekday) và bỏ họ khỏi
+    w59_opened (để Báo cáo đầu ngày không ngắt lại). Lượt lập kế hoạch sáng + Báo cáo đầu ngày (trước bàn giao) đều gọi –
+    ai chạy trước làm, chạy lại không sao. Trả về các vấn đề"""
+    from web.scheduler import is_holiday
+
+    today = today or datetime.date.today()
+    rec = load_state(ctx.group_id).get("w59_weekday") or {}
+    accs = rec.get("accs") or {}
+    if not accs or str(rec.get("at") or "") >= today.isoformat() or today.weekday() >= 5 or is_holiday(ctx.group_id, today):
+        return []
+    import task_xep_lich as xl
+    from playwright.sync_api import sync_playwright
+    from task_chuyen_viec_59 import enable_receiving
+
+    ctx.log(f"[Work 59] Trả lại mức nhận việc ngày thường (đã ngắt từ {rec.get('at')} theo lịch T7/CN/lễ): "
+            + ", ".join(f"{a} {v}%" for a, v in accs.items()))
+    # A: lúc ngắt có trong ô Acc ca ngày mà nay anh đã bỏ ra -> giữ 0%, không trả
+    daily_now = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
+    dropped = [a for a in rec.get("daily") or [] if a in accs and a.lower() not in daily_now]
+    if dropped:
+        ctx.log(f"   • Không trả (đã bỏ khỏi ô Acc ca ngày sau khi ngắt): {', '.join(dropped)} → giữ 0%.")
+    todo = {a: v for a, v in accs.items() if a not in dropped}
+    done, manual = {}, []
+    if todo:
+        with sync_playwright() as pw:
+            browser, page = xl.open_ccs_session(pw, ctx.user_acc, ctx.user_pwd, ctx.log, ctx.stop_event)
+            try:
+                frame = page.frame_locator('iframe[name="pnlcontent"]')
+                # B: đọc lại trước – ai đã có người đặt % (khác 0) thì giữ nguyên, chỉ trả cho ai còn 0%
+                cur = enable_receiving(page, frame, list(todo), ctx.log, ctx.stop_event, ctx.pause_event, percent=None)
+                manual = [a for a, v in cur.items() if v and v != "0"]
+                if manual:
+                    ctx.log("   • Không trả (đã có người đặt % tay, giữ nguyên): "
+                            + ", ".join(f"{a} {cur[a]}%" for a in manual))
+                todo = {a: v for a, v in todo.items() if cur.get(a) == "0"}
+                for pct in dict.fromkeys(todo.values()):
+                    done.update(enable_receiving(page, frame, [a for a, v in todo.items() if v == pct], ctx.log,
+                                                 ctx.stop_event, ctx.pause_event, percent=pct))
+            finally:
+                browser.close()
+    skipped = {a.lower() for a in dropped + manual}
+    ok = {a.lower() for a, good in done.items() if good}
+    state = load_state(ctx.group_id)
+    gone = ok | skipped         # đã trả / bỏ qua có lý do -> xoá khỏi sổ; còn lại = lỗi, lượt sau thử lại
+    left = {a: v for a, v in ((state.get("w59_weekday") or {}).get("accs") or {}).items() if a.lower() not in gone}
+    if left:
+        state["w59_weekday"]["accs"] = left
+    else:
+        state.pop("w59_weekday", None)
+    keep_tool = ok | {a.lower() for a in manual}     # dropped vẫn để Báo cáo ngắt + chia hồ sơ nếu tool đã mở cuối tuần
+    w = state.get("w59_opened")
+    if w:
+        w["accs"] = [a for a in w.get("accs") or [] if a.lower() not in keep_tool]
+        w["days"] = {a: d for a, d in (w.get("days") or {}).items() if a.lower() not in keep_tool}
+        if not w["accs"]:
+            state.pop("w59_opened", None)
+    save_state(ctx.group_id, state)
+    ctx.log(f"[Work 59] ⇒ Đã trả lại: {', '.join(a for a in accs if a.lower() in ok) or 'không ai'}"
+            + (f" · [!] chưa trả được: {', '.join(left)}" if left else ""))
+    return [f"Chưa trả lại được mức nhận việc Work 59 ngày thường của {a} ({v}%) – kiểm tra tay." for a, v in left.items()]
+
+
+def w59_receivers_now(ctx, now=None):
+    """Báo cáo đầu ngày rơi vào T7/CN/lễ đã chốt lịch + mục Work 59 Chạy thật: người đang được nhận Work 59 theo lịch lúc
+    này -> chia hồ sơ cho họ thay 'Acc ca ngày' (acc ca ngày có thể nghỉ hôm nay, đã bị ngắt). Không áp dụng -> None"""
+    import duty_auto
+
+    now = now or datetime.datetime.now()
+    day = now.date()
+    roster = _day_roster(ctx, day)
+    if not roster:
+        return None
+    cfg, cells, work = roster
+    hol = duty_auto.roster_kind(cfg, cells, day) == "hol"
+    duty_cfg = _group_cfg(ctx.group_id)
+    if (day.weekday() < 5 and not hol) or step_mode(duty_cfg, "hol_w59" if hol else "w59") != "real":
+        return None
+    plans = duty_auto.session_plan(cfg, cells, work, day, _staff(ctx))
+    return _w59_open_after(plans, upto=now.strftime("%H:%M"), before=int(duty_cfg.get("duty_minutes_before") or 30))
 
 
 def _ccs_roster(ctx, day):
@@ -983,9 +2041,12 @@ def _extended(ctx, p, steps, day, label=None) -> tuple:
         _compare_finalized(ctx, day, x["label"], x["p1"])
         add += duty_auto.smls_of(x["p1"] + x["p2"], staff)
         missing = [a for a in x["p1"] + x["p2"] if not duty_auto.smls_of([a], staff)]
-        # acc chưa có trong Nhân sự / chưa có SML = Phòng 2 / công ty khác -> bỏ qua, chỉ ghi log (anh HuyLV 27/10)
+        # có trong Nhân sự nhưng chưa điền SML -> không thêm được vào hàng đợi: báo LỖI (🔔 + Vala) để điền SML rồi chạy lại
+        # mốc; acc không có trong Nhân sự = Phòng 2 / công ty khác -> bỏ qua, chỉ ghi log (anh HuyLV 27/10)
         if missing:
-            ctx.log(f"      • Bỏ qua (chưa có SML trong Nhân sự): {', '.join(missing)}")
+            problems.append(f"{x['label']}: {', '.join(missing)} có trong Nhân sự nhưng CHƯA CÓ SML → không thêm được vào "
+                            "hàng đợi. Vào Nhân sự điền SML rồi bấm ↻ Chạy lại mốc ca kéo dài (tab 📅 Hôm nay).")
+            ctx.log(f"      [!] {problems[-1]}")
         if x.get("unknown"):
             ctx.log(f"      • Bỏ qua (không có trong Nhân sự – Phòng 2 / công ty khác): {', '.join(x['unknown'])}")
     end = max(x["end"] for x in shifts)
@@ -1001,8 +2062,16 @@ def _extended(ctx, p, steps, day, label=None) -> tuple:
         for q in p["queues"]:
             current = s.read_queue(q)
             s.write_queue(q, duty_auto.queue_target(current, add, [], set(), "add"))
+        add_p1 = [sml for sml in add if sml in p["p1_smls"]]
+        for x in p.get("p2_queues") or []:
+            if not x["add"] or not add_p1:
+                continue
+            current = s.read_queue(x["q"])
+            target = _p2_target(current, add_p1, [], p["p1_smls"], "add", True)
+            if target != current:
+                s.write_queue(x["q"], target)
         if p["timegroup"]:
-            s.write_timegroup(p["timegroup"], {row_id: {"hour_finish": hh, "minute_finish": mm}})
+            s.write_timegroup(p["timegroup"], {row_id: {"hour_finish": hh, "minute_finish": mm}}, p["normal_rows"])
         _remember(ctx, s, p, day, f"ca kéo dài tới {end}" + (" – chạy thử, chưa đổi" if dry else ""))
     _for_each_server(ctx, p, real, real, work_x)
     if not dry:
@@ -1018,9 +2087,17 @@ def _extended(ctx, p, steps, day, label=None) -> tuple:
             ctx.log("   • Ca tối không có ai Phòng 1 – không cần mở.")
         else:
             problems += _extended_w59(ctx, w59, _real(steps, "ext59"))
+    if not dry:
+        bad = _failed_accs(w59, [x for x in problems if "Work 59" in x])      # mở 59 không được -> không ghi là đã mở
+        ok59 = {a.lower() for a in w59 if _real(steps, "ext59") and a.lower() not in bad}
+        _ledger_add(ctx.group_id, day, ran=[f"ext:{x['label']}" for x in shifts],
+                    items=[{"acc": a, "src": "ccs", "row": x["label"], "end": x["end"],
+                            "smls": duty_auto.smls_of([a], staff), "w59": a.lower() in ok59}
+                           for x in shifts for a in x["p1"] + x["p2"]])
     ctx.log("===== KẾT QUẢ" + (" (CHẠY THỬ – chưa lưu gì)" if dry else "") + " =====")
+    with_sml = [a for x in shifts for a in x["p1"] + x["p2"] if duty_auto.smls_of([a], staff)]
     ctx.log(f"   • Giờ tổng đài {'sẽ ' if dry else ''}tới {end}; hàng đợi {'sẽ ' if dry else ''}thêm "
-            f"{_who([a for x in shifts for a in x['p1'] + x['p2']], staff)}")
+            + (_who(with_sml, staff) if with_sml else "KHÔNG AI (người trực chưa có SML – xem lỗi ở trên)"))
     if w59:
         ctx.log(f"   • Work 59: {'sẽ ' if not _real(steps, 'ext59') else ''}mở nhận việc cho {', '.join(w59)}")
     ctx.log("   • Sáng mai lượt hẹn giờ buổi sáng trả giờ tổng đài + hàng đợi về bình thường"
@@ -1057,7 +2134,7 @@ def _holiday_hours(ctx, p, steps, day) -> tuple:
 
     def work(s):
         s.write_timegroup(p["timegroup"], {row_id: {"hour_start": hs, "minute_start": ms,
-                                                    "hour_finish": hf, "minute_finish": mf}})
+                                                    "hour_finish": hf, "minute_finish": mf}}, p["normal_rows"])
         _remember(ctx, s, p, day, f"giờ ngày lễ {start}–{finish}" + (" – chạy thử, chưa đổi" if dry else ""))
     _for_each_server(ctx, p, False, real, work)
     if not dry:
@@ -1104,6 +2181,64 @@ def _extended_w59(ctx, accs, real, step_label="mục 4a", who="người trực c
         return [msg]
 
 
+# Sổ 'tool đã làm' trong ngày (anh HuyLV 03/11): mỗi mốc chạy THẬT ghi đã thêm SML / mở Work 59 cho ai, theo dòng lịch nào
+# (Ca 4, ca kéo dài: dòng lịch CCS · Thứ 7 / CN / lễ: lịch đã chốt cả ngày) -> Rà soát gỡ lại khi người đó bị bỏ khỏi lịch,
+# và bù (thêm SML, mở 59) cho người mới vào ca mà mốc đã chạy rồi
+def _ledger(state, day) -> dict:
+    led = state.get("tool_done")
+    return led if (led or {}).get("day") == day.isoformat() else {"day": day.isoformat(), "items": {}, "ran": []}
+
+
+def _ledger_add(group_id, day, ran=(), items=(), cut=()):
+    """ran: mã mốc đã chạy thật (ext:<ca>, ca:<ca>, ca4w59, ss:<buổi>) · items: [{acc, src 'ccs'|'fin', row, end, smls, w59}]
+    · cut: acc vừa ngắt Work 59 (đánh dấu mọi dòng của acc đó)"""
+    state = load_state(group_id)
+    led = _ledger(state, day)
+    led["ran"] = list(dict.fromkeys(led["ran"] + list(ran)))
+    for it in items:
+        key = f"{it['src']}:{it['row']}:{it['acc'].lower()}"
+        old = led["items"].get(key) or {}
+        new = {**old, "acc": it["acc"], "src": it["src"], "row": it["row"], "end": max(old.get("end", ""), it.get("end", "")),
+               "smls": list(dict.fromkeys((old.get("smls") or []) + [str(x) for x in it.get("smls") or []]))}
+        if it.get("w59"):
+            new["w59"], new["cut"] = True, False
+        led["items"][key] = new
+    cut = {a.lower() for a in cut}
+    for it in led["items"].values():
+        if it["acc"].lower() in cut and it.get("w59"):
+            it["cut"] = True
+    state["tool_done"] = led
+    save_state(group_id, state)
+
+
+def _failed_accs(accs, problems) -> set:
+    """acc có tên trong các dòng lỗi (mở / ngắt Work 59 không được)"""
+    return {a.lower() for a in accs if any(re.search(rf"\b{re.escape(a)}\b", x) for x in problems)}
+
+
+def _w59_review(ctx, day, cut, opens) -> tuple:
+    """Rà soát: 1 lần đăng nhập CCS – ngắt Work 59 (0%) người bị bỏ khỏi lịch, mở (100%) người mới vào ca mà mốc đã chạy.
+    Ghi sổ. Hồ sơ người bị ngắt đang giữ vẫn để Báo cáo đầu ngày chia -> (đã ngắt, đã mở, vấn đề)"""
+    import task_xep_lich as xl
+    from playwright.sync_api import sync_playwright
+
+    probs_cut, probs_open = [], []
+    with sync_playwright() as pw:
+        browser, page = xl.open_ccs_session(pw, ctx.user_acc, ctx.user_pwd, ctx.log, ctx.stop_event)
+        try:
+            if cut:
+                probs_cut = _close_w59(ctx, page, cut, True, "rà soát")
+            if opens:
+                probs_open = _open_w59(ctx, page, [x["acc"] for x in opens], True, "rà soát")
+        finally:
+            browser.close()
+    bad_cut, bad_open = _failed_accs(cut, probs_cut), _failed_accs([x["acc"] for x in opens], probs_open)
+    done_cut = [a for a in cut if a.lower() not in bad_cut]
+    done_open = [x for x in opens if x["acc"].lower() not in bad_open]
+    _ledger_add(ctx.group_id, day, items=[{**x, "smls": [], "w59": True} for x in done_open], cut=done_cut)
+    return done_cut, [x["acc"] for x in done_open], probs_cut + probs_open
+
+
 def _ca4w59_time(ctx) -> str:
     return str(ctx.cfg.get("duty_ca4w59_time") or "16:45").strip() or "16:45"
 
@@ -1138,6 +2273,8 @@ def _ca4_w59(ctx, steps, day, label=None) -> tuple:
     labels = {label} if label else _ca4_labels()
     ctx.log(f"Bước 1/2 – Đọc lịch trực CCS hôm nay ({', '.join(sorted(labels))}):")
     rows = [r for r in _ccs_roster(ctx, day) if r["label"] in labels and r.get("accs")]
+    if real:
+        _ledger_add(ctx.group_id, day, ran=["ca4w59"])
     if not rows:
         ctx.log("   • Lịch CCS không có ai trong Ca 4 – không mở cho ai.")
         return f"{day:%d/%m} {at}: lịch CCS không có ai trực Ca 4 – không mở Work 59.", []
@@ -1151,11 +2288,19 @@ def _ca4_w59(ctx, steps, day, label=None) -> tuple:
         return f"{day:%d/%m} {at}: Ca 4 không có ai thuộc Phòng 1 – không mở Work 59.", []
     ctx.log("Bước 2/2 – Mở nhận việc Work 59 trên CCS:")
     problems = _extended_w59(ctx, accs, real, "mục 4b", "người trực Ca 4")
+    if real:
+        bad = _failed_accs(accs, problems)
+        row_of = {a.lower(): r for r in rows for a in r["accs"]}
+        _ledger_add(ctx.group_id, day, items=[
+            {"acc": a, "src": "ccs", "row": row_of[a.lower()]["label"], "smls": [], "w59": True,
+             "end": duty_auto._hm(duty_auto._minutes(row_of[a.lower()]["end"]))} for a in accs if a.lower() not in bad])
     verb = "đã mở" if real and not problems else "sẽ mở (chạy thử)" if not real else "mở (có lỗi, xem log)"
     return f"{day:%d/%m} {at}: {verb} Work 59 cho người trực Ca 4: {', '.join(accs)}.", problems
 
 
-def _plan(ctx, p, steps, day) -> tuple:
+def _plan(ctx, p, steps, day, replan=False) -> tuple:
+    """replan: lập lại sau khi rà soát đồng bộ lịch đổi lịch hôm nay – KHÔNG trả lại lần nữa, mốc đã tới giờ giữ nguyên,
+    chỉ thay / thêm mốc chưa tới giờ (mốc ca kéo dài mới đang trong ca vẫn thêm để chạy bù)"""
     import duty_auto
 
     problems, lines = [], []
@@ -1163,17 +2308,37 @@ def _plan(ctx, p, steps, day) -> tuple:
     pending = state.get("pending_restore")
     wd = duty_auto.WEEKDAY_NAMES[day.weekday()]
     dry = not any(v == "real" for v in steps.values())
-    _title(ctx, f"LẬP KẾ HOẠCH – {wd} {day:%d/%m/%Y}", steps)
+    _title(ctx, f"{'LẬP LẠI' if replan else 'LẬP'} KẾ HOẠCH – {wd} {day:%d/%m/%Y}", steps)
+    force = not replan and _force_restore(ctx)
     ctx.log("Bước 1/3 – Hôm trước tool có đổi gì cần trả lại không:")
-    if not pending:
+    tool_did = pending or state.get("tool_changes")       # sổ ghi có cả lần rà soát tự sửa (không đánh dấu pending)
+    if replan:
+        ctx.log("   • Lập lại giữa ngày sau khi đồng bộ lịch – không trả lại (đã làm lúc sáng).")
+        pending = tool_did = None
+    elif not tool_did and not force:
         ctx.log("   • Không có gì cần trả lại.")
     elif not _on(steps, "restore"):
-        ctx.log("   • Có thay đổi chờ trả lại nhưng mục 5 'trả lại buổi sáng' đang Tắt ở tab Cấu hình.")
-    if pending and _on(steps, "restore"):
+        ctx.log("   [!] Có việc trả lại (" + ("tool hôm trước có đổi" if tool_did else "ô 'trả lại cả phần sửa tay' Bật")
+                + ") nhưng mục 5 'trả lại buổi sáng' đang Tắt ở tab Cấu hình → không trả lại.")
+    elif force:
+        ctx.log("   ⚠ Ô 'Trả lại cả phần sửa tay' đang BẬT → đưa hàng đợi + giờ tổng đài về MẶC ĐỊNH, kể cả chỗ người sửa tay."
+                + ("" if tool_did else " (Hôm trước tool không đổi gì.)") + " Chi tiết từng hàng đợi: ➕ thêm / ➖ gỡ bên dưới.")
+    else:
+        ctx.log("   ⚠ Ô 'Trả lại cả phần sửa tay' đang TẮT → chỉ trả đúng SML / giờ tool đã đổi, phần người sửa tay giữ nguyên.")
+    if (tool_did or force) and _on(steps, "restore"):
         try:
-            lines.append(_restore(ctx, p, steps, f"(hôm trước tool đã đổi: {'; '.join(pending.get('what', []))})"))
+            why = ([f"hôm trước tool đã đổi: {'; '.join(pending.get('what', []))}"] if pending else
+                   ["rà soát tool đã tự sửa"] if tool_did else [])
+            why += ["ô 'Trả lại cả phần sửa tay' Bật"] if force else []
+            lines.append(_restore(ctx, p, steps, f"({' + '.join(why)})", only_tool=not force))
         except Exception as exc:
             problems.append(f"Chưa trả lại được cấu hình bình thường: {str(exc).splitlines()[0][:200]}")
+            ctx.log(f"[!] {problems[-1]}")
+    if not replan:
+        try:
+            problems += restore_weekday_w59(ctx, day)
+        except Exception as exc:
+            problems.append(f"Chưa trả lại được Work 59 ngày thường: {str(exc).splitlines()[0][:200]}")
             ctx.log(f"[!] {problems[-1]}")
     before = int(ctx.cfg.get("duty_minutes_before") or 30)
     events, details = [], {}      # details: id mốc -> hàm(baseline) trả các dòng thao tác cụ thể
@@ -1269,6 +2434,10 @@ def _plan(ctx, p, steps, day) -> tuple:
             if sess["start"]:
                 details[f"ss:{key}"] = lambda base, key=key, sess=sess: _session_actions(
                     ctx, _day_pbx(ctx, p, day, hol), sess, key, base, _staff(ctx))
+        if sessions and _on(_hol_steps(steps) if hol else steps, "w59") and state.get("w59_reset_day") != day.isoformat():
+            ctx.log("   • Work 59 – mốc đầu tiên trong ngày: đọc % nhận việc thật của acc Phòng 1 (ô Work 59 – tất cả acc + Acc "
+                    "ca ngày); ai đang nhận mà lịch đã chốt không cho nhận → ngắt 0% (kể cả acc ca ngày). Mức % ngày thường "
+                    "được ghi lại → sáng ngày làm việc kế tiếp trả lại (acc trực đêm / acc tool tự mở: không trả).")
         events += _session_events(sessions, day, before)
     state = load_state(ctx.group_id)
     state.setdefault("plan", {})
@@ -1281,18 +2450,34 @@ def _plan(ctx, p, steps, day) -> tuple:
     rasoat = ""
     if checks:
         rasoat = (f"Rà soát tổng đài mỗi {every} phút từ {checks[0]['time']} tới {checks[-1]['time']} "
-                  f"({len(checks)} lượt, chỉ đọc, ghi log + gửi Vala kết quả theo ô 'Rà soát tổng đài: gửi Vala').")
+                  f"({len(checks)} lượt: đồng bộ lịch theo mục 7, tổng đài "
+                  f"{'tự sửa' if str(ctx.cfg.get('duty_check_autofix') or '').startswith('Bật') else 'chỉ báo'} khi lệch lịch, "
+                  f"gửi Vala theo ô 'Rà soát tổng đài: gửi Vala').")
     elif events and every <= 0:
         rasoat = "Rà soát định kỳ đang TẮT (tab Cấu hình → 'Rà soát lại mỗi ... phút' = 0)."
+    if replan:
+        hm = datetime.datetime.now().strftime("%H:%M")
+        old = (state["plan"].get(day.isoformat()) or {}).get("events") or []
+        old_ids = {e["id"] for e in old}
+        late = [e for e in events if e["time"] <= hm and e["id"].startswith("ext:") and e["id"] not in old_ids
+                and hm <= (e.get("end") or "23:59")]       # ca tối mới thêm khi đã vào ca -> chạy bù ngay
+        keep = [e for e in old if e["time"] <= hm]
+        events = [e for e in events if e["time"] > hm] + late
+        checks = [e for e in checks if e["time"] > hm]
     events = sorted(events + checks + keep, key=lambda e: e["time"])
     state["plan"][day.isoformat()] = {"made_at": datetime.datetime.now().strftime("%H:%M %d/%m"), "events": events,
                                       "dry_run": dry, "modes": steps}
     save_state(ctx.group_id, state)
-    baseline = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in p["queues"]}
+    baseline = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in _all_queues(p)}
     main = [e for e in events if e["id"].split(":")[0] in ("ss", "ext", "ca", "ca59", "hol")]
+    live = _live_vs_normal(ctx, p, baseline) if main and baseline and not replan else None
+    if live:
+        baseline = {q: list(v) for q, v in live[1].items()}
     ctx.log("===== VIỆC SẼ LÀM TRONG NGÀY =====")
     if main:
-        ctx.log("(Tính trước từ danh sách hàng đợi ngày thường đã lưu. Tới giờ, tool đọc lại tổng đài thật và ghi đúng "
+        ctx.log((f"(Tính trước từ hàng đợi đang có trên {live[0]} lúc lập kế hoạch" if live else
+                 "(Tính trước từ danh sách hàng đợi ngày thường đã lưu")
+                + ". Tới giờ, tool đọc lại tổng đài thật và ghi đúng "
                 "thay đổi thực tế trong log của lượt đó.)")
     for ev in main:
         ctx.log(f"⏰ {ev['time']} – {ev['label']}:")
@@ -1329,12 +2514,17 @@ def _build_checks(every, p, day, events) -> list:
     """Lượt rà soát mỗi 'every' phút từ sau mốc việc đầu tiên tới giờ đóng tổng đài (bỏ giờ trùng mốc việc)"""
     import duty_auto
 
+    import pbx
+
     work = sorted((e for e in events if e["id"].split(":")[0] in ("ss", "ext", "ca", "ca59", "hol")), key=lambda e: e["time"])
-    if every <= 0 or not work:
+    if every <= 0:
         return []
+    # ngày không có mốc việc vẫn rà soát (đồng bộ lịch đã chốt ↔ CCS, anh HuyLV 03/11): từ giờ mở tổng đài
+    opens = [pbx.row_time(r, "start") for r in (p["normal_rows"] or {}).values() if pbx.row_covers(r, day.weekday())]
+    first = work[0]["time"] if work else (min(opens, key=duty_auto._minutes) if opens else "07:30")
     end = _close_time(p, day, events)
     taken = {e["time"] for e in events}
-    out, t = [], duty_auto._minutes(work[0]["time"]) + every
+    out, t = [], duty_auto._minutes(first) + every
     while t <= duty_auto._minutes(end):
         hm = duty_auto._hm(t)
         if hm not in taken:
@@ -1418,7 +2608,8 @@ def _shift_targets(p, accs, staff) -> tuple:
     """Người trong ca -> ({SML: [hàng đợi phải có]}, [dòng ghi chú]). Hàng đợi phải có = hàng đợi người đó có trong danh sách
     nghe ngày thường; không có trong danh sách: Phòng 1 -> cả 6801 + 6803, phòng khác -> bỏ qua"""
     people = {str(x.get("acc", "")).lower(): x for x in staff}
-    normal = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in p["queues"]}
+    p2_add = [x["q"] for x in p.get("p2_queues") or [] if x["add"] and x["q"] not in p["queues"]]
+    normal = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in p["queues"] + p2_add}
     targets, notes = {}, []
     for acc in accs:
         person = people.get(acc.lower())
@@ -1427,6 +2618,9 @@ def _shift_targets(p, accs, staff) -> tuple:
             notes.append(f"{acc}: không có trong Nhân sự / chưa có SML – bỏ qua")
             continue
         qs = [q for q in p["queues"] if sml in normal[q]]
+        if qs or person.get("dept", "p1") == "p1":
+            # hàng đợi Phòng 2: chỉ người Phòng 1 có trong danh sách ngày thường của 6901
+            qs += [q for q in p2_add if sml in normal[q] and sml in p.get("p1_smls", ())]
         if not qs and person.get("dept", "p1") == "p1":
             qs = list(p["queues"])
             notes.append(f"{acc} ({sml}): không có trong danh sách nghe ngày thường – Phòng 1 nên kiểm tra cả "
@@ -1444,9 +2638,11 @@ def _shift_actions(p, row, baseline, staff) -> list:
     names = _sml_names(staff)
     targets, notes = _shift_targets(p, row["accs"], staff)
     out = []
-    for q in p["queues"]:
+    for q in _all_queues(p):
         cur = [str(x) for x in baseline.get(q) or []]
         miss = [s for s, qs in targets.items() if q in qs and s not in cur]
+        if q not in p["queues"] and not miss:
+            continue
         out.append(f"Hàng đợi {q}: theo danh sách ngày thường " +
                    (f"thiếu {pbx.fmt_smls(miss, names)} → sẽ thêm" if miss else "đã đủ – tới giờ đọc tổng đài thật, thiếu ai thì thêm"))
     return out + notes
@@ -1496,7 +2692,9 @@ def _shift(ctx, p, steps, day, label=None) -> tuple:
     ctx.log(f"Bước 2/2 – Hàng đợi {' + '.join(p['queues'])} trên {len(p['servers'])} server: thiếu ai thì thêm (không gỡ ai):")
 
     def work(s):
-        for q in p["queues"]:
+        for q in _all_queues(p):
+            if q not in p["queues"] and not any(q in qs for qs in targets.values()):
+                continue
             current = s.read_queue(q)
             miss = [sml for sml, qs in targets.items() if q in qs and sml not in current]
             if not miss:
@@ -1506,7 +2704,12 @@ def _shift(ctx, p, steps, day, label=None) -> tuple:
             s.write_queue(q, current + miss)
         _remember(ctx, s, p, day, "kiểm tra Ca 4" + (" – chạy thử, chưa đổi" if dry else ""))
     _for_each_server(ctx, p, not dry, False, work)
-    normal = {str(x) for q in p["queues"] for x in p["normal_queues"].get(q) or []}
+    normal = {str(x) for q in _all_queues(p) for x in p["normal_queues"].get(q) or []}
+    if not dry:
+        _ledger_add(ctx.group_id, day, ran=[f"ca:{r['label']}" for r in rows],
+                    items=[{"acc": a, "src": "ccs", "row": r["label"], "end": duty_auto._hm(duty_auto._minutes(r["end"])),
+                            "smls": [x for x in duty_auto.smls_of([a], staff) if x in targets]}
+                           for r in rows for a in r["accs"]])
     if added and not dry:
         _schedule_verify(ctx, day, "kiểm tra Ca 4")
         if added - normal:
@@ -1599,7 +2802,7 @@ def _preview(ctx, p, day) -> tuple:
             wd = duty_auto.WEEKDAY_NAMES[d.weekday()]
             ctx.log(f"--- {wd} {d:%d/%m} ---")
             text.append(f"\n{wd} {d:%d/%m}:")
-            baseline = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in p["queues"]}
+            baseline = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in _all_queues(p)}
             items = []
             roster = _day_roster(ctx, d)
             if roster:
@@ -1647,26 +2850,106 @@ def _preview(ctx, p, day) -> tuple:
     return f"Báo trước kế hoạch Thứ 7 {sat:%d/%m} + CN" + (" – đã gửi Vala" if ctx.params.get("send_vala", True) else ""), problems
 
 
+def _live_vs_normal(ctx, p, baseline):
+    """Lập kế hoạch: đọc tổng đài thật (chỉ đọc, MỌI server — 2 server có thể bị sửa tay khác nhau) so với danh sách bình thường đã lưu — phần tính trước bên dưới
+    tính từ hàng đợi thật (server đầu đọc được) thay cho danh sách đã lưu. Hàng đợi Phòng 2: chỉ so / tính phần SML Phòng 1.
+    Trả về (tên server, {hàng đợi: [SML]}) hoặc None khi không đọc được server nào."""
+    import pbx
+    from playwright.sync_api import sync_playwright
+
+    names = _sml_names(_staff(ctx))
+    try:
+        _check_pbx(p)
+    except Exception as exc:
+        ctx.log(f"[!] Không đọc được tổng đài để so với danh sách bình thường: {str(exc).splitlines()[0][:150]}")
+        return None
+    any_diff, first = False, None
+    for base in p["servers"]:
+        server = base.split("//")[-1]
+        try:
+            with sync_playwright() as pw:
+                browser, page = pbx.open_browser(pw)
+                try:
+                    s = pbx.PbxSession(page, base, p["user"], p["password"], ctx.log, dry_run=True)
+                    s.login()
+                    live = _read_server(s, p)["queues"]
+                finally:
+                    browser.close()
+        except Exception as exc:
+            ctx.log(f"[!] Không đọc được {server} để so với danh sách bình thường: {str(exc).splitlines()[0][:150]}")
+            continue
+        first = first or (server, live)
+        diff = []
+        for q, now in live.items():
+            before = [x for x in baseline.get(q) or [] if q in p["queues"] or x in p["p1_smls"]]
+            added, removed = [x for x in now if x not in before], [x for x in before if x not in now]
+            if added or removed:
+                diff.append(f"Hàng đợi {_q_label(p, q)}: " + " · ".join(
+                    ([f"đang có thêm {pbx.fmt_smls(added, names)}"] if added else [])
+                    + ([f"đang thiếu {pbx.fmt_smls(removed, names)}"] if removed else [])))
+        if not diff:
+            ctx.log(f"Tổng đài hiện tại {server}: hàng đợi khớp danh sách bình thường đã lưu.")
+            continue
+        any_diff = True
+        ctx.log(f"[!] Tổng đài hiện tại {server} KHÁC danh sách bình thường đã lưu (có người sửa tay / mốc trước đã chạy):")
+        for line in diff:
+            ctx.log(f"   ⚠ {line}")
+    if any_diff and not _force_restore(ctx):
+        ctx.log("   ⚠ Ô 'Trả lại cả phần sửa tay' đang TẮT → giữ nguyên phần sửa tay ở trên, không ép về mặc định.")
+    if any_diff:
+        ctx.log("   → Phần tính trước bên dưới tính từ hàng đợi đang có này; tới giờ mỗi mốc tool đọc lại từng server rồi mới "
+                "thêm / gỡ (người Nghe đang thiếu sẽ được thêm lại).")
+    return first
+
+
 def _snapshot(ctx, p) -> str:
     _check_pbx(p)
     import pbx
     from playwright.sync_api import sync_playwright
 
-    with sync_playwright() as pw:
-        browser, page = pbx.open_browser(pw)
-        try:
-            s = pbx.PbxSession(page, p["servers"][0], p["user"], p["password"], ctx.log, dry_run=True)
-            s.login()
-            queues = {q: s.read_queue(q) for q in p["queues"]}
-            rows = s.read_timegroup(p["timegroup"]) if p["timegroup"] else {}
-        finally:
-            browser.close()
+    # đọc MỌI server (2 server có thể bị sửa tay khác nhau); danh sách bình thường lấy theo server đầu, server sau lệch -> cảnh báo
     names = _sml_names(_staff(ctx))
-    ctx.log(f"===== CẤU HÌNH HIỆN TẠI CỦA {p['servers'][0].split('//')[-1]} (chỉ đọc) =====")
-    for q, smls in queues.items():
-        ctx.log(f"   • Hàng đợi {q} ({len(smls)} người): {pbx.fmt_smls(smls, names)}")
-    for rid, row in rows.items():
-        ctx.log(f"   • Giờ tổng đài {pbx.row_days(row)}: {pbx.row_time(row, 'start')}–{pbx.row_time(row, 'finish')}")
+    reads = {}
+    with sync_playwright() as pw:
+        for base in p["servers"]:
+            browser, page = pbx.open_browser(pw)
+            try:
+                s = pbx.PbxSession(page, base, p["user"], p["password"], ctx.log, dry_run=True)
+                s.login()
+                reads[base] = ({q: s.read_queue(q) for q in _all_queues(p)},
+                               s.read_timegroup(p["timegroup"]) if p["timegroup"] else {})
+            except Exception as exc:
+                if base == p["servers"][0]:
+                    raise
+                ctx.log(f"[!] Không đọc được {base.split('//')[-1]}: {str(exc).splitlines()[0][:150]}")
+            finally:
+                browser.close()
+    for base, (qs, rs) in reads.items():
+        ctx.log(f"===== CẤU HÌNH HIỆN TẠI CỦA {base.split('//')[-1]} (chỉ đọc) =====")
+        for q, smls in qs.items():
+            ctx.log(f"   • Hàng đợi {q} ({len(smls)} người): {pbx.fmt_smls(smls, names)}")
+        for rid, row in rs.items():
+            ctx.log(f"   • Giờ tổng đài {pbx.row_days(row)}: {pbx.row_time(row, 'start')}–{pbx.row_time(row, 'finish')}")
+    queues, rows = reads[p["servers"][0]]
+    first = p["servers"][0].split("//")[-1]
+    for base, (qs, rs) in list(reads.items())[1:]:
+        diff = _diff_server({"queues": queues, "rows": rows}, {"queues": qs, "rows": rs}, names)
+        if diff:
+            ctx.log(f"[!] {base.split('//')[-1]} KHÁC {first} – danh sách bình thường lấy theo {first}; kiểm tra lại server kia:")
+            for line in diff:
+                ctx.log(f"   • {line}")
+        else:
+            ctx.log(f"✔ {base.split('//')[-1]} giống {first}.")
+    # lấy đúng lúc tool đang nới giờ / thêm SML chưa trả lại -> kết quả KHÔNG phải cấu hình bình thường (log 431: T2–T6 tới 23:59)
+    pend = load_state(ctx.group_id).get("pending_restore")
+    if pend:
+        ctx.log(f"[!] CẢNH BÁO: tool đang có thay đổi chưa trả lại ({pend if isinstance(pend, str) else 'ca kéo dài / buổi cuối tuần'})"
+                " – giờ tổng đài / hàng đợi vừa lấy có thể ĐANG NỚI, không phải bình thường. Chỉ 'Dùng kết quả vừa lấy' sau khi đã trả về.")
+    late = [r for r in rows.values() if pbx.row_time(r, "finish") > "21:00"]
+    if late:
+        ctx.log("[!] Lưu ý: dòng giờ kết thúc sau 21:00 – " + "; ".join(
+            f"{pbx.row_days(r)} {pbx.row_time(r, 'start')}–{pbx.row_time(r, 'finish')}" for r in late)
+            + ". Nếu đây là giờ đang nới cho ca tối, đừng dùng làm giờ bình thường.")
     folder = state_dir(ctx.group_id)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / SNAPSHOT_FILE).write_text(json.dumps({
@@ -1691,7 +2974,7 @@ def _run(ctx):
     if action not in ("snapshot", "check", "verify"):
         if not any(v == "real" for v in steps.values()):
             ctx.log("[i] CHẠY THỬ: tool chỉ đọc rồi ghi ra những gì SẼ làm, không lưu gì lên tổng đài / CCS. "
-                    "Muốn chạy thật: tab Cấu hình → nhóm 'Việc tool làm' → chọn 'Chạy thật' cho từng mục → Lưu.")
+                    "Muốn chạy thật: tab Cấu hình → chọn 'Chạy thật' cho từng mục → Lưu.")
         else:
             ctx.log(f"[i] {_mode_text(steps)}. Mục 'Chạy thật' sẽ lưu lên tổng đài / CCS.")
         if any(_real(steps, k) for k in ("ss", "ext", "ca4", "hol_ss", "hol_hours")) and not _real(steps, "restore"):
@@ -1750,6 +3033,7 @@ TASK = TaskSpec(
     services=("ccs", "pbx", "vala"),
     supports_pause=True,
     supports_screenshot=True,
+    persist_keys=("roster_done_sync",),
     params=(
         Param("action", "Thao tác", "select", ACTIONS["plan"],
               "Bật ⏰ Hẹn giờ thì KHÔNG cần chọn – tool tự làm. Chạy tay để xem trước / làm bù: "
@@ -1778,104 +3062,135 @@ TASK = TaskSpec(
     description="Theo lịch đã chốt / lịch trực CCS: cấu hình SML nghe 6801 + 6803 trên 2 server tổng đài trước giờ ca, "
                 "thêm ca chiều CCS, mở Work 59, nới giờ tổng đài cho ca kéo dài; sáng hôm sau trả lại như cũ.",
     config_schema=(
+        # ⚙ Chung
         ConfigField("duty_minutes_before", "Chạy trước giờ bắt đầu ca (phút)", "number", 30,
-                    "Vd 30: ca Chiều 13:00 -> 12:30 cấu hình; ca kéo dài 21:00 -> 20:30.", category="Chung"),
-        ConfigField("duty_recheck_minutes", "Rà soát lại tổng đài mỗi ... phút (0 = tắt)", "number", 30,
-                    "Ngày tool có tự cấu hình (Thứ 7 / CN / ngày lễ, ca kéo dài, Ca 4 Thứ 2-6): từ mốc đầu tiên + N phút, cứ N "
-                    "phút đọc lại hàng đợi + giờ tổng đài trên 2 server tới giờ đóng tổng đài (hoặc hết ca kéo dài), so với lần "
-                    "đọc trước – có người sửa tay SML / giờ thì GHI LOG thay đổi + gửi Vala (ô 'Rà soát tổng đài: gửi Vala' nhóm Gửi Vala; không sửa lại). Vd 60: mốc đầu "
-                    "07:20 -> rà soát 08:20, 09:20... Xem ở tab 📅 Hôm nay & sắp tới.", category="Chung"),
+                    "Mốc cấu hình = giờ bắt đầu ca trừ N phút.\n"
+                    "Vd 30: ca Chiều 13:00 -> 12:30 cấu hình; ca kéo dài 21:00 -> 20:30.", category=CAT_GEN),
         ConfigField("duty_preview_time", "Báo trước kế hoạch Thứ 7 / CN lúc", "time", "16:00",
+                    "Thứ 5: nhắc chốt lịch · Thứ 6: gửi Vala kế hoạch Thứ 7 + CN. Xóa trống = tắt.\n"
                     "Thứ 5 giờ này: lịch Thứ 7 / CN chưa ✔ Chốt thì nhắc (🔔 + Vala). Thứ 6 giờ này: gửi Vala kế hoạch Thứ 7 + CN "
-                    "(ai được thêm / gỡ, ca kéo dài). Xóa trống = tắt.", category="Chung"),
-        ConfigField("duty_step_ss", "1. Hàng đợi buổi Sáng / Ca 4 / Chiều – CHỈ Thứ 7, Chủ nhật", "select", STEP_OPTIONS[1],
-                    "Áp dụng: Thứ 7, CN đã ✔ Chốt lịch ở Xếp lịch, mỗi mốc trước giờ ca N phút (mục 'Chạy trước giờ bắt đầu "
-                    "ca'): Sáng (ca 7h30) – thêm người Nghe, gỡ NV Phòng 1 không Nghe · Ca 4 (ca 12h) – CHỈ THÊM người Nghe "
-                    "Ca 4, không gỡ ai (ca Sáng còn làm) · Chiều (ca 13h) – thêm người Nghe, gỡ NV Phòng 1 ca Chiều không "
-                    "Nghe. Hàng đợi 6801 + 6803 cả 2 server. Thứ 2-6 không dùng.",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_queue_mode", "1a. Cách đổi hàng đợi của mục 1 (Thứ 7, CN)", "select", "Thêm",
-                    "Chỉ dùng cho mục 1. Thêm = thêm người Nghe + gỡ NV Phòng 1 có làm buổi đó mà không Nghe (người không "
-                    "làm hôm đó giữ nguyên trong hàng đợi). Ghi đè = phần Phòng 1 chỉ còn đúng người Nghe (gỡ mọi SML Phòng 1 "
-                    "khác). Cả 2 cách KHÔNG đụng SML phòng khác.",
-                    options=("Thêm", "Ghi đè"), category=STEP_CATEGORY),
-        ConfigField("duty_step_ccs", "2. CCS: thêm người Nghe vào ca Chiều – CHỈ buổi Chiều Thứ 7, Chủ nhật", "select",
-                    STEP_OPTIONS[1],
-                    "Áp dụng: buổi Chiều Thứ 7, CN (cùng lúc với mục 1 buổi Chiều, ~12h30). Việc: người Nghe buổi Chiều "
-                    "(lịch đã chốt) -> thêm vào dòng 'Ca trực 13h - 17h' trên lịch làm việc CCS (chỉ thêm, ai có rồi thì "
-                    "bỏ qua). Buổi Sáng và Thứ 2-6 không dùng.",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_step_w59", "3. Work 59: mở nhận việc cho người Nghe – CHỈ Ca 4 + ca Chiều Thứ 7, Chủ nhật", "select",
-                    STEP_OPTIONS[1],
-                    "Áp dụng: Thứ 7, CN – mốc Ca 4 (trước 12h N phút) mở cho người Nghe Ca 4, mốc ca Chiều (trước 13h N phút) "
-                    "mở cho người Nghe ca Chiều (Phòng 1). Buổi chiều hôm đó có người được phân Gọi đi -> KHÔNG mở cho "
-                    "nhóm Nghe; hết ca Chiều (17h) mà chỉ còn Ca 4 -> mốc 'Sau ca Chiều' (trước 17h N phút) mở cho người "
-                    "Nghe Ca 4. Lúc nào chỉ còn 1 người trực -> người đó vừa Nghe vừa nhận Work 59 (kể cả được phân Gọi đi). "
-                    "Ghi lại acc đã mở -> sáng Thứ 2 Báo cáo đầu ngày ngắt về 0% + chia hồ sơ cho acc ca ngày. "
-                    "Buổi Sáng và Thứ 2-6 không dùng.",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_step_ext", "4. Ca tối: nới giờ đóng tổng đài + thêm SML – MỌI ngày có ca tối", "select",
-                    STEP_OPTIONS[1],
+                    "(ai được thêm / gỡ, ca kéo dài).", category=CAT_GEN),
+        dataclasses.replace(vala_config_field("duty_vala_recipients"), category=CAT_GEN),
+        # 📅 Thứ 7, Chủ nhật
+        ConfigField("duty_step_ss", "1. Hàng đợi theo từng ca (Sáng / Ca 4 / Chiều)", "select", STEP_OPTIONS[1],
+                    "Trước mỗi ca: thêm người Nghe vào 6801 + 6803, gỡ NV Phòng 1 đang trực mà không Nghe.\n"
+                    "Áp dụng: Thứ 7, CN đã ✔ Chốt lịch ở Xếp lịch, mỗi mốc trước giờ ca N phút: Sáng (ca 7h30) – thêm người "
+                    "Nghe, gỡ NV Phòng 1 không Nghe · Ca 4 (ca 12h) – CHỈ THÊM người Nghe Ca 4, không gỡ ai (ca Sáng còn làm) · "
+                    "Chiều (ca 13h) – thêm người Nghe, gỡ NV Phòng 1 ca Chiều không Nghe. Hàng đợi 6801 + 6803 cả 2 server.",
+                    options=STEP_OPTIONS, category=CAT_WE),
+        ConfigField("duty_queue_mode", "1a. Cách đổi hàng đợi của mục 1", "select", "Thêm",
+                    "Thêm: chỉ đụng người làm buổi đó · Ghi đè: phần Phòng 1 chỉ còn đúng người Nghe.\n"
+                    "Thêm = thêm người Nghe + gỡ NV Phòng 1 có làm buổi đó mà không Nghe (người không làm hôm đó giữ nguyên "
+                    "trong hàng đợi). Ghi đè = phần Phòng 1 chỉ còn đúng người Nghe (gỡ mọi SML Phòng 1 khác). Cả 2 cách KHÔNG "
+                    "đụng SML phòng khác. Ô 'tự sửa tổng đài' ở mục Rà soát cũng theo ô này khi gỡ người.",
+                    options=("Thêm", "Ghi đè"), category=CAT_WE),
+        ConfigField("duty_step_ccs", "2. CCS: thêm người Nghe vào ca Chiều", "select", STEP_OPTIONS[1],
+                    "Buổi Chiều (~12h30): thêm người Nghe vào dòng 'Ca trực 13h - 17h' trên CCS (chỉ thêm).\n"
+                    "Cùng lúc với mục 1 buổi Chiều. Người Nghe buổi Chiều (lịch đã chốt) -> thêm vào dòng 'Ca trực 13h - 17h' "
+                    "trên lịch làm việc CCS; ai có rồi thì bỏ qua.",
+                    options=STEP_OPTIONS, category=CAT_WE),
+        ConfigField("duty_step_w59", "3. Work 59: mở / ngắt nhận việc theo từng ca", "select", STEP_OPTIONS[1],
+                    "Có nhóm Gọi đi đang trực → mở 59 cho nhóm Gọi; không có → nhóm Nghe vừa Nghe vừa nhận 59.\n"
+                    "Áp dụng mọi ca Thứ 7, CN (Phòng 1): nhóm Nghe KHÔNG nhận 59 khi có nhóm Gọi (ai đang mở thì ngắt). Chỉ "
+                    "còn 1 người trực -> người đó vừa Nghe vừa nhận 59 (kể cả được phân Gọi đi). Hết ca giữa ngày -> ngắt "
+                    "nhận việc mới (0%) ngay; ca cuối ngày giữ tới sáng hôm sau. Hồ sơ đang giữ để Báo cáo đầu ngày (sáng "
+                    "Thứ 2) chia – acc nhận 59 hàng ngày thì không ngắt, không chia.",
+                    options=STEP_OPTIONS, category=CAT_WE),
+        # 🌙 Ca tối · Ca 4 Thứ 2-6 · trả lại buổi sáng
+        ConfigField("duty_step_ext", "4. Ca tối: nới giờ đóng tổng đài + thêm SML", "select", STEP_OPTIONS[1],
+                    "Mọi ngày có ca tối trên lịch CCS: nới giờ đóng tới hết ca + thêm SML người trực.\n"
                     "Áp dụng: bất kỳ ngày nào (Thứ 2 → CN) lịch trực CCS có ca hết sau giờ đóng tổng đài – vd Ca 5 Thứ 2-6 "
                     "21h-24h, CN tối 20h-24h. Trước giờ ca N phút: nới giờ đóng tổng đài tới hết ca + thêm SML người trực "
-                    "(cả Phòng 2) vào 6801 + 6803. Ngày không có ca tối thì không làm gì.",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_step_ext59", "4a. Ca tối: mở nhận việc Work 59 cho người trực Phòng 1 – MỌI ngày có ca tối",
-                    "select", STEP_OPTIONS[1],
-                    "Áp dụng: cùng lúc với mục 4 (trước ca tối N phút), ngày nào có ca tối cũng làm. Việc: mở nhận việc "
-                    "Work 59 (100%) cho người trực ca tối thuộc Phòng 1 (Phòng 2 không mở), ghi lại acc đã mở -> sáng hôm "
-                    "sau Báo cáo đầu ngày (08:00, Thứ 2-7) ngắt về 0% + chia hồ sơ cho acc nhận cố định ban ngày. Ca tối "
-                    "Thứ 7 thì sáng Thứ 2 mới ngắt (Chủ nhật Báo cáo đầu ngày không chạy). Cần mục 4 không Tắt.",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_step_ca4w59", "4b. Thứ 2-6: mở nhận việc Work 59 cho người trực Ca 4 từ 16:45", "select",
-                    STEP_OPTIONS[1],
+                    "(Phòng 1 + Phòng 2) vào 6801 + 6803. Ngày không có ca tối thì không làm gì.",
+                    options=STEP_OPTIONS, category=CAT_EVE),
+        ConfigField("duty_step_ext59", "4a. Ca tối: mở Work 59 cho người trực Phòng 1", "select", STEP_OPTIONS[1],
+                    "Cùng lúc mục 4: mở 59 (100%) cho người ca tối Phòng 1; sáng hôm sau Báo cáo đầu ngày ngắt + chia.\n"
+                    "Phòng 2 không mở. Acc đã mở được ghi lại -> sáng hôm sau Báo cáo đầu ngày (08:00, Thứ 2-7) ngắt về 0% + "
+                    "chia hồ sơ cho acc nhận cố định ban ngày. Ca tối Thứ 7 thì sáng Thứ 2 mới ngắt (Chủ nhật Báo cáo đầu "
+                    "ngày không chạy). Cần mục 4 không Tắt.",
+                    options=STEP_OPTIONS, category=CAT_EVE),
+        ConfigField("duty_step_ca4w59", "4b. Ca 4 Thứ 2-6: mở Work 59 cho người trực Ca 4", "select", STEP_OPTIONS[1],
+                    "Đúng giờ ở ô dưới: mở 59 (100%) cho người trực Ca 4 Phòng 1, không ngắt ai.\n"
                     "Áp dụng: Thứ 2 → Thứ 6 (không phải ngày lễ). Từ 16:45 CCS không chia việc cho NV Gọi nữa, chỉ chia cho NV "
-                    "trực Ca 4 (12h-21h) -> đúng giờ ở ô dưới, tool đọc lịch trực CCS lúc đó rồi mở nhận việc Work 59 (100%) "
-                    "cho người trực Ca 4 thuộc Phòng 1 (Phòng 2 / không có trong Nhân sự: chỉ ghi log). KHÔNG ngắt nhận việc của "
-                    "ai. Acc đã mở được ghi lại -> sáng hôm sau Báo cáo đầu ngày ngắt về 0% + chia hồ sơ (như mục 4a).",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_ca4w59_time", "Giờ mở Work 59 cho người trực Ca 4 (mục 4b)", "time", "16:45",
-                    "Giờ CCS thôi chia việc cho NV Gọi (mặc định 16:45). Chạy ĐÚNG giờ này – không trừ 'Chạy trước giờ ca'.",
-                    category=STEP_CATEGORY),
-        ConfigField("duty_step_restore", "5. Trả lại như cũ – MỌI sáng (lượt hẹn giờ buổi sáng)", "select", STEP_OPTIONS[1],
+                    "trực Ca 4 (12h-21h) -> tool đọc lịch trực CCS lúc đó rồi mở nhận việc Work 59 cho người trực Ca 4 thuộc "
+                    "Phòng 1 (Phòng 2 / không có trong Nhân sự: chỉ ghi log). Acc đã mở được ghi lại -> sáng hôm sau Báo cáo "
+                    "đầu ngày ngắt về 0% + chia hồ sơ (như mục 4a).",
+                    options=STEP_OPTIONS, category=CAT_EVE),
+        ConfigField("duty_ca4w59_time", "4b. Giờ mở Work 59 Ca 4", "time", "16:45",
+                    "Giờ CCS thôi chia việc cho NV Gọi. Chạy ĐÚNG giờ này – không trừ 'Chạy trước giờ ca'.",
+                    category=CAT_EVE),
+        ConfigField("duty_step_restore", "5. Trả lại như cũ mỗi sáng", "select", STEP_OPTIONS[1],
+                    "Sáng hôm sau đưa hàng đợi + giờ tổng đài về chuẩn. Có mục nào Chạy thật thì để Chạy thật.\n"
                     "Áp dụng: mỗi sáng lúc lượt hẹn giờ chạy (vd 06:45), chỉ khi hôm trước tool có đổi THẬT hàng đợi / giờ "
-                    "tổng đài (mục 1, 4, 6; Work 59 do Báo cáo đầu ngày ngắt). "
-                    "Việc: đưa hàng đợi + giờ tổng đài về cấu hình chuẩn ở mục Tổng đài; không đụng thay đổi tay của người "
-                    "khác. Nên để 'Chạy thật' khi có mục nào chạy thật – để 'Chạy thử' thì sáng hôm sau chỉ ghi log, "
-                    "tổng đài KHÔNG được trả về.",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_step_ca4", "6. Kiểm tra SML Ca 4 (12h-21h) – CHỈ Thứ 2 → Thứ 6", "select", STEP_OPTIONS[1],
-                    "Áp dụng: Thứ 2-6, ngày lịch trực CCS có người Ca 4; trước 12h N phút (~11h30). Việc: kiểm tra SML của họ "
-                    "có trong hàng đợi như danh sách nghe ngày thường; thiếu thì THÊM (không gỡ ai). Đối chiếu lịch đã chốt "
-                    "– lệch thì làm theo CCS + báo. Thứ 7, CN không dùng.",
-                    options=STEP_OPTIONS, category=STEP_CATEGORY),
-        ConfigField("duty_step_hol_ss", "L1. Ngày lễ: hàng đợi theo từng ca lễ", "select", STEP_OPTIONS[1],
-                    "Áp dụng: ngày có lịch trực lễ đã ✔ Chốt (Xếp lịch → Lịch trực Lễ), kể cả lễ rơi vào Thứ 7 / CN. "
-                    "Như Thứ 7 / CN: trước Ca 3 lễ (8h) N phút thêm người Nghe + gỡ NV Phòng 1 trong ca không Nghe; trước "
-                    "Ca 4 lễ (12h) chỉ thêm người Nghe Ca 4. Ngày Tết làm cả hàng đợi Tết (ô dưới).",
-                    options=STEP_OPTIONS, category=HOL_CATEGORY),
-        ConfigField("duty_step_hol_hours", "L2. Ngày lễ: giờ mở tổng đài theo giờ ca lễ", "select", STEP_OPTIONS[1],
-                    "Giờ tổng đài ngày lễ = từ giờ bắt đầu ca sớm nhất tới giờ hết ca muộn nhất của lịch lễ đã chốt "
-                    "(vd Ca 3 lễ 8h + Ca 4 lễ 21h -> 08:00–20:59). Đổi trước giờ mở N phút, sáng hôm sau mục 5 trả về giờ "
-                    "bình thường. Ca kéo dài trên lịch CCS (mục 4) vẫn nới giờ kết thúc như ngày thường.",
-                    options=STEP_OPTIONS, category=HOL_CATEGORY),
-        ConfigField("duty_step_hol_w59", "L3. Ngày lễ: mở nhận việc Work 59 cho người Nghe", "select", STEP_OPTIONS[1],
-                    "Mốc Ca 3 lễ (8h): Ca 3 không ai được phân Gọi đi -> mở cho cả nhóm Nghe Ca 3 (Phòng 1), có người Gọi đi "
-                    "thì không mở. Mốc Ca 4 lễ mở cho người Nghe Ca 4; hôm đó có người Gọi đi (Ca 3 hoặc Ca 4 lễ) -> KHÔNG mở; hết Ca 3 lễ (17h) chỉ còn Ca 4 -> mốc 'Sau Ca 3 lễ' mở cho "
-                    "người Nghe Ca 4. Chỉ còn 1 người trực -> người đó vừa Nghe vừa nhận Work 59. Sáng hôm sau (ngày làm "
-                    "việc) Báo cáo đầu ngày ngắt về 0% + chia hồ sơ.",
-                    options=STEP_OPTIONS, category=HOL_CATEGORY),
-        ConfigField("duty_hol_tet", "Ngày Tết: cấu hình cả hàng đợi Tết (9201, 9202) cùng 6801, 6803", "bool", True,
-                    "Ngày Tết Nguyên đán (âm lịch tháng Chạp / Giêng của kế hoạch trực lễ): mọi việc thêm / gỡ SML làm trên "
-                    "cả 4 hàng đợi cho chắc. Hàng đợi Tết lấy ở Xếp lịch → Lịch trực Lễ. Trước khi sửa, tool lưu danh sách "
-                    "đang có của hàng đợi Tết; sáng hôm sau mục 5 trả lại đúng danh sách đó.",
-                    category=HOL_CATEGORY),
-        vala_config_field("duty_vala_recipients"),
+                    "tổng đài (mục 1, 4, 6, L1, L2, rà soát tự sửa; Work 59 do Báo cáo đầu ngày ngắt). Trả về cấu hình chuẩn ở mục "
+                    "Tổng đài – phần người sửa tay giữ hay trả theo ô 5a. Để 'Chạy thử' thì sáng hôm sau chỉ ghi log, tổng đài KHÔNG được "
+                    "trả về.",
+                    options=STEP_OPTIONS, category=CAT_EVE),
+        ConfigField("duty_restore_manual", "5a. Trả lại cả phần người sửa tay", "select", RESTORE_MANUAL_OPTIONS[0],
+                    "Bật: mỗi sáng ép hàng đợi + giờ tổng đài về mặc định (mục Tổng đài), kể cả khi có người sửa tay.\n"
+                    "Tắt: chỉ trả đúng SML / giờ tổng đài tool đã đổi (tool tự ghi sổ mỗi lần lưu); SML người sửa tay "
+                    "giữ nguyên, chỉ ghi cảnh báo (vàng) trong log. "
+                    "Chạy thử / Chạy thật theo mục 5; mục 5 Tắt thì ô này không có tác dụng.",
+                    options=RESTORE_MANUAL_OPTIONS, category=CAT_EVE),
+        ConfigField("duty_step_ca4", "6. Ca 4 Thứ 2-6: kiểm tra SML trong hàng đợi", "select", STEP_OPTIONS[1],
+                    "~11h30 Thứ 2-6: SML người Ca 4 (lịch CCS) thiếu trong hàng đợi thì thêm (không gỡ ai).\n"
+                    "Áp dụng: Thứ 2-6, ngày lịch trực CCS có người Ca 4; trước 12h N phút. Kiểm tra SML của họ có trong hàng "
+                    "đợi như danh sách nghe ngày thường; thiếu thì THÊM. Đối chiếu lịch đã chốt – lệch thì làm theo CCS + báo.",
+                    options=STEP_OPTIONS, category=CAT_EVE),
+        # 🎌 Ngày lễ
+        ConfigField("duty_step_hol_ss", "L1. Hàng đợi theo từng ca lễ", "select", STEP_OPTIONS[1],
+                    "Như mục 1 nhưng theo lịch trực lễ đã chốt (kể cả lễ rơi vào Thứ 7 / CN).\n"
+                    "Trước Ca 3 lễ (8h) N phút thêm người Nghe + gỡ NV Phòng 1 trong ca không Nghe; trước Ca 4 lễ (12h) chỉ "
+                    "thêm người Nghe Ca 4. Ngày Tết làm cả hàng đợi Tết (ô cuối nhóm này).",
+                    options=STEP_OPTIONS, category=CAT_HOL),
+        ConfigField("duty_step_hol_hours", "L2. Giờ mở tổng đài theo giờ ca lễ", "select", STEP_OPTIONS[1],
+                    "Giờ tổng đài = từ ca lễ sớm nhất tới hết ca lễ muộn nhất; sáng hôm sau mục 5 trả về.\n"
+                    "Vd Ca 3 lễ 8h + Ca 4 lễ 21h -> 08:00–20:59. Đổi trước giờ mở N phút. Ca kéo dài trên lịch CCS (mục 4) vẫn "
+                    "nới giờ kết thúc như ngày thường.",
+                    options=STEP_OPTIONS, category=CAT_HOL),
+        ConfigField("duty_step_hol_w59", "L3. Work 59 ngày lễ", "select", STEP_OPTIONS[1],
+                    "Quy tắc như mục 3: có nhóm Gọi → mở cho nhóm Gọi; không có → nhóm Nghe nhận 59.\n"
+                    "Chỉ còn 1 người trực -> người đó vừa Nghe vừa nhận Work 59. Hết ca giữa ngày -> ngắt nhận việc mới (0%) "
+                    "ngay; ca cuối ngày giữ tới sáng ngày làm việc kế tiếp, Báo cáo đầu ngày ngắt + chia hồ sơ.",
+                    options=STEP_OPTIONS, category=CAT_HOL),
+        ConfigField("duty_hol_tet", "Ngày Tết: làm cả hàng đợi Tết (9201, 9202)", "bool", True,
+                    "Tết Nguyên đán: mọi việc thêm / gỡ SML làm trên cả 4 hàng đợi.\n"
+                    "Hàng đợi Tết lấy ở Xếp lịch → Lịch trực Lễ. Trước khi sửa, tool lưu danh sách đang có của hàng đợi Tết; "
+                    "sáng hôm sau mục 5 trả lại đúng danh sách đó.",
+                    category=CAT_HOL),
+        # 🔎 Rà soát định kỳ
+        ConfigField("duty_recheck_minutes", "Rà soát mỗi ... phút (0 = tắt)", "number", 30,
+                    "Mọi ngày, cứ N phút: đồng bộ lịch (mục 7) → so tổng đài với lịch → gửi Vala.\n"
+                    "Từ mốc việc đầu tiên (ngày không có mốc: giờ mở tổng đài) + N phút, cứ N phút tới giờ đóng tổng đài / hết "
+                    "ca kéo dài. Mỗi lượt 3 bước: (1) đồng bộ Lịch đã chốt ↔ Lịch CCS theo mục 7 / 7a; (2) đọc hàng đợi + giờ "
+                    "tổng đài 2 server: so lần đọc trước (sửa tay), so lịch trực lúc đó (lệch lịch), so voipca ↔ voipcg – sửa "
+                    "hay chỉ báo theo ô dưới; (3) gửi Vala theo ô 'Rà soát tổng đài: gửi Vala'. Xem ở tab 📅 Hôm nay & sắp tới.",
+                    category=CAT_CHK),
+        ConfigField("duty_check_autofix", "Rà soát tổng đài: tự sửa tổng đài cho khớp lịch trực", "select", AUTOFIX_OPTIONS[0],
+                    "Chuẩn = lịch SAU khi đồng bộ (mục 7). Chỉ sửa tổng đài cho ca đã tới mốc; ca sắp tới vẫn theo kế hoạch.\n"
+                    "Lịch đã chốt là chuẩn cho ca Thứ 7 hành chính + ngày lễ, Lịch CCS cho các ca còn lại. Tool chỉ sửa TỔNG "
+                    "ĐÀI (hàng đợi + giờ tổng đài), không bao giờ sửa lịch theo tổng đài. Hàng đợi: thiếu người đang phải nghe "
+                    "thì thêm; người đang trực mà không được phân Nghe chỉ gỡ khi mục 1a là Ghi đè. Giờ tổng đài: ca tối đã "
+                    "tới mốc mà chưa nới thì nới; chưa trả về thì trả. Tắt: chỉ ghi log + gửi Vala chỗ lệch, không đổi gì.",
+                    options=AUTOFIX_OPTIONS, category=CAT_CHK),
+        ConfigField("duty_step_sync", "7. Đồng bộ Lịch đã chốt ↔ Lịch CCS", "select", STEP_OPTIONS[1],
+                    "T7 ca hành chính + lễ: lịch đã chốt là chuẩn → sửa CCS · ca khác: CCS là chuẩn → sửa lịch đã chốt.\n"
+                    "Mỗi lượt rà soát: so lịch đã chốt (Xếp lịch) với lịch trực CCS cho mọi ngày đã chốt từ hôm nay. Thứ 7 ca "
+                    "hành chính (Trực sớm, Sáng, Chiều) + ngày lễ: LỊCH ĐÃ CHỐT là chuẩn → sửa CCS. Ca 4, ca tối, Thứ 2-6, "
+                    "Chủ nhật: LỊCH CCS là chuẩn → sửa lịch đã chốt (người mới phân Nghe mặc định, bôi vàng ở Xếp lịch) + lập "
+                    "lại các mốc còn lại hôm nay. Ca đã qua chỉ ghi log (vàng). Chỉ người Phòng 1. Có thay đổi → log + Vala + 🔔.",
+                    options=STEP_OPTIONS, category=CAT_CHK),
+        ConfigField("duty_sync_ccs_mode", "7a. Đồng bộ lên CCS: Chỉ thêm / Ghi đè", "select", SYNC_CCS_OPTIONS[0],
+                    "CCS có người Phòng 1 không có trong lịch đã chốt: Chỉ thêm = giữ + cảnh báo · Ghi đè = gỡ.\n"
+                    "Chỉ dùng khi LỊCH ĐÃ CHỐT là chuẩn (Thứ 7 hành chính, ngày lễ). Người Phòng 2 / ngoài Nhân sự trên dòng "
+                    "dùng chung không bao giờ bị gỡ.",
+                    options=SYNC_CCS_OPTIONS, category=CAT_CHK),
         ConfigField("duty_check_vala", "Rà soát tổng đài: gửi Vala", "select", CHECK_VALA_OPTIONS[0],
-                    "Mỗi lượt rà soát định kỳ gửi Vala cho 'Người nhận Vala' (quản trị) + người chạy lịch hẹn giờ: không thay "
-                    "đổi -> tin ngắn '✔ Không có thay đổi'; có người sửa tay SML / giờ, server không đọc được, còn thay đổi "
-                    "chưa Apply Config -> tin chi tiết để vào kiểm tra, xử lý. Tool không tự sửa lại.",
-                    options=CHECK_VALA_OPTIONS, category="Gửi Vala"),
+                    "Gửi 'Người nhận Vala' + người chạy lịch hẹn giờ: tin ngắn khi ổn, tin chi tiết khi có chỗ cần xử lý.\n"
+                    "Không thay đổi -> tin ngắn '✔ Không có thay đổi'; có đồng bộ lịch, lệch lịch MỚI (lệch cũ chỉ ghi log), "
+                    "đã tự sửa, hết lệch, người sửa tay SML / giờ, 2 server khác nhau, server không đọc được, còn thay đổi chưa "
+                    "Apply Config -> tin chi tiết để vào kiểm tra, xử lý.",
+                    options=CHECK_VALA_OPTIONS, category=CAT_CHK),
     ),
     schedule=ScheduleSpec(
         default_days=(0, 1, 2, 3, 4, 5, 6), default_time="06:45",

@@ -128,21 +128,31 @@
     close.addEventListener("change", () => { rule.close_status = close.value; link.emit(); });
     const grid = el("div", "mai-grid");
     grid.append(
-      field("ICD cũ thuộc Work", chips(rule.work_ids || [], (list) => { rule.work_ids = list; link.emit(); },
-        {placeholder: "số Work, Enter", digits: true}), "Chỉ nhận ICD cũ thuộc các Work này. Để trống = mọi Work."),
+      field("Tìm ICD đang mở của khách ở các Work", chips(rule.work_ids || [], (list) => { rule.work_ids = list; link.emit(); checkKeywords(); },
+        {placeholder: "số Work, Enter", digits: true}),
+        "Work mà ICD của NV đang theo khách nằm ở đó (KHÔNG phải Work nhãn chuyển tới). Để trống = mọi Work."),
       field("Work giao cho NV đang giữ ICD cũ", textInput(rule.link_work_id ?? "", (val) => { rule.link_work_id = val.trim(); link.emit(); },
         {placeholder: "vd 136"}), "Tool tạo ICD mới thuộc Work này (chứa nội dung mail) và giao cho đúng NV đang giữ ICD cũ."),
       field("Đóng hồ sơ của mail bằng", close),
     );
     const noKeyword = el("p", "mai-warn");
-    const checkKeywords = () => { noKeyword.textContent = (rule.keywords || []).length ? "" : "⚠ Chưa có từ khóa nào → quy tắc chưa có tác dụng."; };
+    const kwField = field("Mô tả ICD cũ có 1 trong các chữ (chỉ khi để trống ô Work)",
+      chips(rule.keywords || [], (list) => { rule.keywords = list; link.emit(); checkKeywords(); },
+        {placeholder: "vd chữ ký số, Enter"}),
+      "Để trống ô Work = tìm ở mọi Work, khi đó ICD cũ phải có 1 trong các chữ này mới nối.");
+    // ICD liên kết bản 2: đã có Work thì tool không xét từ khóa -> ẩn ô (dữ liệu vẫn giữ); để trống Work thì bắt buộc có từ khóa
+    const checkKeywords = () => {
+      const hasWork = (rule.work_ids || []).length > 0;
+      kwField.hidden = hasWork;
+      noKeyword.textContent = hasWork || (rule.keywords || []).length ? ""
+        : "⚠ Chưa có Work và chưa có từ khóa → quy tắc chưa có tác dụng.";
+    };
     checkKeywords();
     box.append(
-      field("Mô tả ICD cũ có 1 trong các chữ", chips(rule.keywords || [], (list) => { rule.keywords = list; link.emit(); checkKeywords(); },
-        {placeholder: "vd chữ ký số, Enter"})),
+      kwField,
       noKeyword,
       grid,
-      example(`Vd: khách đang có ICD Work ${(rule.work_ids || [])[0] || "64"} mô tả có "${(rule.keywords || [])[0] || "cks"}" do NV Lan giữ, `
+      example(`Vd: khách đang có ICD Work ${(rule.work_ids || [])[0] || "64"} đang mở do NV Lan (NV của Work đó) giữ, `
         + `gửi thêm mail nhãn ${item.code} → tạo ICD mới Work ${rule.link_work_id || "136"} giao NV Lan, đóng hồ sơ mail bằng `
         + `${rule.close_status || "DXLMua"}.`),
     );

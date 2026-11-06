@@ -149,3 +149,70 @@ Ví dụ khách gửi thư A rồi thư B, sinh ra ICD-A và ICD-B. Tool mở IC
 - **KH gửi nhiều thư gia hạn (nhiều hồ sơ) khi đã có ICD cũ**: **mỗi thư một ICD liên kết**, NV tự gộp (không gộp tự động).
 - ICD khác gắn **đúng thư đã xử lý** (cùng 1 thư, 2 ICD): đóng trùng bằng KXL, không tạo ICD liên kết lần nữa.
 - Phiên CCS hết hạn sau ~35–45 phút: tool đăng nhập lại mỗi 30 phút; không mở được trang hàng đợi thì báo lỗi, không coi là hàng đợi trống.
+
+## 12. ICD liên kết bản 2 (chốt với anh HuyLV ngày 05/11/2026; trừ mục 12.4 đã làm, các mục khác CHƯA code)
+
+### 12.1 Điều kiện để nhận một ICD cũ là "đã có NV đang theo khách"
+Cả 4 điều kiện phải đúng:
+1. ICD **đang mở**, và nằm ở **Work trong danh sách của nhãn**.
+   - Danh sách này là ô "Tìm ICD đang mở của khách ở các Work", do NV điền lại.
+2. **Người giữ ICD là NV của chính Work đó**, và không phải tài khoản Kho.
+   - Cách kiểm tra: mở popup "Tạo ICD", chọn Work của ICD cũ, đọc danh sách "Chọn người xử lý", rồi đóng popup KHÔNG Lưu.
+   - Danh sách của mỗi Work được nhớ trong lượt chạy, khoảng 1 giờ đọc lại một lần.
+3. Đúng MST (mst_guard).
+4. Mô tả KHÔNG chứa từ trong danh sách loại trừ (vd "thu hồi").
+
+Bỏ hẳn từ khóa làm điều kiện bắt buộc. **Không** giới hạn tuổi của ICD.
+
+### 12.2 Tìm ở hồ sơ khác
+Chỉ chạy khi hồ sơ đang chứa mail không có ICD nào đạt 12.1.
+1. **Lấy thông tin nhận diện TỪ MAIL** (không lấy từ hồ sơ hiện tại): MST, email người gửi, SĐT, tên công ty.
+2. **Tìm HSKH theo các thông tin đó**, tối đa khoảng 5 hồ sơ.
+3. **So khớp lớp hồ sơ:** hồ sơ đạt khi trùng MST, HOẶC trùng email cộng thêm SĐT hoặc tên công ty. Không bắt buộc phải có MST.
+4. **So khớp lớp ICD:** ICD phải đạt 12.1, VÀ mô tả hoặc NKXL của ICD phải nhắc tới MST / SĐT / email có trong mail.
+5. **Quyết định:**
+   - Đúng 1 ICD → nối vào ICD đó.
+   - Từ 2 ICD trở lên, thuộc các NV khác nhau → chuyển NV xử lý chung, kèm danh sách các ICD tìm được.
+   - Không có ICD nào → chuyển Work của nhãn như bình thường.
+6. Ban đầu **chạy thử (chỉ ghi log)**; anh xem đúng rồi mới bật chạy thật.
+
+### 12.3 Tạo ICD liên kết
+- **Work:** lấy theo cấu hình "Work giao cho NV đang giữ ICD cũ" (136).
+- **Người nhận:** người giữ ICD cũ. Người này phải có trong danh sách người xử lý của Work 136; không có thì chuyển NV xử lý chung.
+- **Nơi tạo ICD:**
+  - ICD cũ ở cùng hồ sơ → tạo trên hồ sơ đó.
+  - ICD cũ ở **hồ sơ khác** → tạo ICD 136 **trên hồ sơ có ICD cũ** (hồ sơ đúng). NKXL ở hồ sơ chứa mail phải ghi rõ: "đã tạo ICD 136 cho NV X ở hồ sơ <link hồ sơ đó>".
+- **Đóng hồ sơ mail** bằng mã đóng của nhãn: DXLMua; riêng CongNoCA đóng bằng **CongNo** (358). Mã CongNoCA có Work 236, nên nếu đóng bằng mã đó thì hồ sơ gốc bị chuyển sang 236 — lỗi đã gặp 5 lần.
+
+### 12.4 Đã làm (05/11)
+- Mọi ICD 136, ở mọi nhãn, có dòng đầu mô tả là `Link thư: .../MailContent.aspx?Mail_Id=..&Incident_Id=..` (`queue_runner.with_mail_link`).
+- Cấu hình phiên bản 26: CongNoCA đóng bằng CongNo.
+- Tab Cấu hình: đổi tên ô thành "Tìm ICD đang mở của khách ở các Work".
+- **Đợt 1 (code 05/11, chưa test thật):**
+  - `find_related_open_icd`:
+    - Có Work thì không xét từ khóa. Để trống Work thì vẫn bắt buộc từ khóa.
+    - Thêm tham số `staff_of`: NV giữ ICD phải có trong danh sách NV của Work của ICD đó. Không đọc được danh sách thì bỏ qua điều kiện này (có log).
+  - `get_work_staff`: đọc từ popup "Tạo ICD", đóng không Lưu, nhớ 1 giờ cho mỗi Work.
+  - Test: `tests/test_mail_ai_link_v2.py`.
+- **Đợt 2 (code 05/11, chưa test thật).**
+  - **Module mới `mail_ai/ho_so_khac.py`:**
+    - Trích MST / email / SĐT từ mail bằng `task_gan_thu.extract_info`.
+    - Tra HSKH: MST tra ở CA + eHoaDon, rồi email người gửi, rồi SĐT.
+    - So khớp hồ sơ: `pure_profile_match`.
+    - Đọc ICD của hồ sơ kia ở một tab riêng. Mở Support.aspx không kèm mã ICD; nếu không đọc được thì lấy một mã ICD ở trang DetailCustomer rồi mở lại.
+    - Chọn ICD bằng `find_related_open_icd` (có kiểm tra NV của Work).
+    - ICD phải nhắc MST / SĐT / email của mail (`icd_mentions`, đọc thêm NKXL qua CopyIncidentProcess).
+  - **Trong `queue_runner`:**
+    - `get_mail_content` trả thêm `sender` / `sender_name`.
+    - `link_other_profile` chỉ chạy khi hồ sơ mail không có ICD phù hợp.
+    - Khi Bật và chạy thật:
+      - mở hồ sơ kia, tạo ICD 136 (mô tả = link thư + "Thư nằm ở hồ sơ: link" + nội dung);
+      - quay về hồ sơ mail; NKXL ghi thêm "Đã tạo ICD 136 cho X ở hồ sơ khác: link";
+      - đóng hồ sơ mail bằng mã đóng của nhãn.
+    - Nhiều NV → chuyển NV xử lý chung.
+  - **Cấu hình `mai_link_other_profiles`** (tab Cấu hình → Nhãn & ICD liên kết): Tắt / **Chỉ ghi log (mặc định)** / Bật.
+    - Ở mức ghi log, kết quả trên web có thêm "[thử hồ sơ khác: sẽ nối cho X …]".
+
+### 12.5 Còn chờ
+- Danh sách Work cho từng nhãn: KHÔNG cần NV điền file. Giữ cấu hình hiện có; anh HuyLV tự rà lại và bổ sung Work trên tab Cấu hình.
+- Chưa kiểm tra popup "Tạo ICD" có dùng được khi mở hồ sơ khác (hồ sơ không chứa mail) hay không.

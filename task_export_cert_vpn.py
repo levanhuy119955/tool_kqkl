@@ -35,7 +35,7 @@ def export_one_p12(p12_path, password, out_dir):
     try:
         private_key, cert, _ = pkcs12.load_key_and_certificates(p12_bytes, password.encode("utf-8"))
     except ValueError:
-        raise RuntimeError("sai mật khẩu .p12 hoặc file .p12 hỏng")
+        raise RuntimeError("mật khẩu file .p12 chưa khớp hoặc file .p12 hỏng")
     if cert is None:
         raise RuntimeError("file .p12 không có chứng thư (certificate)")
     if private_key is None:

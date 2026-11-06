@@ -643,6 +643,8 @@ def sat_rate(cur, start: datetime.datetime, end: datetime.datetime) -> dict:
     Thứ 7 - tính giống sheet 'SL HTKH' của task 2.1: Nhánh 1 + 2, tỷ lệ RIÊNG từng ca (Sáng 7h30-12h, Chiều 12h-20h)
     rồi lấy TRUNG BÌNH các ca có số liệu. Chạy giữa ngày (mới có ca sáng) -> chỉ ca sáng. Khung giờ nằm ngoài 2 ca
     -> tính chung cả khung. Các ô Tổng / ĐƯ / CĐƯ / Nháy = cộng các ca.
+    Khung kéo quá 2 ca (vd có trực tối -> SQL tới 23:59): phần ngoài ca thành 1 phần riêng 'Ngoài 2 ca', CỘNG vào Tổng / ĐƯ /
+    CĐƯ / Nháy + danh sách cuộc nhỡ, nhưng KHÔNG vào trung bình tỷ lệ (giữ đúng cách tính của sheet 2.1).
     """
     from task_thong_ke_thu7 import SHIFTS
     day = start.date()
@@ -654,12 +656,20 @@ def sat_rate(cur, start: datetime.datetime, end: datetime.datetime) -> dict:
             p = sql_rate(cur, a, b, SAT_BRANCHES)
             p["shift"] = name
             parts.append(p)
+    first = datetime.datetime.combine(day, min(s for _, s, _ in SHIFTS))
+    last = datetime.datetime.combine(day, max(e for _, _, e in SHIFTS))
+    for a, b, name in ((start, min(end, first), "Ngoài 2 ca (trước 7h30)"), (max(start, last), end, "Ngoài 2 ca (tối)")):
+        if parts and a < b:
+            p = sql_rate(cur, a, b, SAT_BRANCHES)
+            if p["total"]:
+                p["shift"], p["extra"] = name, True
+                parts.append(p)
     if not parts:
         res = sql_rate(cur, start, end, SAT_BRANCHES)
         res["parts"] = []
         return res
     res = {k: sum(p[k] for p in parts) for k in ("total", "cdu", "nhay", "du", "unknown")}
-    rates = [p["rate"] for p in parts if p["rate"] is not None]
+    rates = [p["rate"] for p in parts if p["rate"] is not None and not p.get("extra")]
     res["rate"] = sum(rates) / len(rates) if rates else None
     res["times"] = sorted(t for p in parts for t in p["times"])
     res["parts"] = parts
@@ -1143,8 +1153,9 @@ def run_kiem_tra_tldu(day: datetime.date, sql_from: str, sql_to: str, evening_fo
             is_sat = dt == "sat"
             rate = day_rate(cur, day, start, end, holidays)
             for p in rate.get("parts") or []:
-                log_callback(f"[TLĐƯ]   Ca {p['shift']} (Nhánh 1 + 2): Tổng {p['total']} = ĐƯ {p['du']} + CĐƯ {p['cdu']} "
-                             f"+ Nháy {p['nhay']} -> {fmt_rate(p['rate'])}")
+                log_callback(f"[TLĐƯ]   {'' if p.get('extra') else 'Ca '}{p['shift']} (Nhánh 1 + 2): Tổng {p['total']} = ĐƯ {p['du']} "
+                             f"+ CĐƯ {p['cdu']} + Nháy {p['nhay']} -> {fmt_rate(p['rate'])}"
+                             + (" – cộng vào tổng + danh sách cuộc nhỡ, không vào trung bình 2 ca" if p.get("extra") else ""))
             log_callback(f"[TLĐƯ] Tổng gọi {rate['scope']}: {rate['total']} = ĐƯ {rate['du']} + CĐƯ {rate['cdu']} + Nháy {rate['nhay']}"
                          + (f" + {rate['unknown']} chưa rõ" if rate["unknown"] else "") + f" -> Tỷ lệ đáp ứng {fmt_rate(rate['rate'])}"
                          + (" (thứ 7: tính như sheet 'SL HTKH' của task 2.1)" if is_sat else ""))
@@ -1195,11 +1206,10 @@ def run_kiem_tra_tldu(day: datetime.date, sql_from: str, sql_to: str, evening_fo
             cur.execute(SQL_CDU_NHANH2, (start, end))
             misses = [dict(r, branch="Nhánh 2") for r in cur.fetchall()]
             if is_sat:
-                # Thứ 7 tính tỷ lệ cả Nhánh 1 -> phải giải trình cả cuộc nhỡ Nhánh 1; chỉ lấy trong 2 ca như cách tính tỷ lệ
-                from task_thong_ke_thu7 import SHIFTS
-                in_shift = lambda r: any(s_from <= _as_dt(r["calldate"]).time() < s_to for _, s_from, s_to in SHIFTS)
+                # Thứ 7 tính tỷ lệ cả Nhánh 1 -> phải giải trình cả cuộc nhỡ Nhánh 1. Lấy cả khung giờ SQL (kể cả tối khi có
+                # trực tối, kéo tới 23:59) – trước đây lọc trong 2 ca nên rơi mất cuộc nhỡ sau 20:00 (log 445: 25 thay vì 27)
                 cur.execute(SQL_CDU_NHANH1, (start, end))
-                misses = [m for m in misses if in_shift(m)] + [dict(r, branch="Nhánh 1") for r in cur.fetchall() if in_shift(r)]
+                misses = misses + [dict(r, branch="Nhánh 1") for r in cur.fetchall()]
                 n1 = sum(1 for m in misses if m["branch"] == "Nhánh 1")
                 log_callback(f"[TLĐƯ] Danh sách cuộc CĐƯ (Nhánh 1 + 2): {len(misses)} cuộc "
                              f"(Nhánh 2: {len(misses) - n1}, Nhánh 1: {n1}).")

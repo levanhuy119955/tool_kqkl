@@ -9,3 +9,7 @@ playwright
 requests
 pandas
 openpyxl
+# Task web dùng chung module desktop: Thống kê T7 / Kiểm tra TLĐƯ / Xếp lịch (MySQL), Kiểm tra cert / KPI (Selenium), Gia hạn cert (bấm hộp thoại)
+pymysql
+selenium
+pyautogui

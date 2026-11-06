@@ -112,9 +112,9 @@ def login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, m
         raise RuntimeError(f"Đã đăng nhập CCS bằng {ccs_user} nhưng không thấy menu '{menu_name}' – tài khoản này chưa "
                            "được phân quyền menu đó trên CCS.")
     if hidden:
-        raise RuntimeError("Không đăng nhập được CCS (sai tài khoản/mật khẩu, hoặc CCS đòi nhập OTP / đăng nhập tay). "
+        raise RuntimeError("Không đăng nhập được CCS (CCS đòi nhập OTP / đăng nhập tay, hoặc tài khoản / mật khẩu CCS chưa đúng). "
                            "Nếu cần nhập tay: bỏ tick 'Chạy Chrome ẩn' trong ⚙ Cài đặt chung rồi chạy lại.")
-    raise RuntimeError(f"Không đăng nhập được CCS sau {LOGIN_WAIT_SEC // 60} phút (sai tài khoản/mật khẩu hoặc chưa nhập OTP).")
+    raise RuntimeError(f"Không đăng nhập được CCS sau {LOGIN_WAIT_SEC // 60} phút (chưa nhập OTP, hoặc tài khoản / mật khẩu CCS chưa đúng).")
 
 
 def ensure_logged_in(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event):
@@ -149,9 +149,11 @@ def pick_chosen_option(chosen, typed_text, match_fn) -> str:
 
 def enable_receiving(page, frame, source_users, log_callback, stop_event, pause_event, percent="100"):
     """'Phân công làm việc': chọn work 59 rồi đặt % nhận việc cho các acc (chỉ khi chọn đúng work 59).
-    Work 59 buổi tối: 100% (mở nhận việc); bàn giao buổi sáng: 0% (ngắt nhận việc)"""
+    Work 59 buổi tối: 100% (mở nhận việc); bàn giao buổi sáng: 0% (ngắt nhận việc).
+    percent=None: chỉ ĐỌC, không đổi -> {acc: '% đang đặt' hoặc None nếu không thấy dòng}"""
+    read_only = percent is None
     percent = str(percent)
-    action = "Mở nhận việc" if percent != "0" else "Ngắt nhận việc"
+    action = "Đọc mức nhận việc" if read_only else "Mở nhận việc" if percent != "0" else "Ngắt nhận việc"
     log_callback("[Work 59] Vào 'Phân công làm việc' thiết lập nhận việc...")
     page.get_by_role("link", name="Phân công làm việc").click()
     page.wait_for_timeout(2500)
@@ -178,7 +180,7 @@ def enable_receiving(page, frame, source_users, log_callback, stop_event, pause_
     except Exception as e:
         log_callback(f"[Work 59] [!] Không tick được 'Chỉ hiện người đang được phân': {str(e).splitlines()[0][:100]}")
 
-    results = {src: False for src in source_users}     # acc -> đã ở đúng mức % chưa
+    results = {src: None if read_only else False for src in source_users}     # acc -> đã ở đúng mức % chưa
     for src in source_users:
         check_pause_and_stop(stop_event, pause_event)
         try:
@@ -191,6 +193,10 @@ def enable_receiving(page, frame, source_users, log_callback, stop_event, pause_
             ddl = rows.nth(idx).locator("select[id*='ddlPowerPercent']")
             if ddl.count() == 0:
                 log_callback(f"[Work 59] [!] Dòng của {src} không có ô chọn % nhận việc.")
+                continue
+            if read_only:
+                results[src] = ddl.first.input_value()
+                log_callback(f"[Work 59] {src}: đang nhận việc {results[src]}%.")
                 continue
             if ddl.first.input_value() == percent:
                 log_callback(f"[Work 59] ✔ {src} đã đang ở mức nhận việc {percent}%.")

@@ -38,6 +38,18 @@ from web.tasks import task_catalog
 app = FastAPI(title="PPC Web", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+_HERO_IMG_DIR = Path(__file__).parent / "static" / "heroes_img"
+
+
+def _hero_imgs() -> dict:
+    """Ảnh nhân vật linh vật có sẵn: {tên file không đuôi: mtime} (đuôi _L = ảnh quay trái, _goc = bản gốc bỏ qua)."""
+    try:
+        return {p.stem: int(p.stat().st_mtime) for p in _HERO_IMG_DIR.glob("*.png") if not p.stem.endswith("_goc")}
+    except OSError:
+        return {}
+
+
+templates.env.globals["hero_imgs"] = _hero_imgs
 
 
 def _event_loop_exception_handler(loop, context):

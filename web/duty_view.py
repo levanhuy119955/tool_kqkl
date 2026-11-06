@@ -173,6 +173,9 @@ def today_view(user, group_id, now=None) -> dict:
         "failed": [r for r in check_rows if r["status"] == "failed"],
         "next": next((r["time"] for r in check_rows if r["status"] == "wait"), ""),
         "changes": changes,
+        # lượt rà soát có mục cần kiểm tra (lịch đổi, 2 server lệch, tự sửa…) – trước chỉ hiện 'sửa tay' nên các mục này bị ẩn
+        "warned": [{"time": r["time"], "text": r["run"]["summary"] or "", "run": r["run"]["id"]}
+                   for r in check_rows if r["status"] == "warn"],
         "first": checks[0]["time"] if checks else "", "last": checks[-1]["time"] if checks else "",
     }
 

@@ -37,7 +37,7 @@ HELP["Quy trình chung"] = """# QUY TRÌNH CHUNG - XẾP LỊCH TRỰC PHÒNG 1
 4. 🎲 Xếp tự động.
 5. Sửa ở tab Kéo thả T7-CN (đổi người, việc chính, +Chat / +Mail).
 6. 🖼 Xuất ảnh T7-CN -> 📋 Copy ảnh -> dán vào nhóm Vala / Zalo gửi NV.
-7. ⬆ Nhập lên CCS -> vào CCS kiểm tra rồi TỰ bấm 'Gửi thông báo tới Acs'.
+7. ⬆ Nhập lên CCS -> tool ghi xong tự bấm 'Gửi thông báo tới Acs' (chờ + thử lại; không được thì báo để bấm tay).
 8. ✔ Chốt lịch (bấm sau cùng; sửa lại thì chốt lại).
 VD: hôm nay Thứ 4 08/10/2026 -> chọn tuần 05/10 - 11/10 -> tool xếp Thứ 7 10/10, Chủ nhật 11/10 và ca trực Thứ 2-6 từ 12/10 đến 16/10.
 
@@ -158,7 +158,7 @@ HELP["Lịch trực Lễ"] = """# TAB LỊCH TRỰC LỄ
 2. Kiểm tra bảng SỐ NGƯỜI (file số lượng thì sửa được). (Tuỳ chọn) 💡 Đề xuất số người -> Áp dụng.
 3. 🎲 Xếp lịch lễ -> sửa tay ở bảng nháp + phân việc (Nghe / Gọi / +Chat / +Mail).
 4. 🖼 Xuất ảnh lịch lễ -> 📋 Copy gửi NV.
-5. ⬆ Nhập lên CCS -> vào CCS kiểm tra, tự bấm 'Gửi thông báo tới Acs'.
+5. ⬆ Nhập lên CCS -> tool tự bấm 'Gửi thông báo tới Acs' sau khi ghi; vào CCS kiểm tra lại.
 6. ✔ Chốt lịch lễ.
 VD: file 2/9/2026 ghi 'Ca 3' ngày 29/08: DungNgTP, VuNTe, ThuyTrT, DiepLTd; 'Ca 4': AnhLVb -> Import -> 🎲 -> tool lấy đúng 5 người này.
 

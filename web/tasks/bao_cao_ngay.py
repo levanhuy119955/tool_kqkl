@@ -28,13 +28,34 @@ def _run(ctx):
     handover = bool(ctx.params.get("handover"))
     weekend_w59 = []
     if handover and ctx.group_id is not None:
-        try:
-            from web.tasks.cau_hinh_truc import load_state
+        from web.tasks import cau_hinh_truc as duty
 
-            # acc ca ngày (nhận việc 59 hằng ngày) không bao giờ bị ngắt dù cuối tuần có được mở
-            skip = {n.lower() for n in night + day}
-            weekend_w59 = [a for a in (load_state(ctx.group_id).get("w59_opened") or {}).get("accs") or []
-                           if a.lower() not in skip]
+        # sáng ngày làm việc sau T7/CN/lễ: trả % Work 59 ngày thường TRƯỚC khi bàn giao (lượt 06:45 làm rồi thì bỏ qua)
+        try:
+            for item in duty.restore_weekday_w59(ctx):
+                ctx.log(f"[!] Cần kiểm tra: {item}")
+        except Exception as exc:
+            ctx.log(f"[!] Chưa trả lại được Work 59 ngày thường: {str(exc).splitlines()[0][:200]} – kiểm tra tay.")
+        # T7/CN/lễ đã chốt lịch: chia hồ sơ cho người lịch đang cho nhận 59 (acc ca ngày có thể nghỉ, đã bị ngắt)
+        try:
+            receivers = duty.w59_receivers_now(ctx)
+        except Exception as exc:
+            receivers = None
+            ctx.log(f"[!] Không đọc được lịch đã chốt hôm nay ({str(exc).splitlines()[0][:150]}) – chia cho Acc ca ngày.")
+        if receivers:
+            ctx.log(f"[Bàn giao 59] Hôm nay theo lịch đã chốt: chia hồ sơ cho người đang nhận Work 59: {', '.join(receivers)}.")
+            day = receivers
+        elif receivers is not None:
+            # shortcut: lúc này lịch chưa cho ai nhận 59 -> vẫn chia cho Acc ca ngày như cũ; nếu hay gặp thì đổi sang giữ hồ sơ
+            ctx.log("[!] Lịch đã chốt hôm nay chưa cho ai nhận Work 59 lúc này – chia cho Acc ca ngày như cũ.")
+        try:
+            state = duty.load_state(ctx.group_id)
+            # acc ca ngày + acc chờ trả % ngày thường không ngắt; người tool vừa mở HÔM NAY (mốc sáng T7) không ngắt
+            skip = {n.lower() for n in night + day} | {a.lower() for a in (state.get("w59_weekday") or {}).get("accs") or {}}
+            opened = state.get("w59_opened") or {}
+            today_iso = date.today().isoformat()
+            weekend_w59 = [a for a in opened.get("accs") or []
+                           if a.lower() not in skip and (opened.get("days") or {}).get(a) != today_iso]
         except Exception:
             weekend_w59 = []
         if weekend_w59:
@@ -70,12 +91,22 @@ def _run(ctx):
         ctx.log(f"    {line}")
     for item in problems or []:
         ctx.log(f"[!] Cần kiểm tra: {item}")
-    if weekend_w59 and not any("Work 59" in str(item) or "work 59" in str(item) for item in problems or []):
+    # chỉ giữ lại danh sách khi chính phần bàn giao 59 lỗi (lỗi tồn việc 'Work 59: cột TN ...' không tính)
+    handover_errors = ("Chưa ngắt được nhận việc", "Lỗi ngắt nhận việc work 59", "Chưa chia hết hồ sơ work 59",
+                       "Lỗi bàn giao Work 59", "Lỗi CCS")
+    if weekend_w59 and not any(str(item).startswith(handover_errors) for item in problems or []):
         try:
             from web.tasks.cau_hinh_truc import load_state, save_state
 
             state = load_state(ctx.group_id)
-            state.pop("w59_opened", None)
+            w = state.get("w59_opened") or {}
+            today_iso = date.today().isoformat()
+            w["days"] = {a: d for a, d in (w.get("days") or {}).items() if d == today_iso}
+            w["accs"] = [a for a in w.get("accs") or [] if a in w["days"]]
+            if w["accs"]:
+                state["w59_opened"] = w        # giữ người tool mở HÔM NAY cho lượt Báo cáo hôm sau
+            else:
+                state.pop("w59_opened", None)
             save_state(ctx.group_id, state)
             ctx.log("[Bàn giao 59] Đã xử lý xong acc mở Work 59 cuối tuần / ca tối – xóa khỏi danh sách ghi nhớ.")
         except Exception:

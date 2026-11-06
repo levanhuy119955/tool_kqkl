@@ -152,7 +152,7 @@
     }
     head.append(el("h2", "", `Hôm nay – ${d.day_label}`));
     const mode = el("span", `dt-chip ${Object.values(d.modes).some((v) => v === "real") ? "dt-chip-real" : "dt-chip-dry"}`, d.mode_text);
-    mode.title = "Mỗi mục chọn Tắt / Chạy thử (chỉ ghi log) / Chạy thật ở tab Cấu hình → nhóm 'Việc tool làm'.";
+    mode.title = "Mỗi mục chọn Tắt / Chạy thử (chỉ ghi log) / Chạy thật ở tab Cấu hình (nhóm mục 1–7, ngày lễ).";
     head.append(mode);
     if (d.today_roster) {
       head.append(el("span", `dt-chip ${d.today_roster.startsWith("chưa") ? "dt-chip-warn" : ""}`, `Lịch hôm nay ${d.today_roster}`));
@@ -188,14 +188,18 @@
     // rà soát gộp 1 dòng
     const c = d.checks;
     if (c.total) {
-      const row = el("div", `dt-row dt-checks ${c.changes.length ? "dt-warn" : ""}`);
+      const warned = c.warned || [];
+      const bad = c.changes.length || warned.length;
+      const row = el("div", `dt-row dt-checks ${bad ? "dt-warn" : ""}`);
       row.append(el("span", "dt-time", `${c.first}–${c.last}`));
-      row.append(el("span", "dt-icon", c.changes.length ? "⚠" : "🔍"));
+      row.append(el("span", "dt-icon", bad ? "⚠" : "🔍"));
       const body = el("div", "dt-body");
       body.append(el("div", "dt-title", `Rà soát tổng đài: ${c.done}/${c.total} lượt đã chạy`
         + (c.next ? ` · lượt tới ${c.next}` : "")));
       body.append(el("div", "dt-status", c.changes.length ? `Có ${c.changes.length} thay đổi do người sửa tay:` : "Không ai sửa tay."));
       c.changes.forEach((x) => body.append(el("div", "dt-result dt-err", `${x.at} [${x.server}] ${x.text}`)));
+      if (warned.length) body.append(el("div", "dt-status", `Có ${warned.length} lượt cần kiểm tra (chi tiết trong log lượt):`));
+      warned.forEach((x) => body.append(el("div", "dt-result dt-err", `${x.text} (lượt #${x.run})`)));
       c.failed.forEach((x) => body.append(el("div", "dt-result dt-err", `Lượt rà soát ${x.time} lỗi: ${x.run?.error || ""}`)));
       row.append(body);
       row.append(el("div", "dt-acts"));

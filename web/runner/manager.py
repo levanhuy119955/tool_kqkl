@@ -785,7 +785,10 @@ class RunManager:
         if not task:
             return
         allowed = set(task.persist_keys)
-        safe_values = {key: value for key, value in values.items() if key in allowed}
+        patch = values.get("roster_done_sync") if "roster_done_sync" in allowed else None
+        if isinstance(patch, dict) and patch:
+            self._persist_roster_days(run_id, run["group_id"], patch)
+        safe_values = {key: value for key, value in values.items() if key in allowed and key != "roster_done_sync"}
         if not safe_values:
             return
         try:
@@ -800,6 +803,21 @@ class RunManager:
         except Exception:
             logger.exception("Could not persist task state for run %s.", run_id)
             self._append_log(run_id, "warning", "Không lưu được trạng thái task vào cấu hình nhóm.")
+
+    def _persist_roster_days(self, run_id, group_id, patch):
+        """Rà soát (Tự động cấu hình trực) sửa Lịch đã chốt theo CCS: chỉ ghi đè các NGÀY lượt đó đã đổi vào roster_done của
+        Xếp lịch (cấu hình nhóm, có lịch sử phiên bản) – ngày khác giữ nguyên, tránh ghi đè lịch vừa ✔ Chốt trong lúc chạy"""
+        from web import roster
+
+        try:
+            with roster._LOCK:
+                done = dict(config_store._entry("group", str(group_id), roster.TASK_ID)["data"].get("roster_done") or {})
+                done.update({day: rec for day, rec in patch.items() if isinstance(rec, dict)})
+                config_store.save_config("group", str(group_id), roster.TASK_ID, None, values={"roster_done": done},
+                                         note_prefix=f"đồng bộ từ CCS – lượt #{run_id}")
+        except Exception:
+            logger.exception("Could not persist synced roster for run %s.", run_id)
+            self._append_log(run_id, "warning", "Không lưu được Lịch đã chốt (đồng bộ từ CCS) vào Xếp lịch.")
 
     def _create_prompt(self, run_id, message):
         kind = message.get("kind")

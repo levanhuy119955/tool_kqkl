@@ -6,7 +6,7 @@ Task 2.3 Xếp lịch trực Phòng 1 (giao diện: main_roster_demo.py, mở t�
   - Chủ nhật: xoay vòng theo danh sách của ca (người làm tuần trước - đọc từ lịch CCS - nhường người kế tiếp)
   - Thứ 2-6: chọn ngẫu nhiên trong danh sách của ca, bỏ người nghỉ / đã có ca cùng ngày
   - Đầu ra: bảng nháp (sửa tay) -> ảnh Thứ 7 - CN gửi NV + Excel -> nhập ca trực lên CCS 'Tạo lịch làm việc'
-    (chỉ THÊM, không xóa người đã có; 'Gửi thông báo tới Acs' người dùng tự bấm)
+    (chỉ THÊM, không xóa người đã có; ghi xong tool tự bấm 'Gửi thông báo tới Acs' từng tuần, chờ + thử lại)
 """
 import os
 import re
@@ -1592,7 +1592,92 @@ def push_to_ccs(page, items: list, log, stop_event=None, reopen=None, progress=N
     _stop_check(stop_event)
     if _page_alive(ctx["page"]):
         _verify_all(ctx, results, log)
+    # Lịch trên CCS có đổi -> bấm 'Gửi thông báo tới Acs' từng tuần đã ghi (anh HuyLV 03/11). Chưa gửi được -> ⚠ vào kết quả
+    written = [i for i, (_it, st) in enumerate(results) if st.startswith("ok")]
+    if written:
+        errors = send_acs(ctx, [results[i][0]["date"] for i in written], log, stop_event, reopen)
+        for i in written:
+            it, st = results[i]
+            err = errors.get(week_key(it["date"]))
+            if err:
+                results[i] = (it, f"{st} - ⚠ chưa Gửi thông báo tới Acs ({err}), vào CCS bấm tay")
     return results
+
+
+ACS_OK = "Gửi thông tin sang Acs thành công"
+ACS_WAIT = 180          # giây chờ thông báo sau 1 lần bấm (CCS hay treo)
+ACS_TRIES = 3
+
+# Xóa chữ 'thành công' cũ còn trên trang trước khi bấm -> thấy lại là của lần bấm này
+_ACS_CLEAR_JS = """t => { let n = 0; for (const el of document.querySelectorAll('body *')) {
+    if (!el.children.length && (el.textContent || '').toLowerCase().includes(t)) { el.textContent = ''; n++; } } return n; }"""
+
+
+def _acs_once(page, stop_event) -> str:
+    """Bấm 'Gửi thông báo tới Acs' 1 lần, chờ tới ACS_WAIT giây thông báo thành công (hộp thoại hoặc chữ trên trang).
+    Hộp thoại khác (vd hỏi xác nhận) -> đồng ý, chờ tiếp. -> 'ok' / lý do chưa được"""
+    msgs = []
+
+    def on_dialog(d):
+        msgs.append(d.message or "")
+        try:
+            d.accept()
+        except Exception:
+            pass
+    page.on("dialog", on_dialog)
+    try:
+        btn = _frame(page).locator("#btnSendACS")
+        btn.wait_for(timeout=20000)
+        _frame(page).evaluate(_ACS_CLEAR_JS, ACS_OK.lower())
+        btn.click(no_wait_after=True)
+        end = time.time() + ACS_WAIT
+        while time.time() < end:
+            _stop_check(stop_event)
+            if any(ACS_OK.lower() in m.lower() for m in msgs):
+                return "ok"
+            try:
+                text = _frame(page).evaluate("() => document.body ? document.body.innerText : ''")
+            except Exception:
+                text = ""               # trang đang tải lại
+            if ACS_OK.lower() in text.lower():
+                return "ok"
+            page.wait_for_timeout(1000)
+        return f"chờ {ACS_WAIT} giây chưa thấy '{ACS_OK}'" + (f" (CCS báo: {msgs[-1][:150]})" if msgs else "")
+    finally:
+        page.remove_listener("dialog", on_dialog)
+
+
+def send_acs(ctx: dict, days: list, log, stop_event=None, reopen=None) -> dict:
+    """Mỗi tuần có ô vừa ghi: mở 'Tạo lịch làm việc' đúng tuần -> bấm 'Gửi thông báo tới Acs' -> chờ thông báo thành công.
+    CCS treo / lỗi -> thử lại (tối đa ACS_TRIES lần, trang sập thì reopen). -> {week_key: lý do chưa gửi được}"""
+    errors = {}
+    for day in sorted({d - datetime.timedelta(days=d.weekday()) for d in days}):
+        res = ""
+        for attempt in range(1, ACS_TRIES + 1):
+            _stop_check(stop_event)
+            log(f"[Gửi Acs] Tuần {day:%d/%m}: bấm 'Gửi thông báo tới Acs' (lần {attempt}/{ACS_TRIES}), chờ tối đa "
+                f"{ACS_WAIT} giây...")
+            try:
+                if reopen and not _page_alive(ctx["page"]):
+                    ctx["page"] = reopen()
+                ctx["fl"] = _open_create_page(ctx["page"], log)
+                _select_week(ctx["page"], ctx["fl"], day)
+                ctx["week"] = week_key(day)
+                res = _acs_once(ctx["page"], stop_event)
+            except InterruptedError:
+                raise
+            except Exception as e:
+                res = (str(e).splitlines() or ["?"])[0][:200]
+            if res == "ok":
+                log(f"[Gửi Acs] [+] Tuần {day:%d/%m}: ✔ {ACS_OK}.")
+                break
+            log(f"[Gửi Acs] [!] Tuần {day:%d/%m} lần {attempt}: {res}"
+                + (" – thử lại." if attempt < ACS_TRIES else " – thôi, cần bấm tay."))
+            if attempt < ACS_TRIES:
+                time.sleep(5)           # CCS vừa treo -> nghỉ chút rồi mở lại trang
+        if res != "ok":
+            errors[week_key(day)] = res
+    return errors
 
 
 def push_items(cfg: dict, draft_cells: dict, work: dict = None) -> tuple:
@@ -1796,7 +1881,10 @@ def finalized_session_staff(day: datetime.date):
 def _saved_work(w) -> dict:
     """Phân việc đã lưu khi chốt: bản cũ chỉ lưu việc chính (chuỗi), bản mới lưu {"primary", "extras"}"""
     if isinstance(w, dict):
-        return {"primary": w.get("primary") or "nghe", "extras": list(w.get("extras") or [])}
+        out = {"primary": w.get("primary") or "nghe", "extras": list(w.get("extras") or [])}
+        if w.get("auto"):
+            out["auto"] = True      # người tool tự thêm khi đồng bộ từ CCS, phân Nghe mặc định -> Xếp lịch bôi vàng, cần xem lại
+        return out
     return {"primary": str(w or "nghe"), "extras": []}
 
 
@@ -1827,6 +1915,10 @@ def load_finalized(cfg: dict, base: datetime.date, swaps: list = None):
              "swap_notes": swap_notes, "lead": lead, "lead_note": lead_note, "parity": parity_of(sat, cfg),
              "boost": bool(done.get(sat.isoformat(), {}).get("_boost"))}
     at = next((done[x.isoformat()].get("_at") for x in dates["all"] if done.get(x.isoformat(), {}).get("_at")), "")
+    # đồng bộ tự động từ CCS (Tự động cấu hình trực – rà soát) -> nhắc trên Xếp lịch
+    for x in dates["all"]:
+        for n in done.get(x.isoformat(), {}).get("_sync") or []:
+            draft["warnings"].append(f"{fmt_day(x)}: {n}")
     return draft, work, at
 
 

@@ -107,14 +107,6 @@
                 title="Bật nhện: nhện bò ra làm màu (không ảnh hưởng task).">
           <svg class="icon" viewBox="0 0 24 24"><use href="#icon-spider-nest"></use></svg>
         </button>
-        <button class="icon-button stick-house-button" type="button" data-stick-house aria-pressed="false" aria-label="Bật hoặc tắt người que"
-                title="Bật người que: mở cửa, người que chạy ra (không ảnh hưởng task).">
-          <svg class="icon stick-house-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/>
-            <rect class="stick-doorway" x="9.5" y="13" width="5" height="7" fill="currentColor" stroke="none"/>
-            <rect class="stick-door" x="9.5" y="13" width="5" height="7"/>
-          </svg>
-        </button>
         <button class="icon-button notification-button" type="button" data-prompt-open data-notification-open data-help-key="prompt.open" title="Mở yêu cầu cần trả lời và các thông báo mới nhất dành riêng cho tài khoản của bạn." aria-label="Thông báo, 0 mục chưa đọc">
           <svg class="icon"><use href="#icon-bell"></use></svg>
           <span class="notification-count" data-prompt-count>0</span>
@@ -142,19 +134,9 @@
               <button type="button" data-spider-style="cyber" aria-pressed="false">Neon</button>
               <button type="button" data-spider-style="mecha" aria-pressed="false">Robot</button>
               <button type="button" data-spider-style="holo" aria-pressed="false">Hologram</button>
-            </div>
-            <div class="spider-style-row" role="group" aria-label="Số người que" title="Số người que chạy ra; bật/tắt bằng ngôi nhà cạnh chuông.">
-              <span>Người que</span>
-              <button type="button" data-stick-count="1" aria-pressed="false">1</button>
-              <button type="button" data-stick-count="2" aria-pressed="false">2</button>
-              <button type="button" data-stick-count="3" aria-pressed="false">3</button>
-              <button type="button" data-stick-count="4" aria-pressed="false">4</button>
-              <button type="button" data-stick-count="5" aria-pressed="false">5</button>
-            </div>
-            <div class="spider-style-row" role="group" aria-label="Chế độ người que" title="Tự động: đang chạy task thì hòa bình (thu gom kết quả), rảnh thì đại chiến.">
-              <button type="button" data-stick-mode="auto" aria-pressed="false">Tự động</button>
-              <button type="button" data-stick-mode="peace" aria-pressed="false">Hòa bình</button>
-              <button type="button" data-stick-mode="war" aria-pressed="false">Đại chiến</button>
+              <button type="button" data-spider-style="peacock" aria-pressed="false">Công múa</button>
+              <button type="button" data-spider-style="cosmic" aria-pressed="false">Ngân hà</button>
+              <button type="button" data-spider-style="crystal" aria-pressed="false">Pha lê</button>
             </div>
             <form action="/logout" method="post" class="profile-logout">
               <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}">
@@ -198,7 +180,8 @@
   <script src="/static/help_texts.js" defer></script>
   <script src="/static/mail_ai_config_editor.js" defer></script>
   <script src="/static/spider.js" defer></script>
-  <script src="/static/stickmen.js" defer></script>
+  {# Nhóm anh hùng (tháp) tạm ẩn 03/11 – file vẫn giữ: static/heroes.js, static/stickmen.js, static/heroes_img/,
+     tools/sprite_atlas.py; bật lại: thêm nút data-hero-tower, menu data-hero-pick / data-stick-mode và 3 dòng script #}
   <script src="/static/app.js" defer></script>
   <script src="/static/task7_editor.js" defer></script>
   <script src="/static/tldu_editor.js" defer></script>

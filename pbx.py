@@ -59,6 +59,28 @@ def row_covers(row, weekday: int) -> bool:
     return a <= weekday <= b if a <= b else (weekday >= a or weekday <= b)
 
 
+_SIG_KEYS = ("wday_start", "wday_finish", "mday_start", "mday_finish", "month_start", "month_finish")
+
+
+def row_sig(row) -> tuple:
+    """Nhận dạng 1 dòng nhóm giờ theo NGÀY áp dụng (thứ / ngày / tháng). Không dùng mã dòng: FreePBX xóa + tạo lại mọi dòng
+    (mã mới) mỗi lần Submit nhóm giờ, và mã khác nhau giữa voipca / voipcg. 'Mọi ngày / mọi tháng' có nhiều cách ghi:
+    tổng đài trả '-' / '*' hoặc cả khoảng (ngày 1–31, tháng jan–dec), cấu hình đã lưu có thể không có khóa đó -> coi như nhau"""
+    def norm(v):
+        v = str(v or "").strip().lower()
+        return "" if v in ("-", "*") else v
+    sig = [norm(row.get(k)) for k in _SIG_KEYS]
+    for i, full in ((2, ("1", "31")), (4, ("jan", "dec"))):
+        if (sig[i].lstrip("0") or "0", sig[i + 1].lstrip("0") or "0") == full or (sig[i][:3], sig[i + 1][:3]) == full:
+            sig[i] = sig[i + 1] = ""
+    return tuple(sig)
+
+
+def match_row(rows: dict, ref: dict) -> list:
+    """Mã các dòng trong rows (đọc từ tổng đài) cùng ngày áp dụng với dòng ref (vd dòng bình thường đã lưu)"""
+    return [rid for rid, row in rows.items() if row_sig(row) == row_sig(ref)]
+
+
 def row_time(row, which) -> str:
     """'start' / 'finish' -> 'HH:MM'"""
     return f"{int(row.get(f'hour_{which}') or 0):02d}:{int(row.get(f'minute_{which}') or 0):02d}"
@@ -87,6 +109,7 @@ class PbxSession:
         self.names = names or {}            # SML -> acc, chỉ để log dễ đối chiếu
         self.name = re.sub(r"^https?://", "", self.base).split(".")[0]     # voipca / voipcg
         self.changed = False
+        self.on_saved = None                # hàm(kind, id, thêm, gỡ) gọi sau mỗi lần LƯU THẬT – sổ ghi tool đã đổi gì
 
     # ---------- đăng nhập / mở trang
     def _need_login(self) -> bool:
@@ -203,6 +226,8 @@ class PbxSession:
         if sorted(after) != sorted(smls):
             raise RuntimeError(f"[{self.name}] Hàng đợi {queue}: lưu xong nhưng đọc lại chưa khớp (đang có {', '.join(after)}).")
         self.log(f"      ⇒ ✔ Đã lưu, đọc lại khớp. Hàng đợi giờ có {len(after)} người: {self.fmt(after)}")
+        if self.on_saved:
+            self.on_saved("queue", queue, added, removed)
         return True
 
     def fmt(self, smls) -> str:
@@ -216,15 +241,29 @@ class PbxSession:
             raise RuntimeError(f"[{self.name}] Không đọc được nhóm giờ {group_id} (giao diện tổng đài đổi?).")
         return rows
 
-    def write_timegroup(self, group_id, changes: dict) -> bool:
-        """changes: {id dòng: {"hour_finish": "23", "minute_finish": "59", ...}} -> chọn ô rồi Submit"""
+    def write_timegroup(self, group_id, changes: dict, ref_rows: dict | None = None) -> bool:
+        """changes: {id dòng: {"hour_finish": "23", "minute_finish": "59", ...}} -> chọn ô rồi Submit.
+        ref_rows = các dòng đã lưu (id cũ -> dòng): tìm dòng trên server này theo ngày áp dụng (row_sig), không theo id.
+        Không tìm thấy đúng 1 dòng -> lỗi (trước đây bỏ qua im lặng rồi báo 'đã đúng')"""
         rows = self.read_timegroup(group_id)
+        found, ref_of = {}, {}
+        for rid, fields in changes.items():
+            ref = (ref_rows or {}).get(rid)
+            hits = match_row(rows, ref) if ref is not None else ([rid] if rid in rows else [])
+            if len(hits) != 1:
+                what = f"dòng {row_days(ref)}" if ref else f"dòng mã {rid}"
+                have = "; ".join(f"{row_days(r)} {row_time(r, 'start')}–{row_time(r, 'finish')}" for r in rows.values())
+                raise RuntimeError(f"[{self.name}] Giờ tổng đài: tìm thấy {len(hits)} {what} trong nhóm giờ {group_id} (cần đúng 1) – "
+                                   f"tổng đài đang có: {have or 'không có dòng nào'}. Kiểm tra tay / bấm 'Lấy từ tổng đài hiện tại'.")
+            found[hits[0]] = fields
+            ref_of[hits[0]] = rid
+        changes = found
         def same(a, b):
             a, b = str(a or "").strip(), str(b or "").strip()
             return int(a) == int(b) if a.isdigit() and b.isdigit() else a.lower() == b.lower()
 
         todo = {rid: {k: str(v) for k, v in fields.items() if not same(rows.get(rid, {}).get(k), v)}
-                for rid, fields in changes.items() if rid in rows}
+                for rid, fields in changes.items()}
         todo = {rid: f for rid, f in todo.items() if f}
         if not todo:
             self.log(f"[{self.name}] Giờ tổng đài: đã đúng, không cần đổi.")
@@ -257,7 +296,16 @@ class PbxSession:
         self.page.get_by_role("button", name="Submit", exact=True).click()
         self.page.wait_for_timeout(3000)
         self.changed = True
-        self.log(f"      ⇒ ✔ Đã lưu giờ tổng đài.")
+        after = self.read_timegroup(group_id)   # đọc lại (mã dòng đã đổi sau Submit -> tìm theo ngày áp dụng)
+        for rid, fields in todo.items():
+            hit = match_row(after, rows[rid])
+            if len(hit) != 1 or any(not same(after[hit[0]].get(k), v) for k, v in fields.items()):
+                now = after[hit[0]] if len(hit) == 1 else {}
+                raise RuntimeError(f"[{self.name}] Giờ tổng đài {row_days(rows[rid])}: lưu xong nhưng đọc lại chưa khớp "
+                                   f"(đang {row_time(now, 'start')}–{row_time(now, 'finish')}).")
+        self.log("      ⇒ ✔ Đã lưu giờ tổng đài, đọc lại khớp.")
+        if self.on_saved:
+            self.on_saved("rows", group_id, [ref_of[rid] for rid in todo], [])
         return True
 
 

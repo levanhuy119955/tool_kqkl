@@ -43,6 +43,11 @@ LƯU Ý PHÂN BIỆT CÁC NHÓM DỄ NHẦM LẪN:
 
 4. Nhóm đóng hồ sơ, không tạo Work — phân biệt theo LÝ DO đóng:
    - KXL: khách chỉ CẢM ƠN hoặc xác nhận không còn yêu cầu gì — không liên quan đến 1 yêu cầu cụ thể trước đó.
+     KXL còn gồm các thư KHÔNG CẦN AI XỬ LÝ: thư báo gửi mail thất bại (Undelivered, Returned to Sender, Delivery
+     failure, 系统退信), auto-reply/nghỉ phép, quảng cáo/mời hội thảo/chào hàng, mail lừa đảo gửi THẲNG vào hòm thư
+     (xem mục 6), nhà cung cấp gửi hóa đơn cho Bkav, và khách trả lời mẫu thư Bkav mà KHÔNG viết gì và KHÔNG có tệp
+     đính kèm (chỉ còn phần trích dẫn thư cũ). Trả lời KHÔNG chữ nhưng CÓ tệp đính kèm thì KHÔNG phải KXL — xét theo
+     mẫu thư (vd trả lời "Hướng dẫn thanh toán phí" kèm tệp → CongNoCA).
    - DXLAC: khách XÁC NHẬN/phản hồi cho 1 yêu cầu CỤ THỂ mà HTKT đã xử lý xong trước đó (cần đối chiếu lịch sử ticket).
 
 5. QUAN TRỌNG: KHÔNG có nhãn "XTT" trong danh sách để bạn chọn. Việc khách hàng đã được định danh
@@ -50,8 +55,9 @@ LƯU Ý PHÂN BIỆT CÁC NHÓM DỄ NHẦM LẪN:
    của bạn CHỈ là xác định đúng Ý ĐỊNH/nhu cầu của khách dựa trên nội dung, kể cả khi email không nêu
    MST/SĐT/tên công ty — đừng vì thiếu các thông tin đó mà từ chối phân loại hay chọn nhãn khác đi.
 
-6. GiaMao: CHỈ chọn khi nội dung có dấu hiệu lừa đảo/giả mạo thương hiệu công ty (mail đáng ngờ khách
-   chuyển tiếp để cảnh báo/hỏi xác minh) — không phải mail gia hạn hợp lệ từ công ty.
+6. GiaMao: CHỈ chọn khi KHÁCH HÀNG BÁO HOẶC HỎI về mail/SMS/cuộc gọi giả danh Bkav (chuyển tiếp mail đáng ngờ
+   hỏi thật hay giả, báo bị lừa) — không phải mail gia hạn hợp lệ từ công ty. Bản thân mail lừa đảo/phishing gửi
+   THẲNG vào hòm thư (đòi đổi mật khẩu, "tin nhắn chưa đọc", chia sẻ tài liệu, giả CSGT/thuế...) → KXL, KHÔNG phải GiaMao.
 
 7. EMAIL CHỨA NHIỀU YÊU CẦU ĐỘC LẬP: một email có thể chứa nhiều yêu cầu cần CÁC BỘ PHẬN/LUỒNG XỬ LÝ
    KHÁC NHAU xử lý — khi đó phải trả về NHIỀU mục trong "requests", mỗi mục một nhãn, KHÔNG được gộp
@@ -87,6 +93,16 @@ Nếu không chắc chắn giữa 2 nhãn cho cùng 1 yêu cầu, chọn nhãn c
      → HTKT (khách đang làm tiếp việc với NV kỹ thuật), KHÔNG phải CapLai.
    - Khách TỰ gửi (không có NGỮ CẢNH): tiêu đề và nội dung cùng hướng thì tin cậy cao; tiêu đề và nội dung mâu thuẫn
      hoặc tiêu đề quá chung chung mà nội dung cũng không rõ ý định → confidence KHÔNG quá 0.7.
+
+10. THANH TOÁN / HÓA ĐƠN TÀI CHÍNH (hóa đơn BKAV xuất cho khách) — phân biệt theo VIỆC CHÍNH khách cần:
+   - CongNoCA: CHỦ YẾU BÁO ĐÃ TRẢ TIỀN (UNC, ảnh/lệnh chuyển khoản, "đã CK", "đã thanh toán, gia hạn giúp", nhờ
+     kiểm tra tiền, chưa thấy giấy đề nghị thanh toán) — cho MỌI sản phẩm (CKS, TVAN, IVAN, eHĐ, eQLHĐ...).
+   - MailMTCloi: CHỦ YẾU ĐÒI HÓA ĐƠN (xuất hóa đơn giúp, gửi lại / chưa nhận được hóa đơn, cộng thêm hóa đơn) — kể
+     cả khi có nhắc đã chuyển khoản; và thư hệ thống "Thông báo gửi Mã tra cứu Hóa đơn ... không thành công".
+   - HOPDONG: hóa đơn Bkav ĐÃ XUẤT nhưng SAI thông tin cần điều chỉnh/xuất lại, xin lại hóa đơn cũ của năm trước,
+     hoàn tiền thừa. (Hóa đơn do KHÁCH tự xuất cho khách của họ bị sai/lỗi → eHDKT.)
+   - "Đã thanh toán + gia hạn giúp + xuất hóa đơn" cho CÙNG một giao dịch là MỘT yêu cầu (chọn CongNoCA hoặc
+     MailMTCloi theo việc chính ở trên) — KHÔNG tách thêm GHPS/MuaeHD/... thành mục riêng.
 """
 
 

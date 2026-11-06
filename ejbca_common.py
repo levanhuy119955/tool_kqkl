@@ -78,7 +78,7 @@ def web_login_context_kwargs() -> dict:
         if key is None or cert is None:
             raise ValueError("file .p12 không có cặp khóa + chứng thư")
     except Exception as exc:
-        raise RuntimeError("Không mở được chứng thư đăng nhập EJBCA: sai mật khẩu hoặc file không phải .p12 hợp lệ "
+        raise RuntimeError("Không mở được chứng thư đăng nhập EJBCA: mật khẩu file .p12 chưa khớp hoặc file không phải .p12 hợp lệ "
                            "(kiểm tra 'Mật khẩu chứng thư đăng nhập EJBCA' ở tab Cấu hình).") from exc
     import inspect
     from playwright.sync_api import Browser

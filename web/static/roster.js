@@ -180,7 +180,7 @@
       state.viewing = "";
     }
     state.checks = null;
-    state.warnings = [];
+    state.warnings = fin ? [...(fin.draft.warnings || [])] : [];     // gồm ghi chú 'đồng bộ từ CCS' của lịch đã chốt
     state.dirty = false;
   };
 
@@ -823,9 +823,10 @@
   const chipFor = (acc, key, iso, sid) => {
     const wk = `${lower(acc)}|${iso}|${sid}`;
     const w = state.work[wk] || (state.work[wk] = {primary: configPrimary(acc), extras: []});
-    const chip = el("div", "rs-drag");
+    const chip = el("div", `rs-drag${w.auto ? " is-auto" : ""}`);
     chip.draggable = true;
-    chip.title = "Kéo sang ca khác để chuyển (giữ Ctrl khi thả = sao chép)";
+    chip.title = w.auto ? "Tool tự thêm khi đồng bộ từ lịch CCS – đang phân Nghe mặc định, xem lại việc rồi ✔ Chốt lại"
+      : "Kéo sang ca khác để chuyển (giữ Ctrl khi thả = sao chép)";
     chip.addEventListener("dragstart", (e) => { dragInfo = {acc, from: key}; e.dataTransfer.effectAllowed = "copyMove"; e.dataTransfer.setData("text/plain", acc); chip.classList.add("is-dragging"); });
     chip.addEventListener("dragend", () => { chip.classList.remove("is-dragging"); dragInfo = null; });
     const name = el("strong", "", acc);
@@ -835,7 +836,7 @@
     sel.title = "Việc chính (chỉ việc NV được tick ở tab Cấu hình → Nhân sự)";
     allowedGroups(acc).forEach((g) => sel.add(new Option(groupLabel(g), g, false, g === w.primary)));
     if (!allowedGroups(acc).includes(w.primary)) sel.add(new Option(groupLabel(w.primary), w.primary, true, true));
-    sel.addEventListener("change", () => { w.primary = sel.value; w.extras = w.extras.filter((g) => g !== sel.value); state.dirty = true; renderWork(); scheduleCheck(); });
+    sel.addEventListener("change", () => { w.primary = sel.value; delete w.auto; w.extras = w.extras.filter((g) => g !== sel.value); state.dirty = true; renderWork(); scheduleCheck(); });
     const tog = (g, label) => {
       const can = allowedGroups(acc).includes(g) || w.extras.includes(g);
       const b = button(label, `rs-tog${w.extras.includes(g) ? " is-on" : ""}`, can ? `Bật / tắt kiêm ${groupLabel(g)}` : `${acc} chưa được tick ${groupLabel(g)} ở tab Cấu hình → Nhân sự`, () => {

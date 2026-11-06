@@ -419,9 +419,9 @@ def _login(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event):
             hinted = True
         _sleep(1, stop_event, pause_event, page)
     if hidden:
-        raise RuntimeError("Không đăng nhập được CCS (sai tài khoản/mật khẩu, hoặc CCS đòi nhập OTP / đăng nhập tay). "
+        raise RuntimeError("Không đăng nhập được CCS (CCS đòi nhập OTP / đăng nhập tay, hoặc tài khoản / mật khẩu CCS chưa đúng). "
                            "Nếu cần nhập tay: bỏ tick 'Chạy Chrome ẩn' trong ⚙ Cài đặt chung rồi chạy lại.")
-    raise RuntimeError(f"Không đăng nhập được CCS sau {LOGIN_WAIT_SEC // 60} phút (sai tài khoản/mật khẩu hoặc chưa nhập OTP).")
+    raise RuntimeError(f"Không đăng nhập được CCS sau {LOGIN_WAIT_SEC // 60} phút (chưa nhập OTP, hoặc tài khoản / mật khẩu CCS chưa đúng).")
 
 
 def _fill_date(page, inp, d: datetime.date, time_str: str, label: str, log_callback):

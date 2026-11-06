@@ -34,6 +34,7 @@ from .cap_nhat_thu import CAP_NHAT_THU_ENABLED, cap_nhat_thu, precheck, _confirm
 from .chuyen_nv import HANDOFF_USERS, pick_user, advance_user, hand_off
 from .classify import classify_email, prompt_fingerprint
 from . import subject_rules
+from . import ho_so_khac
 from .redact import redact_sensitive
 
 BASE_DIR = DATA_DIR
@@ -411,6 +412,8 @@ def threshold_for(category: str) -> float:
 # True = chạy trình duyệt ẩn (không hiện cửa sổ) — dùng khi chạy nền/tự động theo lịch (Task Scheduler).
 # False (mặc định) = hiện cửa sổ trình duyệt để quan sát khi chạy tay/kiểm tra.
 HEADLESS = os.environ.get("RPA_HEADLESS", "0") == "1"
+# ICD liên kết bản 2: tìm ICD ở hồ sơ khác – off / log (chỉ ghi "sẽ làm gì") / on
+LINK_OTHER_PROFILES = (os.environ.get("RPA_LINK_OTHER_PROFILES") or "log").strip().lower()
 
 # Work_Id dùng để tạo ICD liên kết khi đã có ICD mua mới/gia hạn cùng loại đang mở cho khách hàng
 # (theo yêu cầu nghiệp vụ: không chuyển bình thường nữa, mà nối vào NV đang giữ ICD cũ).
@@ -676,17 +679,23 @@ def get_mail_content(page, mail_id: str) -> dict:
         body = "\n".join(body_lines).strip()
     else:
         body = text.strip()
+    # Người gửi ("Gửi từ: Tên [email]") – để tìm ICD ở hồ sơ khác theo email (ICD liên kết bản 2)
+    sender_line = (re.search(r"Gửi từ:\s*(.+)", text) or [None, ""])[1]
+    sender_email = (re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", sender_line) or [""])[0].lower()
     # Che mật khẩu/OTP/PIN ngay tại đây: mọi nơi dùng mail (gửi AI, ghi log) chỉ thấy bản đã che.
-    return {"subject": redact_sensitive(subject), "body": redact_sensitive(body)}
+    return {"subject": redact_sensitive(subject), "body": redact_sensitive(body), "sender": sender_email,
+            "sender_name": sender_line.split("[")[0].strip()}
+
+
+def support_url(customer_id, incident_id) -> str:
+    """Link trang hồ sơ KH Support.aspx của 1 incident (in vào log để NV bấm mở kiểm tra)."""
+    return (f"{CCS_BASE_URL}/Managements/MasterPage/Support.aspx"
+            f"?Customer_Id={customer_id}&Incident_Id={incident_id}&Work_Id={WORK_ID}")
 
 
 def goto_support_page(page, customer_id: str, incident_id: str):
     """Mở (hoặc mở lại) trang hồ sơ KH Support.aspx cho 1 incident cụ thể."""
-    safe_goto(
-        page,
-        f"{CCS_BASE_URL}/Managements/MasterPage/Support.aspx"
-        f"?Customer_Id={customer_id}&Incident_Id={incident_id}&Work_Id={WORK_ID}",
-    )
+    safe_goto(page, support_url(customer_id, incident_id))
     page.wait_for_load_state("domcontentloaded")
     page.wait_for_timeout(2000)
 
@@ -901,7 +910,7 @@ def extract_msts(text: str) -> set:
 
 
 def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: str | None = None,
-                          mail_msts: set | None = None) -> dict | None:
+                          mail_msts: set | None = None, staff_of=None) -> dict | None:
     """Tìm dòng ICD đang mở (is_open=True), KHÁC exclude_incident_id (thường là incident hiện tại),
     có mô tả khớp từ khóa của category (heuristic), áp dụng thêm các bộ lọc:
       - Nếu category thuộc nhóm CKS: chỉ xét ICD có Work trong PURCHASE_FAMILY_WORK_IDS[category].
@@ -912,9 +921,11 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
     trong bảng: khách có 2 ICD mua đang mở của 2 NV thì có thể giao nhầm NV giữ ICD cũ hơn.)"""
     rule = RULES["labels"].get(category) or {}
     keywords = rule.get("keywords") or []
-    if not rule.get("enabled") or not keywords:
-        return None
     allowed_work_ids = set(rule.get("work_ids") or []) or None      # rỗng = mọi Work
+    # ICD liên kết bản 2 (05/11): đã khoanh Work thì KHÔNG cần khớp từ khóa (từ khóa quá lỏng); chỉ khi để trống Work
+    # (xét mọi Work) mới bắt buộc từ khóa để khỏi nối nhầm ICD kỹ thuật / ICD khác loại.
+    if not rule.get("enabled") or (allowed_work_ids is None and not keywords):
+        return None
 
     found = []
     for row in rows:
@@ -925,7 +936,7 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
         desc_lower = link_rules.fold(row["description"])         # bỏ dấu + hoa thường: hóa = hoá, 'gia han' = 'gia hạn'
         if any(link_rules.fold(ex) in desc_lower for ex in EXCLUDE_DESC_KEYWORDS):
             continue
-        if not any(link_rules.fold(kw) in desc_lower for kw in keywords):
+        if allowed_work_ids is None and not any(link_rules.fold(kw) in desc_lower for kw in keywords):
             continue
         # Mô tả ICD có ghi MST mà KHÔNG trùng MST nào trong mail → ICD của đơn vị khác (vd mail TVAN 0110740430 bị khớp
         # nhầm ICD "Mời GH IVAN … 0107552973"): không liên kết. ICD không ghi MST thì giữ nguyên cách khớp cũ.
@@ -935,9 +946,87 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
                 continue
         if row["handler"].lower().startswith(POOL_HANDLER_PREFIX):
             continue  # tài khoản kho chung — bỏ qua, tìm dòng tiếp theo
+        if staff_of is not None:
+            staff = staff_of(row["work_id"])           # None = không đọc được danh sách -> bỏ qua điều kiện này (có log)
+            if staff is not None and row["handler"].strip().lower() not in staff:
+                print(f"  (Bỏ ICD {row['incident_id']}: {row['handler']} không có trong danh sách NV Work {row['work_id']})")
+                continue
         found.append(row)
     return max(found, key=lambda r: int(r["incident_id"]) if str(r["incident_id"]).isdigit() else 0,
                default=None)
+
+
+_STAFF_CACHE: dict = {}          # work_id -> (đọc lúc, {tên đăng nhập viết thường})
+STAFF_CACHE_SEC = 3600
+
+
+def get_work_staff(page, work_id) -> set | None:
+    """Tên đăng nhập (viết thường) các NV được cấu hình xử lý Work này = danh sách 'Chọn người xử lý' trong popup
+    'Tạo ICD' sau khi chọn Work. CHỈ ĐỌC: mở popup, chọn Work, đọc, ĐÓNG popup không Lưu. Nhớ 1 giờ / Work.
+    Không đọc được -> None (người gọi bỏ qua điều kiện này)."""
+    work_id = str(work_id or "").strip()
+    if not work_id.isdigit():
+        return None
+    hit = _STAFF_CACHE.get(work_id)
+    if hit and time.time() - hit[0] < STAFF_CACHE_SEC:
+        return hit[1]
+    btn_open = page.query_selector("#btnOpenPopupCreateNewICD")
+    if not btn_open:
+        print(f"  [CẢNH BÁO] Không thấy nút 'Tạo ICD' — không đọc được danh sách NV Work {work_id}.")
+        return None
+    staff = None
+    try:
+        btn_open.click()
+        page.wait_for_timeout(1000)
+        read_js = """() => Array.from(document.getElementById('ddlUserProcess')?.options || [])
+            .filter(o => o.value && o.value !== '0').map(o => o.text.split(' - ')[0].trim().toLowerCase())"""
+        # lượt 700: xóa sẵn option rồi đổi Work -> danh sách không nạp lại (rỗng). Giờ đổi Work giống hệt
+        # link_to_existing_icd (đã chạy đúng), rồi chờ danh sách KHÁC danh sách trước khi đổi.
+        before = page.evaluate(read_js)
+        ok = page.evaluate(
+            """(workId) => {
+                const sel = document.getElementById('ddlwork');
+                if (!sel || !Array.from(sel.options).some(o => o.value === String(workId))) return false;
+                sel.value = String(workId);
+                sel.dispatchEvent(new Event('change', {bubbles: true}));
+                if (window.jQuery) jQuery(sel).trigger('chosen:updated');
+                return true;
+            }""", work_id)
+        if not ok:
+            print(f"  [CẢNH BÁO] Popup 'Tạo ICD' không có Work {work_id} — không đọc được danh sách NV.")
+            return None
+        names = []
+        for _ in range(16):                      # tối đa ~8s
+            page.wait_for_timeout(500)
+            names = page.evaluate(read_js)
+            if names and names != before:
+                break
+        # shortcut: hết 8s mà danh sách y như trước khi đổi Work -> coi như Work mới có đúng danh sách đó
+        # (Work mặc định của popup trùng Work cần đọc); nếu CCS nạp chậm hơn 8s thì có thể dùng nhầm danh sách cũ –
+        # dòng log số tài khoản trước/sau để soát, thấy hay trùng thì tăng thời gian chờ.
+        print(f"  (Popup 'Tạo ICD': trước khi chọn Work {work_id} có {len(before)} tài khoản, sau {len(names)})")
+        if names:
+            staff = set(names)
+            _STAFF_CACHE[work_id] = (time.time(), staff)
+            print(f"  (Đã đọc danh sách NV Work {work_id}: {len(staff)} tài khoản)")
+        else:
+            print(f"  [CẢNH BÁO] Danh sách người xử lý Work {work_id} rỗng / không tải được.")
+    except PlaywrightError as exc:
+        print(f"  [CẢNH BÁO] Lỗi khi đọc danh sách NV Work {work_id}: {exc}")
+    finally:
+        try:
+            close_btn = page.query_selector(".ui-dialog:has(#btnSaveUCCreateICD) .ui-dialog-titlebar-close")
+            if close_btn and close_btn.is_visible():
+                close_btn.click()
+                page.wait_for_timeout(500)
+            still = page.query_selector(".ui-dialog:has(#btnSaveUCCreateICD)")
+            if still and still.is_visible():
+                print(f"  [CẢNH BÁO] Popup 'Tạo ICD' (đọc NV Work {work_id}) CHƯA đóng được — không bấm Lưu.")
+            else:
+                print(f"  (Đã đóng popup 'Tạo ICD' không Lưu – Work {work_id})")
+        except PlaywrightError as exc:
+            print(f"  [CẢNH BÁO] Lỗi khi đóng popup 'Tạo ICD' (Work {work_id}): {exc}")
+    return staff
 
 
 def link_to_existing_icd(page, description: str, handler_name: str, link_work_id: int = LINK_WORK_ID) -> bool:
@@ -1180,7 +1269,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
         """Xử lý 1 Incident. Tách thành hàm để lỗi của 1 mail không làm sập cả lượt (xem vòng lặp
         gọi hàm này ở cuối _run)."""
         customer_id, incident_id = item["customer_id"], item["incident_id"]
-        print(f"\n── Hồ sơ {incident_id} (KH {customer_id}) · {datetime.datetime.now():%H:%M:%S}")
+        print(f"\n── Hồ sơ {incident_id} (KH {customer_id}) · {datetime.datetime.now():%H:%M:%S} · {support_url(customer_id, incident_id)}")
         if incident_id in load_manual_incidents():
             # Hồ sơ đã làm dở ở lượt chạy thật trước: KHÔNG xử lý lại (tránh tạo ICD trùng), nhưng nếu nó VẪN còn trong hàng đợi
             # (tức là chưa ai đóng / chuyển) thì chuyển cho NV theo cấu hình để xử lý tay; thử tối đa MAX_RETRIES+1 lần.
@@ -1376,6 +1465,62 @@ def run_pass(page, log_rows: list, username: str, password: str):
             if pre_plan and pre_plan.get("ok"):
                 return pre_plan["main_text"]
             return f"Tiêu đề: {mail['subject']}\n\n{mail['body']}"
+
+        def with_mail_link(text: str, mid) -> str:
+            """ICD liên kết (136): link thư ĐẶT ĐẦU mô tả để NV mở mail ngay, không bị cắt khi ô mô tả giới hạn độ dài"""
+            if not mid:
+                return text
+            return f"Link thư: {CCS_BASE_URL}/Managements/Mail/MailContent.aspx?Mail_Id={mid}&Incident_Id={incident_id}\n{text}"
+        def link_other_profile(req: dict, msts: set):
+            """ICD liên kết bản 2 – mục 12.2/12.3: hồ sơ chứa mail không có ICD cũ phù hợp -> tìm ở hồ sơ khác.
+            -> None (xử lý như bình thường) / mã trạng thái đóng hồ sơ mail (đã tạo ICD 136 ở hồ sơ kia) / 'HANDED_OFF'.
+            Chế độ 'log' hoặc DRY_RUN: chỉ in + ghi log 'sẽ làm gì', luôn trả None."""
+            cat = req["category"]
+            res = ho_so_khac.find_other_profile_icd(
+                page, CCS_BASE_URL, mail, customer_id, cat,
+                lambda rows: find_related_open_icd(rows, cat, mail_msts=msts, staff_of=lambda w: get_work_staff(page, w)),
+                log=print)
+            trial = LINK_OTHER_PROFILES != "on" or DRY_RUN
+            tag = "[THỬ – hồ sơ khác]" if trial else "[Hồ sơ khác]"
+            if res["status"] in ("none", "error"):
+                print(f"  {tag} Không nối sang hồ sơ khác: {res['why']}")
+                return None
+            if res["status"] == "many":
+                brief = "; ".join(f"hồ sơ {c['cid']} ICD {c['icd']['incident_id']} ({c['icd']['handler']})"
+                                  for c in res["candidates"][:5])
+                print(f"  {tag} {res['why']}: {brief}")
+                if trial:
+                    log_rows.append({**item, **mail, **req, "applied": "WOULD_HANDOFF_MANY_OTHER_PROFILES",
+                                     "reasoning": brief})
+                    return None
+                return "HANDED_OFF" if try_handoff(f"ICD liên kết: {res['why']} – {brief}", req) else None
+            icd, cid = res["icd"], res["cid"]
+            link_wk = link_work_for(cat)
+            other_link = ho_so_khac.support_link(CCS_BASE_URL, cid, icd["incident_id"])
+            print(f"  {tag} Hồ sơ {cid} ({res['why']}): ICD {icd['incident_id']} Work {icd['work_id']} đang mở, "
+                  f"NV {icd['handler']} -> {'SẼ ' if trial else ''}tạo ICD {link_wk} trên hồ sơ đó.")
+            if trial:
+                log_rows.append({**item, **mail, **req, "applied": "WOULD_LINK_OTHER_PROFILE",
+                                 "linked_to_handler": icd["handler"], "reasoning": f"hồ sơ {cid}: {res['why']}"})
+                return None
+            close_id, close_code = link_close_status(cat)
+            mail_profile = ho_so_khac.support_link(CCS_BASE_URL, customer_id, incident_id)
+            desc = with_mail_link(f"Thư nằm ở hồ sơ: {mail_profile}\n{link_description()}", mail_id)
+            goto_support_page(page, cid, icd["incident_id"])
+            try:
+                if not link_to_existing_icd(page, desc, icd["handler"], link_wk):
+                    raise LinkAssignFailed(f"không tạo được ICD liên kết ở hồ sơ {cid} — NV xử lý tay")
+            finally:
+                goto_support_page(page, customer_id, incident_id)      # về lại hồ sơ chứa mail để Cập nhật thư / đóng
+                open_incident_detail(page, incident_id)
+            if pre_plan and pre_plan.get("ok"):
+                pre_plan["main_text"] = (f"Đã tạo ICD {link_wk} cho {icd['handler']} ở hồ sơ khác: {other_link}\n"
+                                         + pre_plan["main_text"])
+            log_rows.append({**item, **mail, **req, "applied": "LINKED_ICD_OTHER_PROFILE",
+                             "linked_to_handler": icd["handler"], "reasoning": f"hồ sơ {cid}: {res['why']}"})
+            print(f"  -> đóng hồ sơ mail bằng {close_code}")
+            return close_id
+
         # Hồ sơ có YÊU CẦU PHỤ mà AI chưa chắc: nếu cứ xử lý yêu cầu chính rồi đóng hồ sơ thì yêu cầu phụ bị bỏ sót (không
         # ai làm). Đã cấu hình chuyển NV → chuyển CẢ hồ sơ cho NV ngay từ đầu, chưa đụng gì trên CCS.
         if (HANDOFF_USERS and len(requests) > 1 and primary_req.get("confidence", 0) >= threshold_for(primary_req["category"])
@@ -1419,11 +1564,11 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 open_incident_detail(page, incident_id)
             primary_link = (
                 find_related_open_icd(icd_rows, primary_req["category"], exclude_incident_id=incident_id,
-                                      mail_msts=mail_msts)
+                                      mail_msts=mail_msts, staff_of=lambda w: get_work_staff(page, w))
                 if primary_req["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
             if primary_link:
-                desc = link_description()
+                desc = with_mail_link(link_description(), mail_id)
                 link_wk = link_work_for(primary_req["category"])
                 close_id, close_code = link_close_status(primary_req["category"])
                 if DRY_RUN:
@@ -1440,18 +1585,27 @@ def run_pass(page, log_rows: list, username: str, password: str):
                                       "linked_to_handler": primary_link["handler"]})
                 targets.append((incident_id, primary_req, close_id))
             else:
-                targets.append((incident_id, primary_req, primary_req.get("incident_status_id")))
+                other = (link_other_profile(primary_req, mail_msts)
+                         if primary_req["category"] in PURCHASE_FAMILY_CATEGORIES and LINK_OTHER_PROFILES != "off" else None)
+                if other == "HANDED_OFF":
+                    return
+                if other:
+                    created_icd = True
+                    targets.append((incident_id, primary_req, other))
+                else:
+                    targets.append((incident_id, primary_req, primary_req.get("incident_status_id")))
 
         for extra in requests[1:]:
             if not is_confident(extra):
                 continue  # bỏ qua hoàn toàn yêu cầu phụ này — không tạo ICD gì cho nó
 
             extra_link = (
-                find_related_open_icd(icd_rows, extra["category"], mail_msts=mail_msts)
+                find_related_open_icd(icd_rows, extra["category"], mail_msts=mail_msts,
+                                      staff_of=lambda w: get_work_staff(page, w))
                 if extra["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
             if extra_link:
-                desc = extra.get("_mail_text") or link_description()
+                desc = with_mail_link(extra.get("_mail_text") or link_description(), extra.get("_mail_id") or mail_id)
                 extra_wk = link_work_for(extra["category"])
                 if DRY_RUN:
                     print(f"  [DRY_RUN] Yêu cầu phụ {extra['category']}: KH đã có ICD "
@@ -1656,7 +1810,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
         hc = hang_count(inc_id)
         if hc >= 2:
             # Xử lý hồ sơ này đã treo >= 2 lần: KHÔNG xử lý nữa. Chuyển cho NV (nếu đã cấu hình); treo >= 3 lần (cả chuyển cũng treo) → bỏ qua.
-            print(f"\n── Hồ sơ {inc_id} (KH {item['customer_id']}) · {datetime.datetime.now():%H:%M:%S}")
+            print(f"\n── Hồ sơ {inc_id} (KH {item['customer_id']}) · {datetime.datetime.now():%H:%M:%S} · "
+                  f"{support_url(item['customer_id'], inc_id)}")
             if hc >= 3 or DRY_RUN or not HANDOFF_USERS:
                 why = ("cả việc chuyển NV cũng bị treo" if hc >= 3 else "chưa cấu hình chuyển NV" if not HANDOFF_USERS else "chế độ thử")
                 print(f"  [HỒ SƠ TREO {hc} LẦN] {why} → bỏ qua, để NV xử lý tay (xóa khỏi hang_state.json để thử lại).")
@@ -1725,7 +1880,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
 
 def run_loop(every_minutes: float, once: bool, sleep):
     """Bản web: đăng nhập CCS 1 lần, quét hàng đợi mỗi every_minutes phút tới khi bấm Dừng / tới giờ tắt (lịch).
-    Lỗi CCS / mạng / AI -> ghi log, đăng nhập lại, đợi vòng sau (KHÔNG dừng task). Sai mật khẩu -> dừng hẳn.
+    Lỗi CCS / mạng / AI -> ghi log, đăng nhập lại, đợi vòng sau (KHÔNG dừng task). CCS từ chối đăng nhập -> dừng hẳn.
     sleep(giây): hàm chờ của web (ném InterruptedError khi bấm Dừng)."""
     username, password = load_ccs_credentials()
     with sync_playwright() as p:

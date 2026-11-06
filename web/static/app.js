@@ -205,16 +205,48 @@
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-metric-prompts]")) document.querySelector(".topbar [data-prompt-open]")?.click();
   });
-  // Tổng quan: làm mới "Cần xử lý ngay" + "Kết quả hôm nay" mỗi phút (tab đang hiện), không tải lại cả trang
-  const homeLive = document.querySelector("[data-home-live]");
-  if (homeLive) {
+  // Tổng quan: bộ lọc bảng "Task của bạn" (Tất cả / Có lỗi / Đang chạy) – giữ nguyên khi vùng bảng tự làm mới
+  let homeFilter = "";
+  const applyHomeFilter = () => document.querySelectorAll(".ov-row").forEach((row) => {
+    row.classList.toggle("is-hidden", Boolean(homeFilter) && row.dataset.state !== homeFilter);
+  });
+  document.querySelector("[data-ov-filter]")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-filter]");
+    if (!button) return;
+    homeFilter = button.dataset.filter;
+    button.parentElement.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("is-on", b === button));
+    applyHomeFilter();
+  });
+  // Tổng quan: làm mới các vùng [data-home-live] (Cần xử lý ngay, bảng task, Lịch hôm nay) mỗi phút khi tab đang hiện
+  const homeLive = [...document.querySelectorAll("[data-home-live]")];
+  // Lịch hôm nay cuộn trong khung: đưa vạch 'bây giờ' lên khoảng 1/3 trên để thấy cả việc vừa chạy lẫn sắp chạy
+  const scrollTodayToNow = () => {
+    const box = document.querySelector("#today-plan > [data-home-live]");
+    const now = box?.querySelector(".ov-now");
+    if (!box || !now || box.scrollHeight <= box.clientHeight || box.matches(":hover")) return;
+    // offsetTop tính từ khung (CSS đặt position: relative) -> không lệch vì hiệu ứng hiện dần (transform) lúc mới tải
+    box.scrollTop = Math.max(0, now.offsetTop - box.clientHeight / 3);
+  };
+  // khung đổi cỡ (lúc tải trang chưa đủ cao để cuộn, font xong, đổi cỡ cửa sổ) -> cuộn lại; lần gọi đầu chạy ngay khi gắn
+  const todayBox = document.querySelector("#today-plan > [data-home-live]");
+  if (todayBox && window.ResizeObserver) new ResizeObserver(scrollTodayToNow).observe(todayBox);
+  else scrollTodayToNow();
+  if (homeLive.length) {
     window.setInterval(async () => {
       if (document.hidden) return;
       try {
         const response = await fetch(window.location.pathname, {credentials: "same-origin"});
         if (!response.ok) return;
-        const fresh = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-home-live]");
-        if (fresh) homeLive.replaceChildren(...fresh.childNodes);
+        const fresh = new DOMParser().parseFromString(await response.text(), "text/html").querySelectorAll("[data-home-live]");
+        if (fresh.length !== homeLive.length) return;
+        homeLive.forEach((region, index) => {
+          // bỏ hiệu ứng hiện dần ở lần làm mới (chỉ chạy lúc mở trang)
+          fresh[index].querySelectorAll("[style*='--i']").forEach((node) => { node.style.animation = "none"; });
+          fresh[index].querySelectorAll(".result-bar span").forEach((node) => { node.style.animation = "none"; });
+          region.replaceChildren(...fresh[index].childNodes);
+        });
+        applyHomeFilter();
+        scrollTodayToNow();
       } catch { /* mất mạng tạm thời: lần sau thử lại */ }
     }, 60000);
   }
@@ -852,6 +884,26 @@
     const empty = logPanel?.querySelector("[data-log-empty]");
     if (empty) empty.hidden = Boolean(logPanel.querySelector(".log-line"));
   };
+  // Link http(s) trong log -> thẻ <a> mở tab mới (link hồ sơ CCS: chữ ngắn "↗ Mở hồ sơ"); data-raw giữ nguyên văn để Tải log.
+  const linkifyLog = (el, value) => {
+    el.dataset.raw = value;
+    const parts = value.split(/(https?:\/\/[^\s<>"']+)/);
+    if (parts.length === 1) {
+      el.textContent = value;
+      return;
+    }
+    el.replaceChildren(...parts.map((part, i) => {
+      if (i % 2 === 0) return document.createTextNode(part);
+      const a = document.createElement("a");
+      a.href = part;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.title = part;
+      a.className = "log-link";
+      a.textContent = /\/Support\.aspx\?/i.test(part) ? "↗ Mở hồ sơ" : part;
+      return a;
+    }));
+  };
   const appendLogLine = (record) => {
     const log = logPanel?.querySelector("[data-run-log]");
     if (!log || !record || typeof record.text !== "string") return;
@@ -875,7 +927,7 @@
     marker.textContent = level === "success" ? "✓" : level === "warning" ? "!" : level === "error" ? "×" : "•";
     const text = document.createElement("span");
     const raw = record.text.replace(/^\n+/, "");
-    text.textContent = raw;
+    linkifyLog(text, raw);
     line.append(time, marker, text);
     // Dòng "── ..." mở 1 khung riêng (vd. từng thư của task Gán thư); "=====" (tổng kết) đóng khung.
     let block = log.lastElementChild?.classList.contains("log-block") && !log.lastElementChild.dataset.closed
@@ -885,7 +937,7 @@
       block = document.createElement("section");
       block.className = "log-block";
       line.classList.add("log-block-head");
-      text.textContent = raw.replace(/^\s*──\s*/, "");
+      linkifyLog(text, raw.replace(/^\s*──\s*/, ""));
       log.append(block);
     } else if (/^\s*(=====|··)/.test(raw) && block) {     // "··" = dòng gộp ngoài khung (vd thư bỏ qua)
       block.dataset.closed = "1";
@@ -1108,7 +1160,7 @@
   document.querySelectorAll("[data-copy-log]").forEach((button) => {
     button.addEventListener("click", async () => {
       const text = Array.from(logPanel.querySelectorAll(".log-line"))
-        .map((line) => `${line.querySelector("time").textContent} ${line.lastElementChild.textContent}`)
+        .map((line) => `${line.querySelector("time").textContent} ${line.lastElementChild.dataset.raw ?? line.lastElementChild.textContent}`)
         .join("\n");
       try {
         await navigator.clipboard.writeText(text);
@@ -1121,7 +1173,7 @@
   document.querySelectorAll("[data-download-log]").forEach((button) => {
     button.addEventListener("click", () => {
       const text = Array.from(logPanel.querySelectorAll(".log-line"))
-        .map((line) => `${line.querySelector("time").textContent} ${line.lastElementChild.textContent}`)
+        .map((line) => `${line.querySelector("time").textContent} ${line.lastElementChild.dataset.raw ?? line.lastElementChild.textContent}`)
         .join("\r\n");
       const blob = new Blob([text], {type: "text/plain;charset=utf-8"});
       const url = URL.createObjectURL(blob);
@@ -1234,6 +1286,23 @@
       if (className) node.className = className;
       if (text !== undefined) node.textContent = text;
       return node;
+    };
+    // Chú thích ô cấu hình: dòng đầu = tóm tắt luôn hiện, phần sau (sau xuống dòng) bấm "chi tiết" mới hiện
+    const configHelp = (text) => {
+      const [summary, ...rest] = String(text).split("\n");
+      const box = element("small", "config-field-help", summary);
+      if (!rest.join("").trim()) return box;
+      const more = element("span", "config-help-more");
+      more.textContent = " " + rest.join(" ");
+      more.hidden = true;
+      const toggle = element("button", "config-help-toggle", "chi tiết");
+      toggle.type = "button";
+      toggle.addEventListener("click", () => {
+        more.hidden = !more.hidden;
+        toggle.textContent = more.hidden ? "chi tiết" : "thu gọn";
+      });
+      box.append(more, " ", toggle);
+      return box;
     };
     const buildListEditor = (items, field, fieldState, onChange) => {
       const box = element("div", "config-list-editor");
@@ -1436,7 +1505,7 @@
         heading.append(lock);
       }
       wrapper.append(heading, input);
-      if (field.help) wrapper.append(element("small", "config-field-help", field.help));
+      if (field.help) wrapper.append(configHelp(field.help));
       input.dataset.configKey = field.key;
       input.dataset.configType = type;
       input.dataset.dirty = "false";
@@ -2329,7 +2398,7 @@
             ? undefined
             : field.has_override ? field.value : (data.effective?.[field.key] ?? field.value ?? field.default);
           wrapper.append(createConfigControl(field, value, fieldState));
-          if (field.help) wrapper.append(element("small", "config-field-help", field.help));
+          if (field.help) wrapper.append(configHelp(field.help));
           const actions = element("div", "config-field-actions");
           if (field.type !== "secret" && field.has_override) {
             const reset = element("button", "button-secondary", "Bỏ ghi đè");

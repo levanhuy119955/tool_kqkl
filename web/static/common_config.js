@@ -459,7 +459,18 @@ Bấm để mở tab Cấu hình của task này (Ctrl + bấm = mở tab mới)
     const qMain = text(x.queue_main, (v) => { x.queue_main = v; }); qMain.className = "sch-num";
     const qOver = text(x.queue_overflow, (v) => { x.queue_overflow = v; }); qOver.className = "sch-num";
     q.append("chính", qMain, "tràn", qOver);
-    conn.append(line("Hàng đợi", q, "6801 = hàng đợi chính Phòng 1; cuộc gọi chờ quá 45 giây tràn sang 6803. Hàng đợi Phòng 2 (6805 / 6901) chưa dùng."));
+    conn.append(line("Hàng đợi", q, "6801 = hàng đợi chính Phòng 1; cuộc gọi chờ quá 45 giây tràn sang 6803."));
+    // Phòng 2: chưa lưu ô nào thì hiện mặc định 6805 / 6901 (lưu trống = không làm hàng đợi đó)
+    if (x.p2_queue_main === undefined) x.p2_queue_main = "6805";
+    if (x.p2_queue_overflow === undefined) x.p2_queue_overflow = "6901";
+    const q2 = el("div", "sch-inline");
+    const q2Main = text(x.p2_queue_main, (v) => { x.p2_queue_main = v; }); q2Main.className = "sch-num";
+    const q2Over = text(x.p2_queue_overflow, (v) => { x.p2_queue_overflow = v; }); q2Over.className = "sch-num";
+    q2.append("chính", q2Main, "tràn", q2Over);
+    conn.append(line("Hàng đợi Phòng 2", q2, "Tool CHỈ đụng SML Phòng 1 trong 2 hàng đợi này, KHÔNG thêm / gỡ SML Phòng 2. " +
+      "Gỡ NV Phòng 1 (không Nghe) ở cả 2; thêm người Nghe chỉ vào hàng đợi tràn (6901 – ngày thường Phòng 1 có trong đó); " +
+      "hàng đợi chính 6805 không thêm (chỉ cấu hình tay khi sự vụ). Sáng hôm sau trả phần Phòng 1 của 6901 về bình thường. " +
+      "Xóa trống ô = tool không làm hàng đợi đó."));
     const tg = text(x.timegroup_id, (v) => { x.timegroup_id = v; }, "vd 213"); tg.className = "sch-num";
     conn.append(line("Nhóm giờ", tg, "Mã nhóm giờ trên trang Time Groups – '1854-082018 <213>' là 213."));
     grid.append(conn);
@@ -488,7 +499,7 @@ Bấm để mở tab Cấu hình của task này (Ctrl + bấm = mở tab mới)
       actions.append(take, use);
     }
     normal.append(actions, progress);
-    [x.queue_main, x.queue_overflow].filter(Boolean).forEach((qid) => {
+    [x.queue_main, x.queue_overflow, x.p2_queue_overflow].filter(Boolean).forEach((qid) => {
       const area = el("textarea", "cc-textarea"); area.rows = 3;
       area.value = ((x.normal_queues || {})[qid] || []).join(", "); area.disabled = !data.can_edit;
       area.addEventListener("input", () => {
@@ -499,27 +510,34 @@ Bấm để mở tab Cấu hình của task này (Ctrl + bấm = mở tab mới)
       const showNames = () => {
         const byS = Object.fromEntries((state.staff || []).filter((p) => p.sml).map((p) => [String(p.sml), p.acc]));
         const smls = ((x.normal_queues || {})[qid] || []);
-        who.textContent = smls.length ? `${smls.length} người: ` + smls.map((sm) => byS[sm] ? `${byS[sm]} (${sm})` : `SML ${sm} (chưa có trong Nhân sự)`).join(", ") : "";
+        const p2 = qid === x.p2_queue_overflow && qid !== x.queue_main && qid !== x.queue_overflow;
+        const shown = p2 ? smls.filter((sm) => byS[sm]) : smls;      // hàng đợi Phòng 2: chỉ hiện người có trong Nhân sự
+        who.textContent = shown.length ? `${p2 ? "Phòng 1 " : ""}${shown.length} người: ` + shown.map((sm) => byS[sm] ? `${byS[sm]} (${sm})` : `SML ${sm} (chưa có trong Nhân sự)`).join(", ")
+          + (p2 && smls.length > shown.length ? ` · ${smls.length - shown.length} SML Phòng 2 (tool không đụng)` : "") : "";
       };
       area.addEventListener("input", showNames);
       showNames();
       const cell = el("div"); cell.append(area, who);
-      normal.append(line(`SML ${qid}`, cell, `SML nghe NGÀY THƯỜNG của hàng đợi ${qid} – sáng hôm sau tool ghi đúng danh sách này lên tổng đài để trả lại. ` +
+      normal.append(line(`SML ${qid}`, cell, qid === x.p2_queue_overflow && qid !== x.queue_main && qid !== x.queue_overflow
+        ? `Hàng đợi Phòng 2 – sáng hôm sau tool chỉ trả PHẦN PHÒNG 1 (SML có trong Nhân sự, Phòng 1) về đúng danh sách này; SML Phòng 2 giữ như đang có trên tổng đài.`
+        : `SML nghe NGÀY THƯỜNG của hàng đợi ${qid} – sáng hôm sau tool ghi đúng danh sách này lên tổng đài để trả lại. ` +
         "Danh sách RIÊNG của Tự động cấu hình trực (khác cột 'Nghe chính' của Kiểm tra tỷ lệ). Cách nhau dấu phẩy, vd 3293, 3945, 7601."));
     });
     const rows = Object.entries(x.normal_rows || {});
     if (rows.length) {
       const table = el("table", "sch-table");
-      table.innerHTML = "<thead><tr><th>Dòng</th><th>Thứ</th><th>Giờ bình thường</th></tr></thead>";
+      // không hiện mã dòng: FreePBX đổi mã mỗi lần Submit nhóm giờ, tool tìm dòng theo Thứ (pbx.row_sig)
+      table.innerHTML = "<thead><tr><th>Thứ</th><th>Giờ bình thường</th></tr></thead>";
       const tb = el("tbody");
-      rows.forEach(([rid, r]) => {
+      rows.forEach(([, r]) => {
         const tr = el("tr");
-        tr.append(el("td", "", rid), el("td", "", `${wdText(r.wday_start)} → ${wdText(r.wday_finish)}`),
+        tr.append(el("td", "", `${wdText(r.wday_start)} → ${wdText(r.wday_finish)}`),
           el("td", "", `${hm(r.hour_start, r.minute_start)} – ${hm(r.hour_finish, r.minute_finish)}`));
         tb.append(tr);
       });
       table.append(tb);
-      normal.append(line("Giờ tổng đài", table, "Các dòng của nhóm giờ lúc bình thường (lấy từ tổng đài)."));
+      normal.append(line("Giờ tổng đài", table, "Các dòng của nhóm giờ lúc bình thường (lấy từ tổng đài). Tool tìm dòng trên tổng đài theo cột Thứ, " +
+        "nên sửa tay / Submit trên tổng đài (đổi mã dòng) không ảnh hưởng. Chỉ cần lấy lại khi đổi giờ bình thường hoặc đổi cách chia thứ."));
     } else {
       normal.append(el("p", "sch-hint", "Chưa có giờ tổng đài bình thường – bấm 'Lấy từ tổng đài hiện tại'."));
     }

@@ -120,7 +120,7 @@ _QUOTE_RE = re.compile(
 _HEADER_RE = re.compile(r"^\s*(?:Gửi từ|Tiêu đề|Ngày gửi|Gửi đến|Người nhận|CC|BCC|Tệp|File)", re.IGNORECASE)
 
 
-def shorten_nkxl(text: str, limit: int = NKXL_MAX) -> str:
+def shorten_nkxl(text: str, limit: int = NKXL_MAX, link: str = "") -> str:
     """Nội dung thư để dán NKXL: giữ phần đầu thư (Gửi từ, Tiêu đề...) + nội dung MỚI, bỏ phần trích thư cũ phía dưới,
     gộp dòng trống, quá `limit` ký tự thì cắt (ghi chú để NV mở thư xem đủ)."""
     lines = text.split("\n")
@@ -130,11 +130,35 @@ def shorten_nkxl(text: str, limit: int = NKXL_MAX) -> str:
     cut = next((i for i in range(start, len(lines)) if _QUOTE_RE.match(lines[i])), None)
     note = ""
     if cut is not None and any(line.strip() for line in lines[start:cut]):
-        lines, note = lines[:cut], "[… đã bỏ phần trích thư cũ]"
-    out = re.sub(r"\n\s*\n(\s*\n)+", "\n\n", "\n".join(line.rstrip() for line in lines)).strip()
+        lines, note = lines[:cut], f"[… đã bỏ phần trích thư cũ{_see(link)}]"
+    # bỏ hết dòng trống (anh HuyLV 05/11: chỉ xuống 1 dòng) cho NKXL gọn, đỡ tốn ký tự
+    out = "\n".join(line.rstrip() for line in lines if line.strip()).strip()
     if len(out) > limit:
-        out, note = out[:limit].rstrip(), "[… đã rút gọn, xem đầy đủ trong thư]"
+        out, note = out[:limit].rstrip(), f"[… đã rút gọn{_see(link)}]"
     return f"{out}\n{note}" if note else out
+
+
+# Tổng NKXL (thư chính + thư khác + ghi chú) quá ~1.850 ký tự thì CCS cắt mất mã trạng thái cuối -> giữ dưới mức này
+NKXL_TOTAL_MAX = int(os.environ.get("RPA_NKXL_TOTAL_MAX") or 1800)
+
+
+def _see(link: str) -> str:
+    """đuôi ghi chú rút gọn: kèm link thư để NV bấm xem đủ"""
+    return f", xem đầy đủ trong thư: {link}" if link else ", xem đầy đủ trong thư"
+
+
+def mail_link(base_url: str, mail_id, incident_id) -> str:
+    return f"{base_url}/Managements/Mail/MailContent.aspx?Mail_Id={mail_id}&Incident_Id={incident_id}"
+
+
+def fit_nkxl(text: str, max_len=None, link: str = "") -> str:
+    """Cắt NKXL vừa giới hạn (ô NKXL + mức an toàn của CCS) thay vì bỏ cuộc chuyển NV: ghi được bao nhiêu thì ghi"""
+    box = int(max_len) if str(max_len or "").isdigit() and int(max_len) > 0 else NKXL_TOTAL_MAX
+    limit = min(box, NKXL_TOTAL_MAX)
+    if len(text) <= limit:
+        return text
+    note = f"\n[… đã rút gọn{_see(link)}]"
+    return text[:max(limit - len(note), 1)].rstrip() + note
 
 
 def _header(text: str, label: str) -> str:
@@ -234,15 +258,16 @@ def _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, log
         return {"ok": False, "reason": "không thấy ô NKXL (#txtProcessContent)"}
     if not page.query_selector(STATUS_RADIO_SELECTOR.format(status_id)):
         return {"ok": False, "reason": f"không thấy ô Trạng thái xử lý mã {status_id}"}
-    main_text = shorten_nkxl(texts[main_mail_id]) + "".join(
-        f"\n\n----- Thư khác của hồ sơ ({mid}) -----\n{shorten_nkxl(texts[mid], NKXL_MAX // 2)}" for mid in merged)
+    main_link = mail_link(base_url, main_mail_id, incident_id)
+    main_text = shorten_nkxl(texts[main_mail_id], link=main_link) + "".join(
+        f"\n----- Thư khác của hồ sơ ({mid}) -----\n"
+        f"{shorten_nkxl(texts[mid], NKXL_MAX // 2, link=mail_link(base_url, mid, incident_id))}" for mid in merged)
     max_len = page.get_attribute("#txtProcessContent", "maxlength")
-    if max_len and max_len.isdigit() and int(max_len) > 0 and len(main_text) > int(max_len):
-        return {"ok": False, "reason": f"nội dung thư dài {len(main_text)} ký tự, NKXL chỉ cho {max_len}"}
+    main_text = fit_nkxl(main_text, max_len, main_link)   # dài quá thì cắt bớt, KHÔNG chuyển NV chỉ vì độ dài
 
     junk = [(mid, _header(texts[mid], "Tiêu đề")[:60]) for mid in mail_ids if mid != main_mail_id]   # gồm thư rác + thư cùng yêu cầu
     return {"ok": True, "main": main_mail_id, "main_text": main_text, "junk": junk, "main_pending": main_pending,
-            "merged": merged, "extra_requests": extra_requests}
+            "merged": merged, "extra_requests": extra_requests, "max_len": max_len}
 
 
 _MAIL_ID_RE = re.compile(r"(?:Mail_Id=|PopupMailLink1\(|PopupMail\w*\()\s*['\"]?(\d{5,})")
@@ -522,6 +547,11 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
 
         step = "điền NKXL + chọn trạng thái + Ghi lại"
         entries_before = len(_log_entries(page))
+        # mã nhãn ĐẦU NKXL (anh HuyLV 05/11): CCS chỉ thêm mã ở cuối, NKXL dài bị cắt mất cuối thì vẫn biết tool chọn nhãn nào
+        head = f"[{status_code}] "
+        if not plan["main_text"].startswith(head):
+            plan["main_text"] = head + plan["main_text"]
+        plan["main_text"] = fit_nkxl(plan["main_text"], plan.get("max_len"), mail_link(base_url, plan["main"], incident_id))   # đã thêm ghi chú (ICD hồ sơ khác...) -> cắt lại
         page.locator("#txtProcessContent").fill(plan["main_text"])
         # Đọc lại ô NKXL: phải chứa đúng nội dung thư (bỏ qua khác biệt khoảng trắng/xuống dòng) mới được Ghi lại.
         norm = lambda s: re.sub(r"\s+", " ", s).strip()
