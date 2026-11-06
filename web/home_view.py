@@ -47,6 +47,26 @@ def today_runs(user_id) -> list:
     return [dict(row) for row in rows]
 
 
+def group_active_runs(user_id) -> list:
+    """lượt NGƯỜI KHÁC đang chạy / xếp hàng của task chạy 1-1, trong nhóm mình có quyền dùng task đó (trang task cũng hiện)"""
+    from web.tasks import task_catalog
+
+    single = [t for t, spec in task_catalog().items() if spec.one_at_a_time]
+    if not single:
+        return []
+    with db.connect() as conn:
+        rows = conn.execute(
+            f"""SELECT r.*, u.acc AS user_acc FROM runs r JOIN users u ON u.id = r.user_id
+                WHERE r.user_id != ? AND r.status IN ({",".join("?" * len(ACTIVE))})
+                  AND r.task_id IN ({",".join("?" * len(single))})
+                  AND EXISTS (SELECT 1 FROM member_task_perms p WHERE p.user_id = ? AND p.group_id = r.group_id
+                              AND p.task_id = r.task_id AND p.can_use = 1)
+                ORDER BY r.created_at DESC, r.id DESC""",
+            (user_id, *ACTIVE, *single, user_id),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def _log_counts(run_id, day) -> dict:
     """số dòng log theo mức (success / warning / error) của 1 lượt trong ngày `day` (giờ VN)"""
     path = settings.RUNS_ROOT / str(int(run_id)) / "log.txt"
@@ -141,6 +161,17 @@ def build(user, task_names: dict) -> dict:
         if task_id != MAIL_AI:
             for level, value in _log_counts(run["id"], today).items():
                 card["counts"][level] = card["counts"].get(level, 0) + value
+
+    # task 1-1 người khác đang chạy: dòng task hiện 'Đang chạy' (không tính log / lỗi của người đó vào số liệu của mình)
+    for run in group_active_runs(user["id"]):
+        task_id = run["task_id"]
+        if task_id not in task_names:
+            continue
+        card = results.setdefault(task_id, {"task_id": task_id, "name": task_names[task_id], "runs": [], "counts": {},
+                                            "href": f"/tasks/{task_id}?tab=history"})
+        card["runs"].insert(0, {"id": run["id"], "status": run["status"], "href": f"/tasks/{task_id}?run={run['id']}",
+                                "summary": f"Đang chạy bởi {run['user_acc']}",
+                                "at": (_local(run.get("started_at") or run.get("created_at")) or now).strftime("%H:%M")})
 
     cards = []
     for card in results.values():

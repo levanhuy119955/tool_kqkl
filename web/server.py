@@ -1271,6 +1271,10 @@ def home(request: Request):
     positions = run_manager._queue_positions()
     current = [run_manager._serialize(row, positions.get(row["id"])) for row in home_view.today_runs(user["id"])
                if row["status"] in home_view.ACTIVE]
+    # task chạy 1-1: lượt người khác trong nhóm đang chạy cũng hiện (bấm mở log – chỉ xem, quyền sửa mới dừng được)
+    others = [run_manager._serialize(row, positions.get(row["id"])) for row in home_view.group_active_runs(user["id"])
+              if row["task_id"] in task_names]
+    current += [{**run, "by": run["user_acc"]} for run in others]
     current.sort(key=lambda r: (not r["suspected_hung"], r["created_at"]))
     task_specs = task_catalog()
     for run in current:
@@ -1281,8 +1285,10 @@ def home(request: Request):
             "running": "Đang chạy",
             "paused": "Tạm dừng",
             "stopping": "Đang dừng",
-            "waiting_input": "Chờ bạn nhập (🔔)",
+            "waiting_input": "Chờ bạn nhập (🔔)" if not run.get("by") else "Chờ nhập",
         }[run["status"]]
+        if run.get("by"):
+            run["status_label"] += f" bởi {run['by']}"
         if run["suspected_hung"]:
             run["status_label"] = "Nghi treo · cần kiểm tra"
         run["params_summary"] = _params_summary(run["params"])
