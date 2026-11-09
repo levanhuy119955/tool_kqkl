@@ -17,6 +17,7 @@ Tắt riêng luồng này: set RPA_CAP_NHAT_THU=0.
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 from playwright.sync_api import Error as PlaywrightError
@@ -54,6 +55,35 @@ def _goto(page, url: str, timeout: int = 45000, attempts: int = 2):
             if attempt == attempts:
                 raise
             page.wait_for_timeout(3000)
+
+
+_LAPS: list = []          # (bước, giây) của hồ sơ đang xử lý – đo thời gian (09/11)
+_LAP_T0 = [time.monotonic()]
+
+
+def lap_reset():
+    _LAPS.clear()
+    _LAP_T0[0] = time.monotonic()
+
+
+def lap(label: str):
+    """Kết thúc bước `label` (tính từ mốc trước). In gộp 1 dòng ở cuối hồ sơ bằng lap_summary()."""
+    now = time.monotonic()
+    _LAPS.append((label, now - _LAP_T0[0]))
+    _LAP_T0[0] = now
+
+
+def lap_summary():
+    if _LAPS:
+        lap("còn lại")
+        total = sum(s for _, s in _LAPS)
+        print("  [t] " + " · ".join(f"{name} {s:.0f}s" for name, s in _LAPS if s >= 0.5) + f" · TỔNG {total:.0f}s")
+    lap_reset()
+
+
+def _on_profile(page, incident_id) -> bool:
+    """Trang đang mở đúng hồ sơ của incident này và đã có khung xử lý (ô NKXL) -> không cần mở lại."""
+    return f"Incident_Id={incident_id}" in (page.url or "") and page.query_selector("#txtProcessContent") is not None
 
 
 def _open_profile(page, base_url: str, customer_id: str, incident_id: str):
@@ -103,6 +133,11 @@ def read_mail_text(page, base_url: str, mail_id: str) -> str:
         text = tab.inner_text("body")
     finally:
         tab.close()
+    return clean_mail_text(text)
+
+
+def clean_mail_text(text: str) -> str:
+    """Chữ của trang MailContent.aspx (inner_text body) -> nội dung thư dùng cho NKXL (bỏ nút 'Đóng' cuối trang)."""
     lines = text.replace("\r\n", "\n").split("\n")
     while lines and not lines[-1].strip():
         lines.pop()
@@ -200,12 +235,20 @@ def _icd_handler(page, incident_id: str) -> str | None:
     )
 
 
-def _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user=None) -> dict:
+def _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user=None,
+          reuse_page=False, known_texts=None) -> dict:
     """Bước chỉ ĐỌC: mở hồ sơ, đọc + phân loại thư, kiểm tra trang có đủ ô cần dùng. Trả về
     {"ok": True, "main": id, "main_text": ..., "junk": [(id, tiêu đề)]} hoặc {"ok": False, "reason": ...}.
-    Mọi điều kiện dừng đều kiểm tra Ở ĐÂY, trước khi bấm bất cứ nút nào — tránh hồ sơ bị làm dở dang."""
-    _open_profile(page, base_url, customer_id, incident_id)
+    Mọi điều kiện dừng đều kiểm tra Ở ĐÂY, trước khi bấm bất cứ nút nào — tránh hồ sơ bị làm dở dang.
+    reuse_page: trang ĐANG mở đúng hồ sơ thì không mở lại (tiết kiệm 1 lần tải trang). known_texts: {mail_id: nội dung}
+    đã đọc bằng read_mail_text/get_mail_content trước đó -> không mở lại tab thư."""
+    if not (reuse_page and _on_profile(page, incident_id)):
+        _open_profile(page, base_url, customer_id, incident_id)
     mail_ids = _unprocessed_mail_ids(page)
+    known_texts = known_texts or {}
+
+    def read(mid):
+        return known_texts.get(str(mid)) or read_mail_text(page, base_url, mid)
 
     # CCS chỉ cho NV đang giữ hồ sơ Ghi lại — nếu không phải tài khoản đang chạy thì dừng NGAY, trước khi
     # Cập nhật thư (tránh để hồ sơ dở dang: thư đã cập nhật mà không đóng được).
@@ -216,7 +259,7 @@ def _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, log
                     "reason": f"hồ sơ đang do '{owner}' giữ, tài khoản đang chạy là '{login_user}' "
                               f"— CCS sẽ không cho Ghi lại"}
 
-    texts ={mid: read_mail_text(page, base_url, mid) for mid in mail_ids}
+    texts = {mid: read(mid) for mid in mail_ids}
     unreadable = [mid for mid, t in texts.items() if "Tiêu đề:" not in t]
     if unreadable:
         return {"ok": False, "reason": f"không đọc được nội dung thư {', '.join(unreadable)}"}
@@ -234,7 +277,7 @@ def _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, log
     # → bỏ qua bước cập nhật thư chính, vẫn đọc nội dung để dán NKXL, chọn trạng thái và đóng như bình thường.
     main_pending = main_mail_id in mail_ids
     if not main_pending:
-        texts[main_mail_id] = read_mail_text(page, base_url, main_mail_id)
+        texts[main_mail_id] = read(main_mail_id)
         if "Tiêu đề:" not in texts[main_mail_id]:
             return {"ok": False, "reason": f"không đọc được nội dung thư chính {main_mail_id}"}
     other_real = [mid for mid in real if mid != main_mail_id]
@@ -489,12 +532,14 @@ def _verify_phones(page) -> int:
     return clicked
 
 
-def precheck(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user=None) -> dict:
+def precheck(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user=None,
+             reuse_page=False, known_texts=None) -> dict:
     """Bước chỉ ĐỌC dùng TRƯỚC khi luồng chính làm bất cứ thay đổi nào trên CCS (tạo ICD liên kết/ICD phụ...):
     cho biết hồ sơ có đủ điều kiện để Cập nhật thư + đóng bằng 1 lần Ghi lại không. Trả về dict của _plan()
     ({"ok": True, ...} hoặc {"ok": False, "reason": ...}); truyền kết quả này vào cap_nhat_thu(plan=...)."""
     try:
-        return _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user)
+        return _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user,
+                     reuse_page=reuse_page, known_texts=known_texts)
     except Exception as e:
         first_line = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
         return {"ok": False, "reason": f"lỗi khi kiểm tra trước: {first_line}"}
@@ -517,7 +562,9 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
     try:
         if plan is None:
             plan = _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user)
-        else:  # đã kiểm tra trước bằng precheck(); chỉ cần mở lại hồ sơ (trang có thể đã đổi sau khi tạo ICD liên kết)
+        elif not (plan.get("page_ready") and _on_profile(page, incident_id)):
+            # đã kiểm tra trước bằng precheck(); mở lại hồ sơ vì trang có thể đã đổi (tạo ICD liên kết/phụ, sang hồ sơ khác).
+            # page_ready = người gọi chắc chắn từ sau precheck chưa thao tác gì trên trang -> dùng luôn, khỏi tải lại.
             _open_profile(page, base_url, customer_id, incident_id)
         if not plan["ok"]:
             applied = "CAN_NV_XEM_NHIEU_THU" if plan.get("multi") else "CAN_NV_XEM"
@@ -545,6 +592,7 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
         elif plan["junk"]:
             _open_profile(page, base_url, customer_id, incident_id)  # trang có thể đã nạp lại sau thư rác
 
+        lap("cập nhật thư")
         step = "điền NKXL + chọn trạng thái + Ghi lại"
         entries_before = len(_log_entries(page))
         # mã nhãn ĐẦU NKXL (anh HuyLV 05/11): CCS chỉ thêm mã ở cuối, NKXL dài bị cắt mất cuối thì vẫn biết tool chọn nhãn nào
@@ -609,6 +657,7 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
             print(f"  [CẬP NHẬT THƯ - LỖI] {reason}")
             return res("CAP_NHAT_THU_LOI", reason)
 
+        lap("Ghi lại")
         step = "kiểm tra sau khi Ghi lại"
         _open_profile(page, base_url, customer_id, incident_id)
         left = _unprocessed_mail_ids(page, wait_ms=3000)

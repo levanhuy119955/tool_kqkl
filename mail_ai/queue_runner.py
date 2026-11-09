@@ -247,14 +247,30 @@ def close_duplicate(page, customer_id, dup_iid, main_iid, username, log_rows, it
         radio = page.locator(_cnt.STATUS_RADIO_SELECTOR.format(status_id))
         if status_id is None or radio.count() == 0:
             raise RuntimeError(f"không thấy ô trạng thái {DUP_CLOSE_CODE} ({status_id})")
-        page.locator("#txtProcessContent").fill(note)
-        radio.first.check(timeout=10000)
-        _cnt._click(page.locator(_cnt.SAVE_BUTTON_SELECTOR).first)
-        _confirm_if_asked(page, wait_ms=3000)
-        page.wait_for_timeout(3000)
-        err = page.get_by_text(re.compile(r"Xử lý lỗi"))
-        if err.count() and err.first.is_visible():
-            raise RuntimeError("CCS từ chối: " + re.sub(r"\s+", " ", err.first.inner_text()).strip()[:160])
+        def save_once():
+            """điền NKXL + trạng thái, Ghi lại; CCS từ chối -> đóng hộp thoại lỗi, trả về nguyên văn; lưu được -> None"""
+            page.locator("#txtProcessContent").fill(note)
+            radio.first.check(timeout=10000)
+            _cnt._click(page.locator(_cnt.SAVE_BUTTON_SELECTOR).first)
+            _confirm_if_asked(page, wait_ms=3000)
+            page.wait_for_timeout(3000)
+            err = page.get_by_text(re.compile(r"Xử lý lỗi"))
+            if not (err.count() and err.first.is_visible()):
+                return None
+            text = re.sub(r"\s+", " ", err.first.inner_text()).strip()[:160]
+            try:
+                page.get_by_role("button", name="Đóng", exact=True).last.click(timeout=3000)
+            except PlaywrightError:
+                pass
+            return text
+
+        err_text = save_once()
+        # giống luồng chính (cap_nhat_thu): KH chưa xác minh SĐT -> bấm 'Xác minh giữ SĐT' rồi Ghi lại lần nữa
+        if err_text and "xác minh số điện thoại" in err_text.lower() and _cnt._verify_phones(page):
+            print(f"  [XÁC MINH SĐT] đóng trùng ICD {dup_iid}: đã bấm 'Xác minh giữ SĐT', Ghi lại lần nữa.")
+            err_text = save_once()
+        if err_text:
+            raise RuntimeError("CCS từ chối: " + err_text)
         _remember("dups", dup_iid, main_iid)
         msg = f"Đã đóng trùng ICD {dup_iid} bằng {DUP_CLOSE_CODE} (thư đã xử lý chung ở ICD {main_iid})"
         print(f"  [ĐÃ ĐÓNG TRÙNG] {msg}")
@@ -683,8 +699,9 @@ def get_mail_content(page, mail_id: str) -> dict:
     sender_line = (re.search(r"Gửi từ:\s*(.+)", text) or [None, ""])[1]
     sender_email = (re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", sender_line) or [""])[0].lower()
     # Che mật khẩu/OTP/PIN ngay tại đây: mọi nơi dùng mail (gửi AI, ghi log) chỉ thấy bản đã che.
+    # "raw" = bản GỐC chưa che (cho NKXL, như read_mail_text) – người gọi pop ra ngay, KHÔNG để lọt vào log/AI
     return {"subject": redact_sensitive(subject), "body": redact_sensitive(body), "sender": sender_email,
-            "sender_name": sender_line.split("[")[0].strip()}
+            "sender_name": sender_line.split("[")[0].strip(), "raw": _cnt.clean_mail_text(text)}
 
 
 def support_url(customer_id, incident_id) -> str:
@@ -1010,7 +1027,9 @@ def get_work_staff(page, work_id) -> set | None:
             _STAFF_CACHE[work_id] = (time.time(), staff)
             print(f"  (Đã đọc danh sách NV Work {work_id}: {len(staff)} tài khoản)")
         else:
-            print(f"  [CẢNH BÁO] Danh sách người xử lý Work {work_id} rỗng / không tải được.")
+            # nhớ cả lần đọc hỏng: khỏi mở popup lại (~10s) ở mỗi hồ sơ cùng Work trong 1 giờ
+            _STAFF_CACHE[work_id] = (time.time(), None)
+            print(f"  [CẢNH BÁO] Danh sách người xử lý Work {work_id} rỗng / không tải được (bỏ kiểm tra NV Work này 1 giờ).")
     except PlaywrightError as exc:
         print(f"  [CẢNH BÁO] Lỗi khi đọc danh sách NV Work {work_id}: {exc}")
     finally:
@@ -1269,6 +1288,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
         """Xử lý 1 Incident. Tách thành hàm để lỗi của 1 mail không làm sập cả lượt (xem vòng lặp
         gọi hàm này ở cuối _run)."""
         customer_id, incident_id = item["customer_id"], item["incident_id"]
+        _cnt.lap_reset()
         print(f"\n── Hồ sơ {incident_id} (KH {customer_id}) · {datetime.datetime.now():%H:%M:%S} · {support_url(customer_id, incident_id)}")
         if incident_id in load_manual_incidents():
             # Hồ sơ đã làm dở ở lượt chạy thật trước: KHÔNG xử lý lại (tránh tạo ICD trùng), nhưng nếu nó VẪN còn trong hàng đợi
@@ -1334,7 +1354,10 @@ def run_pass(page, log_rows: list, username: str, password: str):
             close_duplicate(page, customer_id, incident_id, main_of["icd"], username, log_rows, item, DRY_RUN)
             return
 
+        _cnt.lap("mở hồ sơ")
         mail = get_mail_content(page, mail_id)
+        mail_raw = mail.pop("raw")          # bản gốc cho precheck (khỏi đọc lại thư) – không đưa vào log / AI
+        _cnt.lap("đọc thư")
         print(f"  Tiêu đề: {mail['subject']}")
         subject_rule = subject_rules.match(mail["subject"])
         if subject_rule:
@@ -1369,8 +1392,29 @@ def run_pass(page, log_rows: list, username: str, password: str):
         # Trước khi quyết định luồng xử lý: kiểm tra xem KH đã có ICD mua mới/gia hạn cùng loại
         # đang MỞ hay không (quy tắc nghiệp vụ: nếu có, không chuyển bình thường mà tạo ICD liên
         # kết Work=136 gán cho đúng NV đang giữ ICD cũ).
-        icd_rows = get_all_icd_rows(page)
-        open_incident_detail(page, incident_id)  # đề phòng việc đổi view ICD làm mất khung đang mở
+        _cnt.lap("AI phân loại")
+
+        # Danh sách 'Tất cả ICD' chỉ dùng cho nhãn mua/gia hạn (tìm ICD liên kết) và đóng trùng -> đọc khi cần lần đầu.
+        _icd_rows = []
+
+        def icd_rows_now() -> list:
+            if not _icd_rows:
+                _icd_rows.extend(get_all_icd_rows(page))
+                open_incident_detail(page, incident_id)  # đề phòng việc đổi view ICD làm mất khung đang mở
+                _cnt.lap("đọc DS ICD")
+            return _icd_rows
+
+        def icd_rows_for_dups(result) -> list:
+            """Đóng trùng chạy SAU khi hồ sơ chính đã đóng: không đọc được DS ICD thì chỉ ghi 'không thấy' (lớp hồ sơ kẹt
+            xử lý sau), không để lỗi đọc làm hồ sơ đã xong bị tính là lỗi / thử lại."""
+            if not result.get("merged"):
+                return []
+            try:
+                return icd_rows_now()
+            except (PlaywrightError, IcdListUnreadable) as e:
+                print(f"  [ĐÓNG TRÙNG] không đọc được danh sách ICD: {str(e).splitlines()[0][:120] if str(e).strip() else type(e).__name__}")
+                return []
+
         mail_msts = extract_msts(f"{mail['subject']}\n{mail['body']}")  # để không ghép nhầm ICD của đơn vị khác
 
         # PHA A — mọi hành động ở đây chỉ dùng popup "Tạo ICD" (không điều hướng rời trang):
@@ -1545,8 +1589,11 @@ def run_pass(page, log_rows: list, username: str, password: str):
             # bỏ qua cả mail, không làm dở dang — tránh tạo ICD liên kết rồi không đóng được hồ sơ gốc.
             if not DRY_RUN and CAP_NHAT_THU_ENABLED and primary_req.get("incident_status_id") is not None:
                 print("  Đang kiểm tra hồ sơ (thư chưa xử lý, chủ hồ sơ) trước khi xử lý...")
+                # trang đang mở đúng hồ sơ + đã có nội dung thư chính -> precheck khỏi tải lại trang / đọc lại thư
                 pre_plan = precheck(page, CCS_BASE_URL, customer_id, incident_id, mail_id,
-                                    primary_req["incident_status_id"], username)
+                                    primary_req["incident_status_id"], username,
+                                    reuse_page=True, known_texts={str(mail_id): mail_raw})
+                _cnt.lap("kiểm tra hồ sơ")
                 if not pre_plan["ok"]:
                     print(f"  [CẬP NHẬT THƯ - ĐỂ NV] {pre_plan['reason']} — chưa đụng gì trên hồ sơ.")
                     log_rows.append({**item, **mail, **primary_req,
@@ -1560,10 +1607,11 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     return
                 if pre_plan.get("extra_requests"):
                     requests = requests + pre_plan["extra_requests"]     # chuyển theo Work nhãn ở ICD này (như yêu cầu phụ)
-                goto_support_page(page, customer_id, incident_id)  # precheck đã mở nhiều trang: về lại hồ sơ
-                open_incident_detail(page, incident_id)
+                if not _cnt._on_profile(page, incident_id):   # precheck chỉ đọc thư ở tab riêng; lệch trang thì mới về lại
+                    goto_support_page(page, customer_id, incident_id)
+                    open_incident_detail(page, incident_id)
             primary_link = (
-                find_related_open_icd(icd_rows, primary_req["category"], exclude_incident_id=incident_id,
+                find_related_open_icd(icd_rows_now(), primary_req["category"], exclude_incident_id=incident_id,
                                       mail_msts=mail_msts, staff_of=lambda w: get_work_staff(page, w))
                 if primary_req["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
@@ -1600,7 +1648,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 continue  # bỏ qua hoàn toàn yêu cầu phụ này — không tạo ICD gì cho nó
 
             extra_link = (
-                find_related_open_icd(icd_rows, extra["category"], mail_msts=mail_msts,
+                find_related_open_icd(icd_rows_now(), extra["category"], mail_msts=mail_msts,
                                       staff_of=lambda w: get_work_staff(page, w))
                 if extra["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
@@ -1662,6 +1710,11 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 # HỒ SƠ GỐC, chạy thật + Cập nhật thư bật: cập nhật mọi thư → dán nội dung thư vào NKXL → chọn
                 # trạng thái → Ghi lại ĐÚNG 1 LẦN (lần lưu trạng thái đã đóng/chuyển hồ sơ nên không thể lưu lần 2).
                 code = status_code_for(status_id, req)
+                # Từ sau precheck chưa thao tác gì trên trang (nhãn ngoài nhóm mua/gia hạn: không đọc DS ICD, không mở popup
+                # Tạo ICD, không sang hồ sơ khác; chỉ 1 yêu cầu) -> Cập nhật thư dùng luôn trang, khỏi tải lại hồ sơ.
+                pre_plan["page_ready"] = (len(targets) == 1 and not created_icd and len(requests) == 1
+                                          and req["category"] not in PURCHASE_FAMILY_CATEGORIES)
+                _cnt.lap("ICD liên kết/phụ")
                 result = cap_nhat_thu(page, CCS_BASE_URL, customer_id, incident_id, mail_id, status_id, code,
                                       False, login_user=username, plan=pre_plan)
                 ok = result["applied"] == "CAP_NHAT_THU_OK"
@@ -1674,7 +1727,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 if ok:
                     clear_retry(incident_id)
                     _remember("mails", mail_id, incident_id)   # ICD khác của cùng thư này đến sau -> đóng trùng, không làm lại
-                    close_duplicates(page, customer_id, incident_id, result.get("merged") or [], icd_rows, username,
+                    close_duplicates(page, customer_id, incident_id, result.get("merged") or [], icd_rows_for_dups(result), username,
                                      log_rows, item, False)
                 else:
                     # THỬ LẠI → CHUYỂN NV: chưa tạo ICD nào thì thử lại ở các lượt sau (an toàn, không tạo trùng);
@@ -1716,7 +1769,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                               "incident_status_id": close_with[0],
                               **{k: v for k, v in result.items() if k in ("applied", "reasoning", "body")}})
             if result.get("applied") == "DRY_RUN_WOULD_CAP_NHAT_THU":
-                close_duplicates(page, customer_id, incident_id, result.get("merged") or [], icd_rows, username,
+                close_duplicates(page, customer_id, incident_id, result.get("merged") or [], icd_rows_for_dups(result), username,
                                  log_rows, item, True)
 
     # Lỗi ở 1 mail (phần tử không bấm được, không đọc được danh sách ICD...) CHỈ bỏ qua mail đó rồi làm
@@ -1869,6 +1922,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 # dừng lượt chạy, không mất thêm 30s/mail cho các mail còn lại.
                 _item_done(item, log_rows[start_row:])
                 raise
+        _cnt.lap_summary()          # 1 dòng '[t] mở hồ sơ 21s · đọc thư 6s · …' – đo bước nào chậm
         _item_done(item, log_rows[start_row:])
         # Ghi log NGAY sau mỗi hồ sơ (không đợi hết lượt): nếu tiến trình bị giám sát ngắt vì treo thì không mất log đã xử lý
         write_log_rows(log_rows, quiet=True)
