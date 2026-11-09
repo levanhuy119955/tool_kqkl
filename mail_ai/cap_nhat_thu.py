@@ -346,13 +346,19 @@ def _panel_mail_id(page) -> str | None:
         if "thư" not in low_text and "mail" not in low_text:
             continue
         try:
-            with page.expect_popup(timeout=10000) as info:
-                l["frame"].locator("a").nth(l["i"]).click(timeout=10000)
+            link = l["frame"].locator("a").nth(l["i"])
+            # 09/11: link ẩn (menu...) bấm sẽ chờ hết 10s rồi mới lỗi; log 'mở hồ sơ 137s' = ~11 link như vậy -> bỏ qua link
+            # ẩn, và popup thư (nếu có) mở ngay khi bấm nên chỉ chờ 3s
+            if not link.is_visible():
+                continue
+            with page.expect_popup(timeout=3000) as info:
+                link.click(timeout=3000)
             popup = info.value
-            popup.wait_for_load_state("domcontentloaded")
+            popup.wait_for_load_state("domcontentloaded", timeout=15000)
             m = _MAIL_ID_RE.search(popup.url)
             popup.close()
             if m:
+                print(f"  (Mail_Id lấy bằng cách bấm link '{l['text'][:40]}')")
                 return m.group(1)
         except PlaywrightError:
             continue
@@ -659,7 +665,16 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
 
         lap("Ghi lại")
         step = "kiểm tra sau khi Ghi lại"
-        _open_profile(page, base_url, customer_id, incident_id)
+        # 09/11: Ghi lại thường đã nạp lại trang hồ sơ -> nếu trang hiện tại đã có THÊM dòng Nhật ký (số dòng tăng, chỉ khi
+        # <50 dòng) thì kiểm tra luôn trên trang này; không thì mở lại hồ sơ như cũ (log: mở lại tốn ~30s trên ccs3).
+        try:
+            # chỉ xét URL (hồ sơ vừa đóng có thể không còn ô NKXL nên không dùng _on_profile)
+            fresh_page = (entries_before < 50 and f"Incident_Id={incident_id}" in (page.url or "")
+                          and len(_log_entries(page)) > entries_before)
+        except PlaywrightError:
+            fresh_page = False
+        if not fresh_page:
+            _open_profile(page, base_url, customer_id, incident_id)
         left = _unprocessed_mail_ids(page, wait_ms=3000)
         if left:
             reason = f"đã Ghi lại nhưng hồ sơ vẫn còn thư chưa xử lý ({', '.join(left)}) — NV kiểm tra, đóng tay"

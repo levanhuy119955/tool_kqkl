@@ -1321,6 +1321,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
 
         goto_support_page(page, customer_id, incident_id)
         open_incident_detail(page, incident_id)
+        _cnt.lap("mở hồ sơ")
         mail_id = get_mail_id_from_current_panel(page)
         for _ in range(2):  # panel mail có thể hiện chậm: chờ rồi mở lại khung chi tiết
             if mail_id:
@@ -1354,7 +1355,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
             close_duplicate(page, customer_id, incident_id, main_of["icd"], username, log_rows, item, DRY_RUN)
             return
 
-        _cnt.lap("mở hồ sơ")
+        _cnt.lap("tìm Mail_Id")
         mail = get_mail_content(page, mail_id)
         mail_raw = mail.pop("raw")          # bản gốc cho precheck (khỏi đọc lại thư) – không đưa vào log / AI
         _cnt.lap("đọc thư")
