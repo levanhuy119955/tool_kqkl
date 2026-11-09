@@ -494,6 +494,21 @@ def _sent_vala(run_id) -> bool:
     return any(VALA_SENT_RE.search(str(line.get("text", ""))) for line in run_manager.log_tail(run_id, 5000))
 
 
+def _kicked(run_id) -> bool:
+    """Lượt bị CCS đá phiên giữa chừng (ccs_common.keep_ccs_session ghi dấu vào log)"""
+    from ccs_common import CCS_KICK_MARK
+    from web.runner.manager import run_manager
+
+    return any(CCS_KICK_MARK in str(line.get("text", "")) for line in run_manager.log_tail(run_id, 5000))
+
+
+def _retry_plan(schedule, run_id, done):
+    """(được chạy lại?, số phút chờ). Lỗi vì mất phiên CCS: thêm 1 lần ngoài số lần thử lại, chờ tối đa 2 phút"""
+    kicked = _kicked(run_id)
+    limit = schedule["retry_count"] + (1 if kicked else 0)
+    return done < limit, (min(schedule["retry_minutes"], 2) if kicked else schedule["retry_minutes"])
+
+
 # ------------------------------------------------------------------ vòng hẹn giờ
 class Scheduler:
     def __init__(self):
@@ -632,7 +647,7 @@ class Scheduler:
             return False
         if run["status"] in ("queued", "running", "paused", "stopping", "waiting_input"):
             return True
-        return run["status"] == "failed" and fresh["retry_done"] < fresh["retry_count"]
+        return run["status"] == "failed" and _retry_plan(fresh, run["id"], fresh["retry_done"])[0]
 
     def _event_state(self, schedule, day, value=None):
         key = f"events:{schedule['id']}:{day.isoformat()}"
@@ -713,16 +728,19 @@ class Scheduler:
                 changed = True
                 continue
             run_id = info.get("run")
-            if not run_id or info.get("attempts", 1) > schedule["retry_count"]:
+            if not run_id or info.get("attempts", 1) > schedule["retry_count"] + 1:
                 continue
             run = run_manager.get_run(run_id)
             if not run or run["status"] != "failed":
+                continue
+            allowed, wait = _retry_plan(schedule, run_id, info.get("attempts", 1) - 1)
+            if not allowed:
                 continue
             try:
                 ended = datetime.fromisoformat(str(run.get("ended_at")).replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
             except ValueError:
                 continue
-            if now < ended + timedelta(minutes=schedule["retry_minutes"]):
+            if now < ended + timedelta(minutes=wait):
                 continue
             if _sent_vala(run_id):
                 fired[ev["id"]] = {**info, "attempts": schedule["retry_count"] + 1,
@@ -799,24 +817,28 @@ class Scheduler:
     def _maybe_retry(self, task, schedule, now):
         from web.runner.manager import run_manager
 
-        if not schedule.get("last_run_id") or schedule["retry_done"] >= schedule["retry_count"]:
+        if not schedule.get("last_run_id") or schedule["retry_done"] > schedule["retry_count"]:
             return
         run = run_manager.get_run(schedule["last_run_id"])
         if not run or run["status"] != "failed":
+            return
+        allowed, wait = _retry_plan(schedule, run["id"], schedule["retry_done"])
+        if not allowed:
             return
         ended = run.get("ended_at")
         try:
             ended_at = datetime.fromisoformat(str(ended).replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
         except ValueError:
             return
-        if now < ended_at + timedelta(minutes=schedule["retry_minutes"]):
+        if now < ended_at + timedelta(minutes=wait):
             return
         if _sent_vala(run["id"]):
             self._note(schedule, f"{now:%d/%m %H:%M}: không chạy lại lượt #{run['id']} – lượt đó đã gửi Vala trước khi lỗi "
-                                 "(tránh gửi trùng). Cần thì bấm Chạy tay.", retry_done=schedule["retry_count"])
+                                 "(tránh gửi trùng). Cần thì bấm Chạy tay.", retry_done=schedule["retry_count"] + 1)
             return
         self.fire(task, schedule, now, reason=f"chạy lại lần {schedule['retry_done'] + 1}/{schedule['retry_count']} "
-                                              f"sau lỗi lượt #{run['id']}", retry=True)
+                                              f"sau lỗi lượt #{run['id']}" + (" (mất phiên CCS)" if _kicked(run["id"]) else ""),
+                  retry=True)
 
     def _run_user(self, conn, schedule):
         if schedule.get("run_as_acc"):
@@ -848,7 +870,7 @@ class Scheduler:
             if dup:
                 note = (f"{now:%d/%m %H:%M}: bỏ qua - đã có lượt #{dup['id']} ({dup['acc']}) chạy xong cho cùng dữ liệu.")
                 # retry_done = hết lượt chạy lại: không thì lần "chạy lại sau lỗi" kế tiếp lại gặp trùng -> 🔔 mỗi 30 giây
-                self._note(schedule, note, last_fire_key=key, retry_done=schedule["retry_count"])
+                self._note(schedule, note, last_fire_key=key, retry_done=schedule["retry_count"] + 1)
                 self._notify_owner(schedule, task, f"⏰ {task.name}: không chạy vì đã có người chạy", note)
                 return None
         with db.connect() as conn:
@@ -928,8 +950,8 @@ class Scheduler:
         if status == "completed":
             notify_shared_files(run, task_name, link_for)
         elif status == "failed" and schedule["enabled"] and schedule.get("last_run_id") == run["id"] \
-                and schedule["retry_done"] < schedule["retry_count"]:
-            at = _now() + timedelta(minutes=schedule["retry_minutes"])
+                and _retry_plan(schedule, run["id"], schedule["retry_done"])[0]:
+            at = _now() + timedelta(minutes=_retry_plan(schedule, run["id"], schedule["retry_done"])[1])
             note = (f"Lượt #{run['id']} lỗi -> tự chạy lại khoảng {at:%H:%M} "
                     f"(lần {schedule['retry_done'] + 1}/{schedule['retry_count']}).")
             self._note(schedule, note)

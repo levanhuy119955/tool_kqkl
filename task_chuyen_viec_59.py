@@ -3,7 +3,7 @@ import time
 import math
 from playwright.sync_api import sync_playwright
 from app_config import read_config, chrome_hidden, chrome_args
-from ccs_common import open_ccs, host_label
+from ccs_common import open_ccs, host_label, keep_ccs_session, ccs_login_busy
 WORK59_OPTION_TEXT = "Gọi HTKT CKS (59)"
 DEPT_AC1_VALUE = "80"               # phòng AC1 trong popup Chuyển ICD (mọi acc đích đều thuộc AC1)
 LOGIN_WAIT_SEC = 180                # chờ đăng nhập (kể cả khi phải nhập OTP tay trên Chrome)
@@ -75,7 +75,18 @@ def _main_closed(page) -> bool:
 def login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name="Phân công làm việc"):
     """Đăng nhập rồi CHỜ tới khi thấy menu CCS (có thể phải nhập OTP tay). Không vào được -> raise.
     menu_name: menu dùng để nhận ra đã vào CCS – tài khoản khác quyền có thể không có 'Phân công làm việc'
-    (vd tài khoản chỉ xử lý thư: dùng 'Thư Chưa xác định')"""
+    (vd tài khoản chỉ xử lý thư: dùng 'Thư Chưa xác định').
+    Đăng nhập được -> cài tự đăng nhập lại khi bị CCS đá phiên giữa chừng (ccs_common.keep_ccs_session)"""
+    ccs_login_busy(page, True)
+    try:
+        _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name)
+    finally:
+        ccs_login_busy(page, False)
+    keep_ccs_session(page, lambda: _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, None, menu_name),
+                     log_callback)
+
+
+def _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name):
     try:
         page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user, timeout=10000)
         page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
