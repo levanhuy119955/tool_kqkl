@@ -26,3 +26,14 @@ def test_empty_day_and_filter():
     assert "0 thư" in msg and "0 hồ sơ" in msg and "–" in msg
     rows = [{"at": "2026-11-09T08:00:00"}, {"at": "2026-11-08T23:59:00"}, {}]
     assert _today(rows, datetime.date(2026, 11, 9)) == rows[:1]
+
+
+def test_build_html_table():
+    from web.tasks.tong_ket_mail import build_html
+    gtx = [{"result": "assigned"}, {"result": "created"}, {"result": "low_score"}, {"result": "spam"}]
+    mai = [{"kind": "done"}, {"kind": "nv", "result": "Chuyển NV A: AI chưa chắc <x>"}, {"kind": "error"}]
+    h = build_html(datetime.date(2026, 11, 9), "16:47", gtx, mai)
+    assert "TỔNG KẾT XỬ LÝ MAIL 09/11/2026 (tính tới 16:47)" in h
+    assert ">Tool gán được</td>" in h and ">67%</td>" in h          # 2/3 thư
+    assert "Lý do chuyển NV nhiều nhất" in h and "AI chưa chắc &lt;x&gt;" in h   # lý do được escape
+    assert "Chạy thử" not in h                                       # dòng 0 ẩn

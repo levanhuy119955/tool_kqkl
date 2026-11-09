@@ -73,7 +73,10 @@ def find_other_profile_icd(page, base_url: str, mail: dict, current_cid: str, ca
         sp.get_by_role("link", name=tg.SP_TAB).first.wait_for(timeout=20000)
         ccs.sp, ccs.sp_tab = sp, ""
         # MST: tra ở Bkav CA (ô MST) và eHoaDon (tài khoản thường là MST) – KH chỉ dùng eHĐ vẫn ra hồ sơ
-        queries = [("mst", lambda v, p=p: ccs.search_product(p, v), m) for m in info["msts"][:2] for p in ("CA", "eHoaDon")]
+        # số 10 chữ số đầu 0 không có chữ 'MST' đứng trước bị coi là SĐT, nhưng MST cùng độ dài (log 870: 'Công ty X
+        # (0301939611)') -> tra thêm kiểu MST TRƯỚC, rồi mới tra SĐT (anh HuyLV 09/11)
+        mst_vals = info["msts"][:2] + [p for p in info["phones"][:1] if len(p) == 10 and p not in info["msts"]]
+        queries = [("mst", lambda v, p=p: ccs.search_product(p, v), m) for m in mst_vals for p in ("CA", "eHoaDon")]
         queries += [("email", lambda v: ccs.search_customer("email", v), e) for e in info["emails"][:1]]
         queries += [("phone", lambda v: ccs.search_customer("phone", v), p) for p in info["phones"][:1]]
         for kind, fn, value in queries:

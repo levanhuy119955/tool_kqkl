@@ -28,29 +28,12 @@ def _pct(part, whole):
     return f"{round(100 * part / whole)}%" if whole else "–"
 
 
-def build_message(day, now_hm, gtx, mai) -> str:
-    """gtx / mai: các dòng nhật ký CỦA NGÀY day"""
-    lines = [f"📊 TỔNG KẾT XỬ LÝ MAIL {day:%d/%m/%Y} (tính tới {now_hm})", ""]
-
-    # 1) Gán thư chưa xác định
+def _counts(gtx, mai) -> dict:
+    """gtx / mai: các dòng nhật ký CỦA NGÀY -> số liệu dùng chung cho tin chữ và ảnh bảng"""
     c = {"assigned": 0, "created": 0, "manual": 0, "error": 0, "dry": 0, "spam": 0}
     for e in gtx:
         r = e.get("result", "")
         c["manual" if r in MANUAL else r if r in c else "error"] += 1
-    handled = c["assigned"] + c["created"] + c["manual"] + c["error"]
-    done = c["assigned"] + c["created"]
-    lines.append(f"1. Gán thư chưa xác định: {handled} thư")
-    lines.append(f"   - Tool gán được: {done} ({_pct(done, handled)})" + (f", trong đó tạo hồ sơ mới: {c['created']}" if c["created"] else ""))
-    lines.append(f"   - Cần NV gán tay: {c['manual']}")
-    if c["error"]:
-        lines.append(f"   - Lỗi (thử lại lượt sau): {c['error']}")
-    if c["spam"]:
-        lines.append(f"   - Thư rác bỏ qua: {c['spam']}")
-    if c["dry"]:
-        lines.append(f"   - Chạy thử (chưa gán thật): {c['dry']}")
-    lines.append("")
-
-    # 2) Xử lý mail tự động (AI)
     k = {"done": 0, "nv": 0, "wait": 0, "error": 0, "dry": 0, "skip": 0}
     reasons = {}
     for e in mai:
@@ -61,18 +44,103 @@ def build_message(day, now_hm, gtx, mai) -> str:
             why = re.sub(r"^(Chuyển NV \S*|Để NV xử lý):\s*", "", e.get("result", ""))
             why = re.sub(r"[\d.,]+", "…", why.split(":")[0].split("(")[0]).strip()[:60] or "khác"
             reasons[why] = reasons.get(why, 0) + 1
-    total = k["done"] + k["nv"] + k["wait"] + k["error"]
+    return {"g": c, "g_total": c["assigned"] + c["created"] + c["manual"] + c["error"], "g_done": c["assigned"] + c["created"],
+            "m": k, "m_total": k["done"] + k["nv"] + k["wait"] + k["error"], "m_nv": k["nv"] + k["wait"],
+            "top": sorted(reasons.items(), key=lambda x: -x[1])[:3]}
+
+
+def build_message(day, now_hm, gtx, mai) -> str:
+    """gtx / mai: các dòng nhật ký CỦA NGÀY day"""
+    s = _counts(gtx, mai)
+    c, k, handled, done, total = s["g"], s["m"], s["g_total"], s["g_done"], s["m_total"]
+    lines = [f"📊 TỔNG KẾT XỬ LÝ MAIL {day:%d/%m/%Y} (tính tới {now_hm})", ""]
+    lines.append(f"1. Gán thư chưa xác định: {handled} thư")
+    lines.append(f"   - Tool gán được: {done} ({_pct(done, handled)})" + (f", trong đó tạo hồ sơ mới: {c['created']}" if c["created"] else ""))
+    lines.append(f"   - Cần NV gán tay: {c['manual']}")
+    if c["error"]:
+        lines.append(f"   - Lỗi (thử lại lượt sau): {c['error']}")
+    if c["spam"]:
+        lines.append(f"   - Thư rác bỏ qua: {c['spam']}")
+    if c["dry"]:
+        lines.append(f"   - Chạy thử (chưa gán thật): {c['dry']}")
+    lines.append("")
     lines.append(f"2. Xử lý mail tự động (AI): {total} hồ sơ")
     lines.append(f"   - AI xử lý xong: {k['done']} ({_pct(k['done'], total)})")
-    lines.append(f"   - Chuyển NV: {k['nv'] + k['wait']} ({_pct(k['nv'] + k['wait'], total)})")
+    lines.append(f"   - Chuyển NV: {s['m_nv']} ({_pct(s['m_nv'], total)})")
     if k["error"]:
         lines.append(f"   - Lỗi: {k['error']}")
     if k["dry"]:
         lines.append(f"   - Chạy thử (chưa làm thật): {k['dry']}")
-    top = sorted(reasons.items(), key=lambda x: -x[1])[:3]
-    if top:
-        lines.append("   - Lý do chuyển NV nhiều nhất: " + "; ".join(f"{why} ({n})" for why, n in top))
+    if s["top"]:
+        lines.append("   - Lý do chuyển NV nhiều nhất: " + "; ".join(f"{why} ({n})" for why, n in s["top"]))
     return "\n".join(lines)
+
+
+def build_html(day, now_hm, gtx, mai) -> str:
+    """Cùng số liệu với build_message, dạng bảng (phụ trách đọc tin chữ khó – anh HuyLV 09/11) -> chụp ảnh gửi Vala"""
+    import html
+    s = _counts(gtx, mai)
+    c, k, handled, done, total = s["g"], s["m"], s["g_total"], s["g_done"], s["m_total"]
+    rows = []                                        # (nhãn đã escape, số, tỉ lệ, kiểu dòng)
+
+    def sec(title):
+        rows.append((html.escape(title), "", "", "sec"))
+
+    def row(label, n, whole=None, kind="", indent=False, show_zero=True):
+        if n or show_zero:
+            rows.append((("&nbsp;" * 6 if indent else "") + html.escape(label), str(n),
+                         _pct(n, whole) if whole is not None else "", kind))
+
+    sec("1. Gán thư chưa xác định")
+    row("Tổng thư đã xét", handled, kind="total")
+    row("Tool gán được", done, handled, "good")
+    row("trong đó tạo hồ sơ mới", c["created"], indent=True, show_zero=False)
+    row("Cần NV gán tay", c["manual"], handled, "warn")
+    row("Lỗi (thử lại lượt sau)", c["error"], handled, "bad", show_zero=False)
+    row("Thư rác bỏ qua (không tính)", c["spam"], show_zero=False)
+    row("Chạy thử (chưa gán thật)", c["dry"], show_zero=False)
+    sec("2. Xử lý mail tự động (AI)")
+    row("Tổng hồ sơ", total, kind="total")
+    row("AI xử lý xong", k["done"], total, "good")
+    row("Chuyển NV", s["m_nv"], total, "warn")
+    row("Lỗi", k["error"], total, "bad", show_zero=False)
+    row("Chạy thử (chưa làm thật)", k["dry"], show_zero=False)
+    if s["top"]:
+        sec("Lý do chuyển NV nhiều nhất")
+        for why, n in s["top"]:
+            row(why, n, s["m_nv"])
+    color = {"good": "#1b7f3b", "warn": "#b26a00", "bad": "#c62828", "total": "#000"}
+    body = []
+    for label, n, pct, kind in rows:
+        if kind == "sec":
+            body.append(f'<tr class="sec"><td colspan="3">{label}</td></tr>')
+        else:
+            st = f' style="color:{color[kind]};font-weight:bold"' if kind in color else ""
+            body.append(f'<tr><td>{label}</td><td class="n"{st}>{n}</td><td class="n"{st}>{pct}</td></tr>')
+    return ("<!doctype html><html><head><meta charset='utf-8'><style>"
+            "body{margin:0;padding:12px;background:#fff;font:15px Arial,'Segoe UI',sans-serif;color:#000}"
+            "table{border-collapse:collapse;min-width:460px}"
+            "td,th{border:1px solid #c9c9c9;padding:5px 10px}"
+            "th{background:#1f4e79;color:#fff;text-align:left}"
+            ".cap td{background:#1f4e79;color:#fff;font-weight:bold;font-size:16px}"
+            ".sec td{background:#dde8f3;font-weight:bold}.n{text-align:right;white-space:nowrap}"
+            "</style></head><body><table id='tbl'>"
+            f"<tr class='cap'><td colspan='3'>TỔNG KẾT XỬ LÝ MAIL {day:%d/%m/%Y} (tính tới {html.escape(now_hm)})</td></tr>"
+            "<tr><th>Hạng mục</th><th>Số lượng</th><th>Tỷ lệ</th></tr>" + "".join(body) + "</table></body></html>")
+
+
+def render_image(html_text, out_path) -> str:
+    """Chụp bảng HTML thành PNG bằng Chrome ẩn (cách của task Số liệu Thứ 7)"""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome", headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 900, "height": 900}, device_scale_factor=1.5)
+            page.set_content(html_text, wait_until="load")
+            page.locator("#tbl").screenshot(path=str(out_path))
+        finally:
+            browser.close()
+    return str(out_path)
 
 
 def _run(ctx):
@@ -83,17 +151,28 @@ def _run(ctx):
         raise ValueError("Chọn nhóm (phòng ban) để lấy số liệu.")
     now = datetime.datetime.now()
     day = now.date()
-    message = build_message(
-        day, now.strftime("%H:%M"),
-        _today(g.read_journal(_group_dir(ctx.group_id, "gan_thu_chua_xac_dinh") / g.JOURNAL_FILE), day),
-        _today(g.read_journal(_group_dir(ctx.group_id, "xu_ly_mail_ai") / JOURNAL_FILE), day))
+    gtx = _today(g.read_journal(_group_dir(ctx.group_id, "gan_thu_chua_xac_dinh") / g.JOURNAL_FILE), day)
+    mai = _today(g.read_journal(_group_dir(ctx.group_id, "xu_ly_mail_ai") / JOURNAL_FILE), day)
+    message = build_message(day, now.strftime("%H:%M"), gtx, mai)
     ctx.log("[Tổng kết] 📋 Nội dung:")
     for line in message.splitlines():
         ctx.log(f"    {line}")
     if ctx.params.get("send_vala"):
+        from pathlib import Path
+
+        from app_config import get_output_dir
         from task_bao_cao_ngay import send_via_vala
-        send_via_vala(message, ctx.user_acc, ctx.user_pwd, vala_recipients(ctx, RECIPIENTS_KEY) or None,
-                      ctx.log, ctx.stop_event, ctx.pause_event)
+        # gửi ẢNH BẢNG + 1 dòng tiêu đề; không chụp được ảnh thì gửi tin chữ đầy đủ như cũ
+        image = Path(get_output_dir()) / f"Tong_ket_mail_{now:%d_%m_%Y_%H%M}.png"
+        text = f"Tổng kết xử lý mail {day:%d/%m/%Y} (tính tới {now:%H:%M}) – chi tiết trong bảng"
+        try:
+            render_image(build_html(day, now.strftime("%H:%M"), gtx, mai), image)
+            ctx.log(f"[Tổng kết] Đã chụp ảnh bảng: {image.name}")
+        except Exception as exc:
+            ctx.log(f"[Tổng kết] [!] Không chụp được ảnh bảng ({str(exc).splitlines()[0][:150]}) -> gửi tin chữ.")
+            image, text = None, message
+        send_via_vala(text, ctx.user_acc, ctx.user_pwd, vala_recipients(ctx, RECIPIENTS_KEY) or None,
+                      ctx.log, ctx.stop_event, ctx.pause_event, image_path=str(image) if image else None)
     return RunResult(summary=message.splitlines()[0][:300])
 
 

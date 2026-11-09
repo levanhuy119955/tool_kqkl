@@ -106,3 +106,37 @@ def test_cut_note_has_mail_link():
     out = fit_nkxl("y" * 5000, "1000", link)
     assert len(out) <= 1000 and out.endswith(f"xem đầy đủ trong thư: {link}]")
     assert shorten_nkxl("Tiêu đề: a\n" + "z" * 3000, 100, link=link).endswith(f"{link}]")
+
+
+def test_ambiguous_number_searched_as_mst_first(monkeypatch):
+    """log 870: 'Công ty X (0301939611)' – số 10 chữ số đầu 03 bị coi là SĐT -> vẫn tra kiểu MST (trước SĐT) và khớp hồ sơ"""
+    from unittest.mock import MagicMock
+    import task_gan_thu as tg
+    from mail_ai import ho_so_khac
+    calls = []
+
+    class FakeCcs:
+        def __init__(self, page, log):
+            pass
+
+        def _on_dialog(self, d):
+            pass
+
+        def search_product(self, prod, v):
+            calls.append(("mst", prod, v))
+            return [{"cid": "1674011", "name": "Cty Triệu Du Bổn"}] if prod == "CA" else []
+
+        def search_customer(self, kind, v):
+            calls.append((kind, v))
+            return []
+
+    monkeypatch.setattr(tg, "Ccs", FakeCcs)
+    monkeypatch.setattr(ho_so_khac, "read_profile_icds", lambda *a, **k: [{"incident_id": "155730746"}])
+    monkeypatch.setattr(ho_so_khac, "read_icd_text", lambda *a, **k: "GH CKS MST 0301939611")
+    icd = {"incident_id": "155730746", "handler": "NhanNTe", "description": ""}
+    mail = {"subject": "Gia hạn CKS - Công ty Triệu Du Bổn (0301939611)", "body": "Gửi hồ sơ gia hạn", "sender": "kh@abc.vn"}
+    res = ho_so_khac.find_other_profile_icd(MagicMock(), "https://ccs", mail, "4533312", "GHPS", lambda rows: icd,
+                                            log=lambda *a: None)
+    assert ("mst", "CA", "0301939611") in calls
+    assert calls.index(("mst", "CA", "0301939611")) < calls.index(("phone", "0301939611"))
+    assert res["status"] == "one" and res["icd"]["handler"] == "NhanNTe" and "trùng MST" in res["why"]
