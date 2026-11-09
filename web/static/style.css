@@ -2083,6 +2083,30 @@ details.nav-category .nav-task.is-active, .nav-task.is-active {
 .log-block[data-result="spam"] { opacity: .7; }
 .log-block[data-result="spam"] .log-line:not(.log-block-head):not(.log-block-result) { display: none; }
 
+/* Log 'Tự động cấu hình trực' (09/11): khung theo tiêu đề / Bước / mốc ⏰, bấm tiêu đề thu gọn + bảng "Việc tool sẽ làm" */
+.log-duty > .log-block-head { cursor: pointer; user-select: none; }
+/* ô dấu đầu dòng của tiêu đề khung thành mũi tên thu gọn */
+.log-duty > .log-block-head .log-line-marker { font-size: 0; }
+.log-duty > .log-block-head .log-line-marker::after { content: "▾"; font-size: 13px; color: var(--text-muted); }
+.log-duty.is-collapsed > .log-block-head .log-line-marker::after { content: "▸"; }
+.log-duty.is-collapsed > .log-line:not(.log-block-head) { display: none; }
+.log-duty-title { border-left-color: var(--accent, #3b82f6); margin-top: 14px; }
+.log-duty-title > .log-block-head { font-size: 1.05em; }
+.log-duty-result { border-left-color: var(--success); }
+.log-duty-check { border-left-color: var(--warning); }
+.log-duty-moc { margin-left: 22px; }
+.duty-plan { margin: 8px 6px 12px; padding: 10px 12px; border: 1px solid var(--accent, #3b82f6); border-radius: 10px;
+  background: color-mix(in srgb, var(--accent, #3b82f6) 7%, transparent); }
+.duty-plan h4 { margin: 0 0 6px; font-size: 1em; }
+.duty-plan-row { display: grid; grid-template-columns: 52px 1fr; gap: 2px 10px; padding: 5px 0;
+  border-top: 1px dashed var(--border, rgba(127,127,127,.25)); }
+.duty-plan-row:first-of-type { border-top: 0; }
+.duty-plan-row > b { font-variant-numeric: tabular-nums; }
+.duty-plan-row > span { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.duty-plan-row > ul { grid-column: 2; margin: 0; padding-left: 18px; }
+.duty-plan-row > ul:empty::before { content: "không thay đổi gì"; opacity: .6; font-style: italic; margin-left: -18px; }
+.duty-plan-row.is-scan > ul { display: none; }
+
 /* =====================================================================================================================
    GIAO DIỆN 2 (28/10 chiều): trang Đăng nhập mới, nút / ô nhập / ô tick / tab / khung / bảng hiện đại cho MỌI trang task,
    mục Quản trị có khung hero + số liệu nhanh. CHỈ đổi phần nhìn – không đổi bố cục dữ liệu, không đổi JS.

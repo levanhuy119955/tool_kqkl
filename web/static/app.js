@@ -816,6 +816,8 @@
   let activeLogSocket = null;
   let selectedLogRun = null;
   let logLoaded = false;
+  let logTaskId = "";          // task của lượt đang xem – log 'Tự động cấu hình trực' chia khung riêng
+  let dutyPlanRow = null;      // dòng đang ghi trong bảng "Việc tool sẽ làm" (mốc ⏰ hiện tại)
   let bufferedLogMessages = [];
   let runClock = null;
   const statusDetails = {
@@ -909,6 +911,52 @@
       return a;
     }));
   };
+  // Log 'Tự động cấu hình trực': mỗi tiêu đề "===== … =====", "Bước n/m – …", "⏰ giờ – mốc …", "🔍 Rà soát …" mở 1 khung
+  // (bấm tiêu đề để thu gọn). Các mốc ⏰ còn được gom lên bảng "Việc tool sẽ làm" ở đầu log: giờ – mốc – việc có thay đổi.
+  const dutyHeadKind = (raw) => {
+    if (/^\s*=====.*=====\s*$/.test(raw)) {
+      return /KẾT QUẢ|VIỆC SẼ LÀM/.test(raw) ? "result" : /CẦN ANH KIỂM TRA/.test(raw) ? "check" : "title";
+    }
+    if (/^\s*Bước \d+\/\d+/.test(raw)) return "step";
+    if (/^\s*(⏰|🔍)/.test(raw)) return "moc";
+    return "";
+  };
+  const dutyPlanBox = (log) => {
+    let box = log.querySelector(":scope > .duty-plan");
+    if (!box) {
+      box = document.createElement("section");
+      box.className = "duty-plan";
+      const title = document.createElement("h4");
+      title.textContent = "📋 Việc tool sẽ làm";
+      box.append(title);
+      const empty = log.querySelector(":scope > [data-log-empty]");
+      if (empty) empty.after(box);
+      else log.prepend(box);
+    }
+    return box;
+  };
+  const addDutyPlanRow = (log, raw) => {
+    const row = document.createElement("div");
+    row.className = "duty-plan-row";
+    const m = raw.trim().match(/^⏰\s*(\d{1,2}:\d{2})\s*[–-]\s*(.*?):?\s*$/);
+    const time = document.createElement("b");
+    time.textContent = m ? m[1] : "🔍";
+    const label = document.createElement("span");
+    label.textContent = m ? m[2] : raw.trim().replace(/^🔍\s*/, "");
+    const list = document.createElement("ul");
+    row.append(time, label, list);
+    if (!m) row.classList.add("is-scan");
+    dutyPlanBox(log).append(row);
+    return m ? row : null;              // dòng 🔍 không có mục con
+  };
+  const addDutyPlanItem = (raw) => {
+    const item = raw.trim();
+    // chỉ việc tool LÀM: bỏ 'không đổi', 'bỏ qua', 'không mở' (thông tin, không phải thay đổi)
+    if (!dutyPlanRow || !/^•/.test(item) || /không đổi|bỏ qua|không mở/i.test(item)) return;
+    const li = document.createElement("li");
+    li.textContent = item.replace(/^•\s*/, "");
+    dutyPlanRow.querySelector("ul").append(li);
+  };
   const appendLogLine = (record) => {
     const log = logPanel?.querySelector("[data-run-log]");
     if (!log || !record || typeof record.text !== "string") return;
@@ -937,7 +985,18 @@
     // Dòng "── ..." mở 1 khung riêng (vd. từng thư của task Gán thư); "=====" (tổng kết) đóng khung.
     let block = log.lastElementChild?.classList.contains("log-block") && !log.lastElementChild.dataset.closed
       ? log.lastElementChild : null;
-    if (/^\s*──\s/.test(raw)) {
+    const dutyKind = logTaskId === "cau_hinh_truc" ? dutyHeadKind(raw) : "";
+    if (dutyKind) {
+      if (block) block.dataset.closed = "1";
+      block = document.createElement("section");
+      block.className = `log-block log-duty log-duty-${dutyKind}`;
+      line.classList.add("log-block-head");
+      if (dutyKind !== "step" && dutyKind !== "moc") linkifyLog(text, raw.replace(/^\s*=+\s*|\s*=+\s*$/g, ""));
+      log.append(block);
+      dutyPlanRow = dutyKind === "moc" ? addDutyPlanRow(log, raw) : null;
+    } else if (logTaskId === "cau_hinh_truc") {
+      addDutyPlanItem(raw);
+    } else if (/^\s*──\s/.test(raw)) {
       if (block) block.dataset.closed = "1";
       block = document.createElement("section");
       block.className = "log-block";
@@ -1088,6 +1147,8 @@
     logLoaded = false;
     bufferedLogMessages = [];
     runClock = null;
+    logTaskId = "";
+    dutyPlanRow = null;
     logPanel.hidden = false;
     mascots("watch", logViewport());
     logPanel.querySelector("[data-log-run-id]").textContent = `#${runId}`;
@@ -1115,6 +1176,8 @@
       if (!logResponse.ok) throw new Error(logData.detail || "Không tải được log.");
       if (!runResponse.ok) throw new Error(runData.detail || "Không tải được lượt chạy.");
       if (String(runId) !== selectedLogRun) return;
+      logTaskId = runData.run.task_id || "";
+      dutyPlanRow = null;
       logData.lines.forEach(appendLogLine);
       const start = runData.run.started_at || runData.run.created_at;
       const startDate = new Date(start);
@@ -1214,6 +1277,11 @@
     if (isLogAtBottom(event.currentTarget)) logPanel.querySelector("[data-log-new-lines]").hidden = true;
   });
   logPanel?.querySelector("[data-log-new-lines]")?.addEventListener("click", scrollLogToBottom);
+  // Bấm tiêu đề khung (log 'Tự động cấu hình trực') để thu gọn / mở lại; bấm vào link trong dòng thì không
+  logPanel?.querySelector("[data-run-log]")?.addEventListener("click", (event) => {
+    const head = event.target.closest(".log-duty > .log-block-head");
+    if (head && !event.target.closest("a")) head.parentElement.classList.toggle("is-collapsed");
+  });
   logPanel?.querySelector("[data-log-autoscroll]")?.addEventListener("change", (event) => {
     if (event.currentTarget.checked) scrollLogToBottom();
   });
