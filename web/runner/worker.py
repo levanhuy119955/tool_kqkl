@@ -10,6 +10,7 @@ from pathlib import Path
 from web.tasks import RunContext, RunResult, task_catalog
 from web.runner.bridge import ask_user
 
+_BAD_PWD_RE = re.compile(r"(?i)(sai|không đúng|không hợp lệ).{0,35}(mật khẩu|password)|(mật khẩu|password).{0,35}(sai|không đúng|invalid)")
 _LOG_ERROR_RE = re.compile(
     # "Lỗi" chỉ tính khi là nhãn đầu dòng ("Lỗi: ...", "[CCS] Lỗi ...") — không bắt chữ "Lỗi" nằm trong nội dung
     # (tên tình huống "ETAX6-Lỗi hệ thống", "Lỗi trừ điểm:" trong kết quả chấm...)
@@ -185,7 +186,6 @@ def run_worker(
     secret_values = dict(secrets or {})
     if user_pwd:
         secret_values["ccs_pass"] = user_pwd
-    credential_invalid = threading.Event()
 
     def log_callback(message):
         from web.runner import bridge
@@ -193,9 +193,6 @@ def run_worker(
         bridge.poll()
         text = _sanitize_log(message, secret_values.values())
         message_queue.put({"type": "log", "line": text, "level": _severity(text)})
-        if re.search(r"(?i)(sai|không đúng|không hợp lệ).{0,35}(mật khẩu|password)|(mật khẩu|password).{0,35}(sai|không đúng|invalid)", str(message)):
-            credential_invalid.set()
-            message_queue.put({"type": "credentials_invalid"})
 
     app_config = None
     task = None
@@ -247,8 +244,6 @@ def run_worker(
             user_id=user_id,
         )
         result = task.run(context)
-        if credential_invalid.is_set():
-            raise RuntimeError("Mật khẩu Bkav đã thay đổi – đăng xuất rồi đăng nhập lại web.")
         persisted = app_config.runtime_persist_values(task.persist_keys)
         if persisted:
             message_queue.put({"type": "persist", "values": persisted})
@@ -273,9 +268,13 @@ def run_worker(
             from web.runner import bridge
 
             bridge.screenshot()
+        # chỉ xét lỗi làm DỪNG lượt, không xét dòng log: log có thể chứa nội dung mail khách ("bị sai mật khẩu...")
+        bad_pwd = bool(_BAD_PWD_RE.search(str(exc)))
+        if bad_pwd:
+            message_queue.put({"type": "credentials_invalid"})
         error_text = (
             "Mật khẩu Bkav đã thay đổi – đăng xuất rồi đăng nhập lại web."
-            if credential_invalid.is_set()
+            if bad_pwd
             else _sanitize_log(f"{type(exc).__name__}: {exc}", secret_values.values())
         )
         log_callback(f"[-] Lỗi: {error_text}")
