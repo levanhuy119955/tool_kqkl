@@ -22,6 +22,8 @@ logger = logging.getLogger("ppc_web.scheduler")
 
 CHECK_SECONDS = 30
 EVENT_HOLD_MAX = timedelta(minutes=45)  # mốc trong ngày chờ lượt chính (06:45 + 2 lần chạy lại 10') tối đa chừng này
+SUPERSEDE_KINDS = {"chk", "ver"}       # mốc chỉ đọc: lỡ nhiều mốc cùng loại thì chỉ chạy mốc mới nhất
+VALA_SENT_RE = re.compile(r"\[VALA\] \[\+\] Đã gửi")   # lượt đã gửi Vala xong thì không tự chạy lại (khỏi gửi trùng)
 GRACE = timedelta(hours=3)           # server tắt đúng giờ hẹn: bật lại trong khoảng này thì vẫn chạy bù
 WEEKDAY_LABELS = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -441,6 +443,57 @@ def notify_shared_files(run, task_name, link_for=None):
         )
 
 
+def upcoming(minutes: int = 30, now: datetime | None = None) -> list:
+    """Việc hẹn giờ sẽ chạy trong N phút tới (lượt chính + mốc trong ngày) -> [(giờ, tên task, nhãn)] – để biết lúc nào
+    khởi động lại server không làm lỡ mốc"""
+    from web.tasks import task_catalog
+
+    now = now or _now()
+    end = now + timedelta(minutes=minutes)
+    catalog = task_catalog()
+    with db.connect() as conn:
+        rows = conn.execute("SELECT * FROM schedules WHERE enabled = 1").fetchall()
+    out = []
+    for row in rows:
+        schedule = _row_to_dict(row)
+        task = catalog.get(schedule["task_id"])
+        if not task or not task.schedule:
+            continue
+        at = _parse_time(schedule["run_time"])
+        if at and now.weekday() in schedule["days"] and now <= datetime.combine(now.date(), at) <= end:
+            out.append((schedule["run_time"], task.name, "lượt chính"))
+        for ev in (task.schedule.planner(schedule["group_id"], now.date()) or []) if task.schedule.planner else []:
+            at = _parse_time(ev.get("time"))
+            if at and now <= datetime.combine(now.date(), at) <= end:
+                out.append((ev["time"], task.name, ev.get("label", ev.get("id", ""))))
+    return sorted(out)
+
+
+def _last_run_bad_pwd(conn, schedule_id) -> bool:
+    """Lượt gần nhất của lịch lỗi vì sai mật khẩu Bkav (worker ghi lỗi này) -> xác nhận cờ 'đăng nhập lại' là thật"""
+    row = conn.execute("SELECT status, error FROM runs WHERE schedule_id = ? ORDER BY id DESC LIMIT 1",
+                       (schedule_id,)).fetchone()
+    return bool(row and row["status"] == "failed" and str(row["error"] or "").startswith("Mật khẩu Bkav đã thay đổi"))
+
+
+def paused_schedules(group_id) -> list:
+    """[(tên task, lý do)] các lịch của nhóm bị TỰ tạm dừng (có paused_reason) mà chưa ai bật lại"""
+    from web.tasks import task_catalog
+
+    catalog = task_catalog()
+    with db.connect() as conn:
+        rows = conn.execute("SELECT task_id, paused_reason FROM schedules WHERE group_id IS ? AND enabled = 0 "
+                            "AND COALESCE(paused_reason, '') != '' ORDER BY id", (group_id,)).fetchall()
+    return [(getattr(catalog.get(r["task_id"]), "name", r["task_id"]), r["paused_reason"]) for r in rows]
+
+
+def _sent_vala(run_id) -> bool:
+    """Log lượt có dòng gửi Vala thành công (vd lượt bị ngắt vì khởi động lại SAU khi đã gửi báo cáo)"""
+    from web.runner.manager import run_manager
+
+    return any(VALA_SENT_RE.search(str(line.get("text", ""))) for line in run_manager.log_tail(run_id, 5000))
+
+
 # ------------------------------------------------------------------ vòng hẹn giờ
 class Scheduler:
     def __init__(self):
@@ -470,11 +523,17 @@ class Scheduler:
     def tick(self, now: datetime | None = None):
         from web.tasks import task_catalog
 
+        from web.runner.manager import maintenance_since
+
         now = now or _now()
         catalog = task_catalog()
         previous = self._heartbeat()
+        if maintenance_since():
+            return              # chuẩn bị khởi động lại: không tạo lượt; bật lại server thì mốc / lịch lỡ chạy bù như thường
         with db.connect() as conn:
             rows = conn.execute("SELECT * FROM schedules WHERE enabled = 1").fetchall()
+        # tạo lượt theo mức ưu tiên của task (server bật lại -> Lập kế hoạch tạo trước Báo cáo đầu ngày); bộ chạy cũng xếp theo mức này
+        rows = sorted(rows, key=lambda r: (getattr(catalog.get(r["task_id"]), "priority", 50), r["id"]))
         for row in rows:
             schedule = _row_to_dict(row)
             task = catalog.get(schedule["task_id"])
@@ -611,6 +670,20 @@ class Scheduler:
         fired = self._event_state(schedule, today)
         changed = False
         hold = None
+        # Server không chạy qua nhiều mốc CHỈ ĐỌC cùng loại (rà soát 'chk:', kiểm tra lại 'ver:'): chỉ chạy mốc mới nhất,
+        # các mốc cũ hơn ghi 'gộp'. Mốc cấu hình (thêm / gỡ SML, ghi dòng ca CCS, Work 59) vẫn chạy đủ theo thứ tự.
+        latest = {}
+        for ev in events:
+            at = _parse_time(ev.get("time"))
+            kind = str(ev.get("id", "")).split(":", 1)[0]
+            if at and kind in SUPERSEDE_KINDS and ev["id"] not in fired and datetime.combine(today, at) <= now:
+                if kind not in latest or ev["time"] > latest[kind]["time"]:
+                    latest[kind] = ev
+        for ev in events:
+            kind = str(ev.get("id", "")).split(":", 1)[0]
+            if kind in latest and ev is not latest[kind] and ev["id"] not in fired and ev.get("time", "") < latest[kind]["time"]:
+                fired[ev["id"]] = {"skipped": f"gộp vào mốc {latest[kind]['time']} (server không chạy lúc tới giờ)"}
+                changed = True
         for ev in events:
             at = _parse_time(ev.get("time"))
             if not at:
@@ -651,6 +724,11 @@ class Scheduler:
                 continue
             if now < ended + timedelta(minutes=schedule["retry_minutes"]):
                 continue
+            if _sent_vala(run_id):
+                fired[ev["id"]] = {**info, "attempts": schedule["retry_count"] + 1,
+                                   "skipped": f"không chạy lại – lượt #{run_id} đã gửi Vala trước khi lỗi"}
+                changed = True
+                continue
             new = self.fire(task, schedule, now, reason=f"chạy lại mốc {ev['time']} (lần {info['attempts']})",
                             params_override=ev.get("params") or {}, event=True)
             fired[ev["id"]] = {"run": new["id"] if new else None, "attempts": info.get("attempts", 1) + 1}
@@ -659,24 +737,17 @@ class Scheduler:
             self._event_state(schedule, today, fired)
 
     def _handle_main(self, task, schedule, now):
-        from web.runner.manager import run_manager
-
         today = now.date()
         key = today.isoformat()
         at = _parse_time(schedule["run_time"])
         if not at:
             return
-        # Task liên tục: tới giờ tắt -> dừng lượt do lịch bật
-        if task.kind == "continuous" and schedule.get("stop_time") and schedule.get("last_run_id") \
-                and schedule.get("last_fire_key") == key and now.time() >= _parse_time(schedule["stop_time"]):
-            run = run_manager.get_run(schedule["last_run_id"])
-            if run and run["status"] in ("queued", "running", "paused", "waiting_input"):
-                try:
-                    run_manager.control(run["id"], "stop")
-                    self._note(schedule, f"Đã tắt lượt #{run['id']} lúc {now:%H:%M} theo giờ tắt.")
-                except (KeyError, ValueError):
-                    pass
-            return
+        # Task liên tục: tới giờ tắt -> dừng MỌI lượt của task trong nhóm bắt đầu trước giờ tắt hôm nay (cả lượt chạy tay:
+        # 09/11 lượt Mail AI chạy tay #787 chạy xuyên T7 / CN vì trước đây chỉ lượt do lịch bật mới bị tắt)
+        if task.kind == "continuous" and schedule.get("stop_time") and now.time() >= _parse_time(schedule["stop_time"]):
+            self._stop_overtime(task, schedule, now)
+            if schedule.get("last_fire_key") == key:
+                return
         if schedule.get("last_fire_key") == key:
             self._maybe_retry(task, schedule, now)
             return
@@ -700,6 +771,31 @@ class Scheduler:
             return
         self.fire(task, schedule, now, reason="đúng giờ hẹn")
 
+    def _stop_overtime(self, task, schedule, now):
+        """Dừng lượt (hẹn giờ hoặc chạy tay) của task liên tục trong nhóm, tạo TRƯỚC giờ tắt hôm nay"""
+        from web.runner.manager import run_manager
+
+        cutoff = datetime.combine(now.date(), _parse_time(schedule["stop_time"]))
+        with db.connect() as conn:
+            rows = conn.execute(
+                """SELECT id, created_at FROM runs WHERE task_id = ? AND group_id IS ?
+                   AND status IN ('queued','running','paused','waiting_input')""",
+                (task.id, schedule["group_id"]),
+            ).fetchall()
+        for row in rows:
+            try:
+                created = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+                created = created.astimezone().replace(tzinfo=None) if created.tzinfo else created
+            except ValueError:
+                continue
+            if created >= cutoff:
+                continue                          # bật tay SAU giờ tắt hôm nay: để chạy (tới giờ tắt hôm sau)
+            try:
+                run_manager.control(row["id"], "stop")
+                self._note(schedule, f"Đã tắt lượt #{row['id']} lúc {now:%H:%M} theo giờ tắt {schedule['stop_time']}.")
+            except (KeyError, ValueError):
+                pass
+
     def _maybe_retry(self, task, schedule, now):
         from web.runner.manager import run_manager
 
@@ -714,6 +810,10 @@ class Scheduler:
         except ValueError:
             return
         if now < ended_at + timedelta(minutes=schedule["retry_minutes"]):
+            return
+        if _sent_vala(run["id"]):
+            self._note(schedule, f"{now:%d/%m %H:%M}: không chạy lại lượt #{run['id']} – lượt đó đã gửi Vala trước khi lỗi "
+                                 "(tránh gửi trùng). Cần thì bấm Chạy tay.", retry_done=schedule["retry_count"])
             return
         self.fire(task, schedule, now, reason=f"chạy lại lần {schedule['retry_done'] + 1}/{schedule['retry_count']} "
                                               f"sau lỗi lượt #{run['id']}", retry=True)
@@ -761,9 +861,18 @@ class Scheduler:
                 return None
             needs_pwd = "ccs" in task.services or "vala" in task.services
             if needs_pwd and (not user["pwd_enc"] or user["need_pwd_update"]):
-                self._pause(task, schedule, f"Tài khoản {user['acc']} cần đăng nhập web lại (mật khẩu Bkav đã đổi "
-                                            "hoặc bị yêu cầu xác minh lại) – đăng nhập xong thì bật lại lịch.")
-                return None
+                keep = (user["pwd_enc"] and getattr(task.schedule, "keep_on_reverify", False)
+                        and not _last_run_bad_pwd(conn, schedule["id"]))
+                if not keep:
+                    self._pause(task, schedule, f"Tài khoản {user['acc']} cần đăng nhập web lại (mật khẩu Bkav đã đổi "
+                                                "hoặc bị yêu cầu xác minh lại) – đăng nhập xong thì bật lại lịch.")
+                    return None
+                mark = f"{now:%d/%m}: VẪN CHẠY"
+                if not str(schedule.get("last_note") or "").startswith(mark):
+                    self._notify_owner(schedule, task, f"⏰ {task.name}: tài khoản {user['acc']} bị đánh dấu phải đăng nhập lại",
+                                       "Lịch này không được lỡ nên VẪN chạy bằng mật khẩu đã lưu. Nếu lượt báo sai mật khẩu "
+                                       "thì lịch mới tạm dừng. Đăng nhập lại web bằng tài khoản đó để xóa cờ.")
+                    self._note(schedule, f"{mark} dù {user['acc']} bị đánh dấu phải đăng nhập lại (lịch không được lỡ).")
             share_ids = sorted({row["id"] for acc_name in schedule["notify_accs"]
                                 for row in [_user_by_acc(conn, acc_name)] if row})
         params = {**schedule["params"], **task.schedule.fixed_params, **(params_override or {})}

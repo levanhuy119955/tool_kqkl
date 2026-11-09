@@ -68,6 +68,9 @@ class ScheduleSpec:
     planner: Any = None
     # Chữ hiện thay cho giá trị tham số cố định trên tab Hẹn giờ (None = không hiện, vd tham số không dùng tới)
     fixed_labels: dict = field(default_factory=dict)
+    # Tài khoản chạy lịch bị đánh dấu 'phải đăng nhập lại': True = VẪN chạy bằng mật khẩu đã lưu (cờ có thể bật nhầm),
+    # chỉ tạm dừng khi chính lượt gần nhất của lịch báo sai mật khẩu. Dùng cho lịch không được phép lỡ (Cấu hình trực)
+    keep_on_reverify: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,12 @@ class TaskSpec:
     schedule: ScheduleSpec | None = None
     # mỗi nhóm chỉ 1 lượt cùng lúc (cùng xử lý 1 hàng đợi CCS -> chạy song song sẽ xung đột). Task 'continuous' luôn vậy
     single_run: bool = False
+    # Thứ tự lấy khỏi hàng đợi (nhỏ chạy trước; cùng mức thì lượt tạo trước chạy trước). 10 = cấu hình trực (mốc giờ cố
+    # định), 20 = báo cáo đầu ngày, 30 = rà soát / thống kê, 50 = còn lại (Gán thư, Mail AI, chạy tay...)
+    priority: int = 50
+    # Tài nguyên dùng chung trong NHÓM mà task sửa (vd 'work59' = % nhận việc Work 59, 'pbx' = tổng đài): 2 lượt cùng
+    # tài nguyên của cùng nhóm không chạy song song, dù khác người chạy (lượt sau xếp hàng)
+    locks: tuple[str, ...] = ()
 
     @property
     def one_at_a_time(self) -> bool:

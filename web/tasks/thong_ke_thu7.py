@@ -96,6 +96,7 @@ TASK = TaskSpec(
     menu="Báo cáo",
     kind="report",
     services=("ccs", "mysql", "vala"),
+    priority=30,
     supports_pause=True,
     supports_screenshot=True,
     params=(

@@ -582,7 +582,7 @@ def login(page, username: str, password: str):
     page.wait_for_timeout(2000)
 
     if page.query_selector("input[type=password]"):
-        raise LoginFailed("Vẫn ở trang đăng nhập sau khi bấm Đăng nhập — kiểm tra tài khoản / mật khẩu CCS ở tab Cấu hình")
+        raise LoginFailed(f"Vẫn ở trang đăng nhập sau khi bấm Đăng nhập bằng {username} — kiểm tra tài khoản / mật khẩu CCS ở tab Cấu hình")
 
 
 def safe_goto(page, url: str, timeout: int = 45000, attempts: int = 2):

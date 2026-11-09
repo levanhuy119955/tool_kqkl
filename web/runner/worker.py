@@ -154,6 +154,16 @@ def _stage_scoring_profiles(task_id, params, cfg, data_dir):
     cfg["task71_active_profile" if is_71 else "task7_active_profile"] = profile_id
 
 
+def _other_account(text, cfg, user_acc) -> str:
+    """Tài khoản phụ của task (ô cấu hình *_ccs_user, vd mai_ccs_user = AI_XL_Mail) có tên trong lỗi và khác người chạy -> tên đó"""
+    low = text.lower()
+    for key, value in (cfg or {}).items():
+        acc = str(value or "").strip()
+        if key.endswith("_ccs_user") and acc and acc.lower() != str(user_acc or "").lower() and acc.lower() in low:
+            return acc
+    return ""
+
+
 def run_worker(
     run_id,
     task_id,
@@ -270,13 +280,19 @@ def run_worker(
             bridge.screenshot()
         # chỉ xét lỗi làm DỪNG lượt, không xét dòng log: log có thể chứa nội dung mail khách ("bị sai mật khẩu...")
         bad_pwd = bool(_BAD_PWD_RE.search(str(exc)))
-        if bad_pwd:
+        other = _other_account(str(exc), cfg, user_acc) if bad_pwd else ""
+        if bad_pwd and not other:
             message_queue.put({"type": "credentials_invalid"})
-        error_text = (
-            "Mật khẩu Bkav đã thay đổi – đăng xuất rồi đăng nhập lại web."
-            if bad_pwd
-            else _sanitize_log(f"{type(exc).__name__}: {exc}", secret_values.values())
-        )
+        if other:
+            # sai mật khẩu TÀI KHOẢN PHỤ của task (vd AI_XL_Mail): không đánh dấu người chạy phải đăng nhập lại
+            error_text = (f"Sai mật khẩu tài khoản {other} (tab Cấu hình của task) – không ảnh hưởng tài khoản {user_acc}. "
+                          + _sanitize_log(f"{type(exc).__name__}: {exc}", secret_values.values()))
+        else:
+            error_text = (
+                "Mật khẩu Bkav đã thay đổi – đăng xuất rồi đăng nhập lại web."
+                if bad_pwd
+                else _sanitize_log(f"{type(exc).__name__}: {exc}", secret_values.values())
+            )
         log_callback(f"[-] Lỗi: {error_text}")
         message_queue.put(
             {"type": "finished", "status": "failed", "error": error_text[:1000]}

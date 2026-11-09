@@ -42,6 +42,86 @@ def _vala_lock_key(catalog, task_id):
         return None
     return "relay" if task_id == VALA_RELAY_TASK_ID else "vala"
 CERT_SHARED_SECRETS = ("ejbca_login_p12", "ejbca_login_password", "cert_password")
+LOW_PRIORITY = 50           # mức mặc định (Gán thư, Mail AI, chạy tay...): không được chiếm chỗ chạy cuối cùng
+
+
+def _run_priority(catalog, row) -> int:
+    """Mức ưu tiên của 1 lượt (nhỏ chạy trước). Lượt rà soát định kỳ (_quiet) của task mốc giờ xếp sau Báo cáo đầu ngày."""
+    task = catalog.get(row["task_id"])
+    level = task.priority if task else LOW_PRIORITY
+    try:
+        quiet = bool(json.loads(row["params_json"] or "{}").get("_quiet"))
+    except (TypeError, ValueError, KeyError, IndexError):
+        quiet = False
+    return max(level, 30) if quiet else level
+
+
+def _run_locks(catalog, row) -> set:
+    """Khóa 1 lượt giữ khi chạy: Chrome Vala của người chạy + tài nguyên dùng chung của nhóm (TaskSpec.locks).
+    Lượt đang CHỜ NHẬP (OTP Vala) chỉ giữ Chrome Vala: Báo cáo đầu ngày / Cấu hình trực chỉ hỏi OTP ở bước gửi Vala cuối
+    lượt, sau khi đã làm xong Work 59 / tổng đài -> không để 1 OTP chưa ai nhập chặn mốc trực."""
+    keys = set()
+    vala = _vala_lock_key(catalog, row["task_id"])
+    if vala:
+        keys.add(("vala", row["user_id"], vala))
+    if "waiting_prompt_id" in row.keys() and row["waiting_prompt_id"]:
+        return keys
+    task = catalog.get(row["task_id"])
+    for resource in (task.locks if task else ()):
+        keys.add(("res", row["group_id"], resource))
+    return keys
+
+
+MAINTENANCE_MAX = timedelta(minutes=30)     # quên không khởi động lại -> tự hết, lịch chạy lại bình thường
+
+
+def maintenance_since() -> str:
+    """Quản trị bấm 'Chuẩn bị khởi động lại': từ lúc đó không tạo / chạy lượt mới -> 'HH:MM dd/mm' ('' = không bật)"""
+    with db.connect() as conn:
+        row = conn.execute("SELECT value FROM scheduler_state WHERE key = 'maintenance'").fetchone()
+    if not row:
+        return ""
+    try:
+        since = datetime.fromisoformat(row["value"])
+    except ValueError:
+        since = datetime.now()
+    if datetime.now() - since > MAINTENANCE_MAX:
+        set_maintenance(False)
+        return ""
+    return f"{since:%H:%M %d/%m}"
+
+
+def set_maintenance(on: bool):
+    with db.connect() as conn:
+        if on:
+            conn.execute("INSERT OR REPLACE INTO scheduler_state(key, value) VALUES ('maintenance', ?)",
+                         (datetime.now().isoformat(timespec="seconds"),))
+        else:
+            conn.execute("DELETE FROM scheduler_state WHERE key = 'maintenance'")
+
+
+def pick_runs(queued, active, catalog, available) -> list:
+    """Chọn lượt đang xếp hàng được chạy ngay: theo mức ưu tiên rồi giờ tạo; bỏ qua lượt trùng khóa với lượt đang chạy.
+    Lượt ưu tiên cao bị chặn vẫn GIỮ CHỖ khóa của nó (lượt thấp hơn cùng tài nguyên không được chen lên trước).
+    Lượt mức thấp không lấy chỗ chạy cuối cùng -> mốc cấu hình trực / báo cáo luôn còn chỗ."""
+    busy = set()
+    for item in active:
+        busy |= _run_locks(catalog, item)
+    order = sorted(queued, key=lambda r: (_run_priority(catalog, r), r["created_at"] or "", r["id"]))
+    picked = []
+    for row in order:
+        if len(picked) >= available:
+            break
+        keys = _run_locks(catalog, row)
+        blocked = bool(keys & busy)
+        busy |= keys
+        if blocked:
+            continue                                    # giữ trong hàng đợi, vòng sau thử lại
+        if _run_priority(catalog, row) >= LOW_PRIORITY and available - len(picked) <= 1 \
+                and settings.MAX_CONCURRENT_RUNS > 1:
+            continue
+        picked.append(row)
+    return picked
 
 
 def utc_now():
@@ -98,6 +178,7 @@ class RunManager:
                            SELECT id FROM runs WHERE status = 'failed'
                        )"""
                 )
+            set_maintenance(False)          # đã khởi động lại xong -> hết chế độ chuẩn bị khởi động lại
             for row in interrupted:
                 self._append_log(row["id"], "warning", "Lượt bị đánh dấu lỗi do máy chủ khởi động lại.")
                 self._publish(row["id"], {"type": "status", "status": "failed"})
@@ -972,9 +1053,11 @@ class RunManager:
             self._start_queued_locked()
 
     def _start_queued_locked(self):
+        if maintenance_since():
+            return                  # đang chuẩn bị khởi động lại: lượt mới giữ trong hàng đợi, bật lại server thì chạy
         with db.connect() as conn:
             rows = conn.execute(
-                """SELECT r.id, r.user_id, r.group_id, r.task_id, r.params_json, u.acc
+                """SELECT r.id, r.user_id, r.group_id, r.task_id, r.params_json, r.created_at, u.acc
                    FROM runs r JOIN users u ON u.id = r.user_id
                    WHERE r.status = 'queued' ORDER BY r.created_at, r.id"""
             ).fetchall()
@@ -982,29 +1065,18 @@ class RunManager:
                 "SELECT COUNT(*) AS count FROM runs WHERE status IN ('running','paused','stopping')"
             ).fetchone()["count"]
         available = max(0, settings.MAX_CONCURRENT_RUNS - active)
-        # Profile Vala của 1 người chỉ mở được 1 lần: lượt dùng Vala của cùng người phải chờ lượt Vala trước kết thúc
+        # Khóa: Chrome Vala của 1 người chỉ mở được 1 lần + tài nguyên chung của nhóm (Work 59, tổng đài) -> pick_runs
         with db.connect() as conn:
             active_rows = conn.execute(
-                """SELECT user_id, task_id FROM runs
+                """SELECT user_id, group_id, task_id, params_json, waiting_prompt_id FROM runs
                    WHERE status IN ('running','paused','stopping','waiting_input')"""
             ).fetchall()
         catalog = task_catalog()
-        vala_busy = {
-            (item["user_id"], _vala_lock_key(catalog, item["task_id"])) for item in active_rows
-            if _vala_lock_key(catalog, item["task_id"])
-        }
         started = 0
-        for row in rows:
-            if started >= available:
-                break
+        for row in pick_runs(rows, active_rows, catalog, available):
             run_id = row["id"]
             if self._stopping.is_set():
                 return
-            lock = _vala_lock_key(catalog, row["task_id"])
-            if lock:
-                if (row["user_id"], lock) in vala_busy:
-                    continue        # giữ trong hàng đợi, vòng sau thử lại
-                vala_busy.add((row["user_id"], lock))
             directory = self._run_dir(run_id)
             output_dir = directory / "files"
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -1093,9 +1165,18 @@ class RunManager:
         catalog = task_catalog()
         with db.connect() as conn:
             active = conn.execute(
-                """SELECT id, user_id, task_id FROM runs
+                """SELECT id, user_id, group_id, task_id, waiting_prompt_id FROM runs
                    WHERE status IN ('running','paused','stopping','waiting_input') ORDER BY id"""
             ).fetchall()
+        task = catalog.get(item.get("task_id"))
+        mine = set(task.locks if task else ())
+        for row in active:
+            other = catalog.get(row["task_id"])
+            shared = mine & set(other.locks if other else ())
+            if shared and row["group_id"] == item.get("group_id") and not row["waiting_prompt_id"]:
+                what = {"work59": "% nhận việc Work 59", "pbx": "tổng đài"}
+                return (f"Chờ lượt #{row['id']} ({other.name}) xong – cùng sửa "
+                        f"{', '.join(what.get(x, x) for x in sorted(shared))}, không chạy song song để khỏi đè nhau.")
         lock = _vala_lock_key(catalog, item.get("task_id"))
         if lock:
             blocker = next((row for row in active if row["user_id"] == item.get("user_id")

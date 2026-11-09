@@ -1300,12 +1300,20 @@ def home(request: Request):
                 run["elapsed"] = f"{seconds // 60} phút {seconds % 60} giây"
             except ValueError:
                 pass
+    # lịch hẹn giờ đang TỰ tạm dừng (của nhóm người này) -> băng đỏ đầu trang tới khi có người bật lại
+    paused = []
+    for group in groups or []:
+        try:
+            paused += [{"name": name, "why": why} for name, why in scheduler_module.paused_schedules(group["id"])]
+        except Exception:  # noqa: BLE001 – không để lỗi đọc lịch làm hỏng trang chủ
+            logging.getLogger("ppc_web").exception("Could not read paused schedules")
     return _render(
         request,
         "home.html",
         groups=groups,
         tasks=tasks,
         running_runs=current,
+        paused_schedules=paused,
         **view,
     )
 
@@ -4260,6 +4268,42 @@ def api_admin_runs(
     data = run_manager.list_runs(status=status, task_id=task_id, user_query=user_query.strip()[:100])
     data["runs"] = [_run_json(run) for run in data["runs"]]
     return data
+
+
+@app.get("/api/admin/maintenance")
+def api_admin_maintenance_status(request: Request):
+    """Chuẩn bị khởi động lại: đang bật chưa, còn lượt nào đang chạy, việc hẹn giờ nào sắp tới (30 phút)"""
+    from web.runner.manager import maintenance_since
+
+    user = _require_api_user(request)
+    permissions.require_admin(user)
+    with db.connect() as conn:
+        active = conn.execute(
+            """SELECT r.id, r.task_id, r.status, u.acc FROM runs r JOIN users u ON u.id = r.user_id
+               WHERE r.status IN ('running','paused','stopping','waiting_input') ORDER BY r.id"""
+        ).fetchall()
+    names = task_catalog()
+    soon = scheduler_module.upcoming(30)
+    return {
+        "since": maintenance_since(),
+        "active": [{"id": r["id"], "task": getattr(names.get(r["task_id"]), "name", r["task_id"]), "acc": r["acc"],
+                    "status": r["status"]} for r in active],
+        "upcoming": [{"time": t, "task": name, "label": label} for t, name, label in soon],
+        "safe": not active and not soon,
+    }
+
+
+@app.post("/api/admin/maintenance")
+async def api_admin_maintenance_set(request: Request):
+    from web.runner.manager import set_maintenance
+
+    user = _require_api_user(request)
+    permissions.require_admin(user)
+    _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
+    data = await request.json()
+    set_maintenance(bool(data.get("on")))
+    db.audit(user["id"], "maintenance", "", "bật" if data.get("on") else "tắt")
+    return api_admin_maintenance_status(request)
 
 
 @app.post("/api/admin/runs/{run_id}/{action}")

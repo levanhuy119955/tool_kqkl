@@ -1,6 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Tổng quan · PPC Web{% endblock %}
 {% block content %}
+{% if paused_schedules %}
+<section class="paused-banner" role="alert">
+  <strong>⚠ Lịch hẹn giờ đang TỰ TẠM DỪNG – tool sẽ không tự chạy cho tới khi bật lại:</strong>
+  <ul>{% for p in paused_schedules %}<li><b>{{ p.name }}</b>: {{ p.why }}</li>{% endfor %}</ul>
+  <small>Xử lý theo lý do (vd đăng nhập lại web), rồi vào task → tab ⏰ Hẹn giờ → Lưu để bật lại.</small>
+</section>
+{% endif %}
 {% if not tasks %}
 <section class="no-access-card">
   <span class="no-access-icon"><svg class="icon"><use href="#icon-task"></use></svg></span>

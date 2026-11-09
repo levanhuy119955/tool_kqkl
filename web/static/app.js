@@ -927,7 +927,10 @@
       box = document.createElement("section");
       box.className = "duty-plan";
       const title = document.createElement("h4");
-      title.textContent = "📋 Việc tool sẽ làm";
+      title.textContent = "📋 Việc tool sẽ làm ";
+      const hint = document.createElement("small");
+      hint.textContent = "(task này tự làm đúng giờ ghi bên trái; chỗ có ↪ là phần do task / lượt khác làm)";
+      title.append(hint);
       box.append(title);
       const empty = log.querySelector(":scope > [data-log-empty]");
       if (empty) empty.after(box);
@@ -949,12 +952,58 @@
     dutyPlanBox(log).append(row);
     return m ? row : null;              // dòng 🔍 không có mục con
   };
-  const addDutyPlanItem = (raw) => {
+  // "TRẢ TỔNG ĐÀI VỀ BÌNH THƯỜNG" làm NGAY trong lượt (Bước 1 của Lập kế hoạch / bấm tay) -> cũng là 1 dòng của bảng, giờ = giờ chạy
+  const addDutyRestoreRow = (log, title, hhmm) => {
+    const row = document.createElement("div");
+    row.className = "duty-plan-row";
+    row.dataset.kind = "restore";
+    const time = document.createElement("b");
+    time.textContent = hhmm;
+    const label = document.createElement("span");
+    label.textContent = `${title} – làm ngay trong lượt này`;
+    row.append(time, label, document.createElement("ul"));
+    dutyPlanBox(log).append(row);
+    return row;
+  };
+  const addDutyRestoreItem = (item) => {
+    const add = (text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      dutyPlanRow.querySelector("ul").append(li);
+    };
+    const queue = item.match(/^\[(\w+)\] Hàng đợi (.+?) – đang có/);
+    if (queue) { dutyPlanRow.dataset.queue = `${queue[1]} · Hàng đợi ${queue[2]}`; return; }
+    const change = item.match(/^(➕|➖) (Thêm|Gỡ) \((\d+)\): (.*)$/);
+    if (change) { if (Number(change[3]) > 0) add(`${dutyPlanRow.dataset.queue || "Hàng đợi"}: ${change[1]} ${change[2].toLowerCase()} ${change[4]}`); return; }
+    // giờ tổng đài đổi, hàng đợi Tết trả về, Work 59 ngày thường trả lại
+    if (/^\[\w+\] Giờ tổng đài .*→|^\[\w+\] Hàng đợi Tết|^\[Work 59\] Trả lại/.test(item)) add(item.replace(/\s*⇒.*$/, ""));
+  };
+  // Phần việc KHÔNG do lượt mốc này làm -> ghi chú ai làm (theo code: Báo cáo đầu ngày ngắt / trả Work 59 sáng hôm sau,
+  // lượt Lập kế hoạch sáng mai của chính task này trả tổng đài về bình thường)
+  const dutyDoneBy = (text) => {
+    if (/Sáng hôm sau: trả giờ tổng đài/i.test(text)) return "sáng mai: lượt Lập kế hoạch của task này trả";
+    if (/Báo cáo đầu ngày/i.test(text)
+        || /(sáng hôm sau|sáng mai|sáng ngày làm việc kế tiếp)[^·]*(ngắt|chia)|(ngắt|chia)[^·]*(sáng hôm sau|sáng mai|sáng ngày làm việc kế tiếp)/i.test(text)) {
+      return "phần ngắt / chia hồ sơ sáng hôm sau: task 'Báo cáo số liệu HTKH đầu ngày'";
+    }
+    return "";
+  };
+  const addDutyPlanItem = (log, raw, hhmm) => {
     const item = raw.trim();
+    // trả Work 59 ngày thường khi KHÔNG có đoạn trả tổng đài -> dòng riêng
+    if (!dutyPlanRow && /^\[Work 59\] Trả lại/.test(item)) dutyPlanRow = addDutyRestoreRow(log, "TRẢ WORK 59 NGÀY THƯỜNG", hhmm);
+    if (dutyPlanRow?.dataset.kind === "restore") { addDutyRestoreItem(item); return; }
     // chỉ việc tool LÀM: bỏ 'không đổi', 'bỏ qua', 'không mở' (thông tin, không phải thay đổi)
     if (!dutyPlanRow || !/^•/.test(item) || /không đổi|bỏ qua|không mở/i.test(item)) return;
     const li = document.createElement("li");
     li.textContent = item.replace(/^•\s*/, "");
+    const by = dutyDoneBy(item);
+    if (by) {
+      const note = document.createElement("small");
+      note.className = "duty-by";
+      note.textContent = `↪ ${by}`;
+      li.append(note);
+    }
     dutyPlanRow.querySelector("ul").append(li);
   };
   const appendLogLine = (record) => {
@@ -993,9 +1042,13 @@
       line.classList.add("log-block-head");
       if (dutyKind !== "step" && dutyKind !== "moc") linkifyLog(text, raw.replace(/^\s*=+\s*|\s*=+\s*$/g, ""));
       log.append(block);
-      dutyPlanRow = dutyKind === "moc" ? addDutyPlanRow(log, raw) : null;
+      const title = raw.replace(/^\s*=+\s*|\s*=+\s*$/g, "");
+      // dòng trả lại kéo tới tiêu đề kế tiếp (gồm cả '[Work 59] Trả lại mức nhận việc ngày thường' ngay sau nó)
+      if (dutyKind === "moc") dutyPlanRow = addDutyPlanRow(log, raw);
+      else if (/^TRẢ TỔNG ĐÀI VỀ BÌNH THƯỜNG/.test(title)) dutyPlanRow = addDutyRestoreRow(log, title, time.textContent.slice(0, 5));
+      else dutyPlanRow = null;
     } else if (logTaskId === "cau_hinh_truc") {
-      addDutyPlanItem(raw);
+      addDutyPlanItem(log, raw, time.textContent.slice(0, 5));
     } else if (/^\s*──\s/.test(raw)) {
       if (block) block.dataset.closed = "1";
       block = document.createElement("section");

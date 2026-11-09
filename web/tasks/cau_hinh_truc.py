@@ -1105,7 +1105,16 @@ def _check(ctx, p, day) -> tuple:
         summary = parts[0] + " " + ", ".join(parts[1:]) + "."
         # ---- gửi Vala
         mode = str(ctx.cfg.get("duty_check_vala") or CHECK_VALA_OPTIONS[0])
-        bad = bool(found or errors or synced or new_alerts or fixed or gone or plan_new)
+        # lịch hẹn giờ của nhóm đang TỰ TẠM DỪNG (vd tài khoản phải đăng nhập lại) -> báo qua Vala mỗi lượt rà soát tới khi bật lại
+        try:
+            from web.scheduler import paused_schedules
+            paused = paused_schedules(ctx.group_id)
+        except Exception as exc:  # noqa: BLE001 – đọc DB lỗi không được làm hỏng lượt rà soát
+            paused = []
+            ctx.log(f"[!] Không đọc được trạng thái lịch hẹn giờ: {str(exc).splitlines()[0][:150]}")
+        for name, why in paused:
+            ctx.log(f"[!] LỊCH ĐANG TẠM DỪNG: {name} – {why}")
+        bad = bool(found or errors or synced or new_alerts or fixed or gone or plan_new or paused)
         if mode.startswith("Không") or (mode.startswith("Chỉ") and not bad):
             ctx.log("Vala: không gửi (" + ("tab Cấu hình chọn 'Không gửi'" if mode.startswith("Không") else
                                         "không có gì mới – tab Cấu hình chọn 'Chỉ khi có thay đổi / lỗi'") + ").")
@@ -1130,6 +1139,9 @@ def _check(ctx, p, day) -> tuple:
             if plan_new:
                 lines.append("③ Kế hoạch (mới / đổi):")
                 lines += [f"• {x}" for x in plan_new]
+            if paused:
+                lines.append("④ ⚠ LỊCH HẸN GIỜ ĐANG TẠM DỪNG – vào web bật lại (tab ⏰ Hẹn giờ của task):")
+                lines += [f"• {name}: {why}" for name, why in paused]
             lines.append("Chi tiết: log lượt" + (f" #{ctx.run_id}" if getattr(ctx, "run_id", None) else "")
                          + " · tab 📅 Hôm nay & sắp tới của 'Tự động cấu hình trực'.")
         problems = []
@@ -3069,6 +3081,8 @@ TASK = TaskSpec(
     menu="Lịch trực",
     kind="report",
     services=("ccs", "pbx", "vala"),
+    priority=10,                  # mốc giờ cố định: chạy trước mọi task khác trong hàng đợi
+    locks=("work59", "pbx"),     # không chạy song song với Báo cáo đầu ngày (Work 59) / lượt cấu hình trực khác
     supports_pause=True,
     supports_screenshot=True,
     persist_keys=("roster_done_sync",),
@@ -3235,6 +3249,7 @@ TASK = TaskSpec(
         fixed_params={"action": ACTIONS["plan"], "day": "today", "session": "Sáng", "shift": "", "send_vala": True,
                       "vala_to": "", "dry_run": False},
         dedupe_params=(), skip_holidays=False, retry_count=2, retry_minutes=10, planner=planner,
+        keep_on_reverify=True,        # cuối tuần không ai mở web: cờ 'đăng nhập lại' bật nhầm không được làm mất cấu hình trực
         fixed_labels={"session": None, "shift": None, "send_vala": None, "vala_to": None,
                       "dry_run": "theo ô Tắt / Chạy thử / Chạy thật của từng mục ở tab Cấu hình"},
         note="Mỗi sáng: trả lại như cũ nếu hôm trước có đổi, rồi lập các mốc trong ngày (trước giờ ca N phút) – bộ hẹn giờ tự chạy "

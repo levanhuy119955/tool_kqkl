@@ -428,6 +428,17 @@
       <div><h2 id="runs-title">Lượt chạy</h2><p>Theo dõi trạng thái, thời gian và log của các lượt chạy.</p></div>
       <button type="button" class="help-button" data-help-topic="admin.runs" title="Giải thích bộ lọc và thao tác lượt chạy của mọi người">?</button>
     </div>
+    <section class="maint-box" data-maintenance>
+      <div>
+        <strong>🔧 Khởi động lại server (pull code…)</strong>
+        <p data-maint-text>Đang kiểm tra…</p>
+        <ul data-maint-list></ul>
+      </div>
+      <div class="maint-actions">
+        <button type="button" class="button-primary" data-maint-on title="Ngừng tạo / chạy lượt mới; lượt đang chạy chạy nốt. Khởi động lại server xong tự hết chế độ này.">Chuẩn bị khởi động lại</button>
+        <button type="button" class="button-secondary" data-maint-off hidden>Hủy (chạy lại bình thường)</button>
+      </div>
+    </section>
     <div class="run-summary-cards" data-admin-run-summary>
       <div><span>Đang chạy</span><strong>{{ run_data.active }} / {{ run_data.maximum }}</strong></div>
       <div><span>Xếp hàng</span><strong>{{ run_data.queued }}</strong></div>
