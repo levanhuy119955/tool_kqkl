@@ -1,0 +1,28 @@
+import datetime
+
+from web.tasks.tong_ket_mail import _today, build_message
+
+
+def test_build_message_counts():
+    day = datetime.date(2026, 11, 9)
+    gtx = [{"result": "assigned"}, {"result": "assigned"}, {"result": "created"}, {"result": "low_score"},
+           {"result": "error"}, {"result": "spam"}]
+    mai = [{"kind": "done"}, {"kind": "done"}, {"kind": "done"},
+           {"kind": "nv", "result": "Chuyển NV HuyLV: Độ tin cậy thấp (0.5)"}, {"kind": "wait", "result": "Để NV xử lý: Nhiều thư"}]
+    msg = build_message(day, "12:00", gtx, mai)
+    assert "09/11/2026 (tính tới 12:00)" in msg
+    assert "Gán thư chưa xác định: 5 thư" in msg          # spam không tính
+    assert "Tool gán được: 3 (60%), trong đó tạo hồ sơ mới: 1" in msg
+    assert "Cần NV gán tay: 1" in msg
+    assert "tồn" not in msg
+    assert "Xử lý mail tự động (AI): 5 hồ sơ" in msg
+    assert "AI xử lý xong: 3 (60%)" in msg
+    assert "Chuyển NV: 2 (40%)" in msg
+    assert "Độ tin cậy thấp (1)" in msg
+
+
+def test_empty_day_and_filter():
+    msg = build_message(datetime.date(2026, 11, 9), "16:55", [], [])
+    assert "0 thư" in msg and "0 hồ sơ" in msg and "–" in msg
+    rows = [{"at": "2026-11-09T08:00:00"}, {"at": "2026-11-08T23:59:00"}, {}]
+    assert _today(rows, datetime.date(2026, 11, 9)) == rows[:1]
