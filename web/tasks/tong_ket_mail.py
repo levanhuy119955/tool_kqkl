@@ -7,7 +7,7 @@ Hẹn giờ: lượt chính lúc 'Giờ chạy' (mặc định 12:00) + các gi�
 import datetime
 import re
 
-from web.tasks import ConfigField, RunResult, ScheduleSpec, TaskSpec, vala_config_field, vala_params, vala_recipients
+from web.tasks import ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, vala_config_field, vala_params, vala_recipients
 
 TASK_ID = "tong_ket_mail"
 RECIPIENTS_KEY = "tkm_vala_recipients"
@@ -150,10 +150,11 @@ def _run(ctx):
     if ctx.group_id is None:
         raise ValueError("Chọn nhóm (phòng ban) để lấy số liệu.")
     now = datetime.datetime.now()
-    day = now.date()
+    day = ctx.params.get("day") or now.date()           # bấm tay chọn ngày cũ để gửi lại báo cáo ngày đó
+    upto = now.strftime("%H:%M") if day >= now.date() else "hết ngày"
     gtx = _today(g.read_journal(_group_dir(ctx.group_id, "gan_thu_chua_xac_dinh") / g.JOURNAL_FILE), day)
     mai = _today(g.read_journal(_group_dir(ctx.group_id, "xu_ly_mail_ai") / JOURNAL_FILE), day)
-    message = build_message(day, now.strftime("%H:%M"), gtx, mai)
+    message = build_message(day, upto, gtx, mai)
     ctx.log("[Tổng kết] 📋 Nội dung:")
     for line in message.splitlines():
         ctx.log(f"    {line}")
@@ -163,10 +164,10 @@ def _run(ctx):
         from app_config import get_output_dir
         from task_bao_cao_ngay import send_via_vala
         # gửi 1 dòng tiêu đề rồi ẢNH BẢNG; không chụp được ảnh thì gửi tin chữ đầy đủ như cũ
-        image = Path(get_output_dir()) / f"Tong_ket_mail_{now:%d_%m_%Y_%H%M}.png"
-        text = f"Tổng kết xử lý mail {day:%d/%m/%Y} (tính tới {now:%H:%M}) – chi tiết trong bảng"
+        image = Path(get_output_dir()) / f"Tong_ket_mail_{day:%d_%m_%Y}_{now:%H%M}.png"
+        text = f"Tổng kết xử lý mail {day:%d/%m/%Y} (tính tới {upto}) – chi tiết trong bảng"
         try:
-            render_image(build_html(day, now.strftime("%H:%M"), gtx, mai), image)
+            render_image(build_html(day, upto, gtx, mai), image)
             ctx.log(f"[Tổng kết] Đã chụp ảnh bảng: {image.name}")
         except Exception as exc:
             ctx.log(f"[Tổng kết] [!] Không chụp được ảnh bảng ({str(exc).splitlines()[0][:150]}) -> gửi tin chữ.")
@@ -216,7 +217,9 @@ TASK = TaskSpec(
     kind="report",
     services=("vala",),
     supports_pause=False,
-    params=(*vala_params("Gửi tổng kết qua Vala (bỏ tick = chỉ xem nội dung trong log)."),),
+    params=(Param("day", "Ngày báo cáo", "date", "today",
+                  "Mặc định hôm nay (số liệu tới giờ bấm chạy). Chọn ngày cũ để gửi lại báo cáo cả ngày đó."),
+            *vala_params("Gửi tổng kết qua Vala (bỏ tick = chỉ xem nội dung trong log)."),),
     run=_run,
     description="Số liệu trong ngày của Gán thư chưa xác định + Xử lý mail tự động (AI) → gửi box chat Vala của phụ trách.",
     config_schema=(
@@ -227,7 +230,7 @@ TASK = TaskSpec(
     ),
     schedule=ScheduleSpec(
         default_days=(0, 1, 2, 3, 4), default_time="12:00", planner=planner, skip_if_running=True,
-        fixed_params={"send_vala": True},
+        fixed_params={"send_vala": True, "day": "today"},
         note="Gửi lúc 'Giờ chạy' (12:00) và các giờ ở tab Cấu hình → 'Giờ gửi thêm trong ngày' (16:55). "
              "Số liệu tính từ 00:00 tới lúc gửi. Người nhận: tab Cấu hình → 'Người nhận Vala' (đúng tên box chat).",
     ),
