@@ -1417,6 +1417,9 @@ def task_page(request: Request, task_id: str, tab: str = ""):
             elif param.type == "date" and param.default == "last_saturday":
                 today = datetime.now()
                 form_defaults[param.id] = (today - timedelta(days=(today.weekday() - 5) % 7 or 7)).strftime("%Y-%m-%d")
+            elif param.type == "date" and param.default in ("last_21", "prev_month_end"):
+                from web.tasks import date_keyword
+                form_defaults[param.id] = date_keyword(param.default, datetime.now().date()).strftime("%Y-%m-%d")
     profile_options = []
     if task_id in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71") and groups:
         profile_options = [

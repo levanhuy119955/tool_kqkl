@@ -47,7 +47,8 @@ def _parse_params(task, raw_params):
             elif value == "last_saturday":      # Thứ 7 gần nhất đã qua (hôm nay thứ 7 -> thứ 7 tuần trước)
                 value = date.today() - timedelta(days=(date.today().weekday() - 5) % 7 or 7)
             else:
-                value = date.fromisoformat(value)
+                from web.tasks import date_keyword
+                value = date_keyword(value, date.today()) or date.fromisoformat(value)
         elif param.type == "number":
             value = int(value)
         parsed[param.id] = value

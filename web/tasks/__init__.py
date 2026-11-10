@@ -172,6 +172,18 @@ def tldu_followup(day, rate_text, source_label):
     }], f"[↪] {reason} -> sẽ tự tạo lượt 'Kiểm tra tỷ lệ đáp ứng thấp' cho ngày {day:%d/%m/%Y}."
 
 
+def date_keyword(value, today):
+    """Từ khóa ngày mặc định thêm (ngoài today/yesterday/last_saturday) -> date, không phải từ khóa -> None.
+    last_21 = hạn cuối kỳ kê khai thuế gần nhất đã tới; prev_month_end = ngày cuối tháng trước"""
+    from datetime import timedelta
+    prev_end = today.replace(day=1) - timedelta(days=1)
+    if value == "last_21":
+        return today.replace(day=21) if today.day >= 21 else prev_end.replace(day=21)
+    if value == "prev_month_end":
+        return prev_end
+    return None
+
+
 def _run_thong_ke_loi(ctx: RunContext) -> RunResult:
     import task_thong_ke_loi
     from app_config import get_output_dir
