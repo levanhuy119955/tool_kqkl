@@ -3129,3 +3129,127 @@ a.ov-pill:hover { filter: brightness(.95); text-decoration: underline; }
 .group-run-text { display: flex; flex: 1 1 220px; flex-direction: column; gap: 2px; min-width: 0; }
 .group-run-text small { color: var(--warning); }
 .group-run .task-run-actions { margin-top: 0; }
+
+/* ===== Đang chạy: cậu bé đẩy đá xây kim tự tháp (11/11) – nét hoạt hình đen trắng =====
+   Mỗi lượt 1 làn đường trong khoảng trống giữa tên task và 'Mở log'. Đi hết làn mất 48 giây rồi đi lại từ đầu;
+   --el = số giây đã chạy (server) -> tải lại trang vẫn đứng đúng chỗ cũ. Trạng thái khác chạy = đứng lại + nói 1 câu. */
+.ov-run { grid-template-columns: 12px minmax(0, max-content) minmax(0, 1fr) auto; }
+.ov-run-toil { position: relative; height: 40px; margin: -6px 0; min-width: 0; container-type: inline-size; overflow: hidden; }
+.toil-ground { position: absolute; left: 0; right: 0; bottom: 3px; height: 2px;
+  background: repeating-linear-gradient(90deg, rgba(160, 160, 160, .55) 0 7px, transparent 7px 12px); }
+.toil-pyramid { position: absolute; right: 2px; bottom: 4px; width: 32px; height: 21px; }
+.toil-pyramid .p { fill: #f4f4f4; stroke: #111; stroke-width: 1.4; stroke-linejoin: round; }
+.toil-pyramid .b { fill: none; stroke: #111; stroke-width: .8; }
+.toil-actor { position: absolute; left: 0; bottom: 2px; width: 72px; height: 36px; will-change: transform;
+  animation: toil-trek 48s linear infinite; animation-delay: calc(var(--el, 0) * -1s); }
+.toil-lurch { display: block; will-change: transform; animation: toil-lurch 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+.toil-actor svg { display: block; overflow: visible; }
+/* viền trắng kiểu sticker: nét đen vẫn rõ trên nền tối */
+.toil-pose, .toil-stone { filter: drop-shadow(0 0 .5px #fff) drop-shadow(0 0 .5px #fff); }
+/* nét vẽ: viền đen + thân trắng */
+.toil-actor path, .toil-actor rect { stroke-linecap: round; stroke-linejoin: round; }
+.toil-actor .ol { fill: none; stroke: #111; }
+.toil-actor .fl { fill: none; stroke: #fff; }
+.toil-actor .limb { fill: none; stroke: #111; stroke-width: 2.2; }
+.toil-actor .shirt { fill: #fff; stroke: #111; stroke-width: 1.5; }
+.toil-actor .shorts { fill: #333; stroke: #111; stroke-width: 1.3; }
+.toil-actor .hand { fill: #fff; stroke: #111; stroke-width: 1.3; }
+.toil-actor .shoe { fill: #111; }
+.toil-actor .skin { fill: #fff; stroke: #111; stroke-width: 1.6; }
+.toil-actor .cap { fill: #2a2a2a; stroke: #111; stroke-width: 1.2; }
+.toil-actor .brim { fill: none; stroke: #111; stroke-width: 2.4; }
+.toil-actor .capdot { fill: #111; }
+.toil-actor .ink { fill: none; stroke: #111; stroke-width: 1.2; }
+.toil-actor .ink.thin { stroke-width: .8; }
+.toil-actor .dot { fill: #111; }
+.toil-actor .teeth { fill: #fff; stroke: #111; stroke-width: .9; }
+.toil-shadow { fill: #000; opacity: .3; }
+/* 3 tư thế (2 tay / quay lưng / tì vai) thay nhau mỗi 10 giây, lệch theo --el để các dòng khác nhau */
+.toil-pose { opacity: 0; animation: toil-pose 30s ease-in-out infinite; }
+@keyframes toil-pose { 0%, 31% { opacity: 1; } 34.3%, 97% { opacity: 0; } 100% { opacity: 1; } }
+/* chuyển động: 1 nhịp bước = 1,4 giây */
+.toil-legc { animation-duration: 1.4s; animation-timing-function: linear; animation-iteration-count: infinite; }
+.toil-leg-b .toil-legc { animation-delay: -.7s; }
+.toil-leg-b .limb { stroke: #444; }
+.toil-body, .toil-arm, .toil-arm-b { animation: toil-heave .7s ease-in-out infinite; }
+.toil-sweat { fill: #fff; stroke: #111; stroke-width: .8; opacity: 0; animation: toil-sweat 2.3s ease-in infinite; }
+.toil-effort { animation: toil-effort .7s steps(2) infinite; }
+.toil-stone { fill: #d6d6d6; stroke: #111; stroke-width: 1.6; }
+.toil-roll { transform-box: view-box; transform-origin: 64px 24px; animation: toil-roll 15s linear infinite; }
+.toil-roll path { fill: none; stroke: #111; stroke-width: 1.1; stroke-linecap: round; }
+.toil-shine { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; opacity: .8; }
+.toil-dust circle { fill: none; stroke: #9a9a9a; stroke-width: .8; transform-box: fill-box; transform-origin: center;
+  animation: toil-dust 1.4s ease-out infinite; }
+.toil-dust circle + circle { animation-delay: -.7s; }
+.toil-say { position: absolute; left: 26px; top: -4px; padding: 0 5px; border-radius: 6px; font-size: 10px; line-height: 14px;
+  white-space: nowrap; color: #111; background: #fff; box-shadow: 0 0 0 1.3px #111; opacity: 0; }
+.toil-say::after { content: "hự!"; }
+.ov-run.st-running .toil-say { animation: toil-grunt 7s ease-out infinite; }
+
+@keyframes toil-trek {
+  0% { transform: translateX(0); opacity: 0; }
+  4%, 94% { opacity: 1; }
+  100% { transform: translateX(calc(100cqw - 110px)); opacity: 0; }
+}
+@keyframes toil-lurch { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(1.6px); } }
+@keyframes toil-heave { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(.4px, .7px); } }
+@keyframes toil-roll { to { transform: rotate(360deg); } }
+@keyframes toil-sweat { 0%, 30% { opacity: 0; transform: translate(0, 0); } 40% { opacity: 1; } 100% { opacity: 0; transform: translate(2px, 12px); } }
+@keyframes toil-effort { 0% { opacity: 1; } 100% { opacity: .15; } }
+@keyframes toil-dust { 0% { opacity: .9; transform: scale(.4); } 100% { opacity: 0; transform: translate(-6px, -2px) scale(1.8); } }
+@keyframes toil-grunt { 0%, 80%, 100% { opacity: 0; transform: translateY(2px); } 84%, 92% { opacity: 1; transform: translateY(0); } }
+
+/* Gió thổi ngược (phải -> trái): vệt gió cong + hạt cát. Lệch nhịp từng vệt để không đều tăm tắp */
+.toil-wind { position: absolute; inset: 0; pointer-events: none; }
+.toil-wind i { position: absolute; right: -50px; width: 42px; height: 6px; border-top: 1.4px solid rgba(190, 190, 190, .55);
+  border-radius: 50% 50% 0 0; will-change: transform; animation: toil-wind 3.4s linear infinite; }
+.toil-wind i:nth-child(1) { top: 9px; animation-delay: -.4s; }
+.toil-wind i:nth-child(2) { top: 20px; width: 30px; animation-duration: 2.7s; animation-delay: -1.6s; }
+.toil-wind i:nth-child(3) { top: 30px; width: 54px; animation-duration: 3.9s; animation-delay: -2.5s; }
+.toil-wind i:nth-child(4) { top: 15px; width: 24px; animation-duration: 3.1s; animation-delay: -3s; }
+.toil-wind b { position: absolute; right: -6px; width: 2px; height: 2px; border-radius: 50%; background: rgba(200, 200, 200, .75);
+  will-change: transform; animation: toil-sand 2.6s linear infinite; }
+.toil-wind b:nth-of-type(1) { bottom: 8px; animation-delay: -.3s; }
+.toil-wind b:nth-of-type(2) { bottom: 14px; animation-duration: 2.2s; animation-delay: -1.2s; }
+.toil-wind b:nth-of-type(3) { bottom: 6px; animation-duration: 3s; animation-delay: -2s; }
+@keyframes toil-wind {
+  0% { transform: translateX(0) scaleX(.6); opacity: 0; }
+  12% { opacity: 1; }
+  50% { transform: translateX(calc(-50cqw - 25px)) translateY(-2px) scaleX(1); }
+  88% { opacity: 1; }
+  100% { transform: translateX(calc(-100cqw - 50px)) translateY(1px) scaleX(.7); opacity: 0; }
+}
+@keyframes toil-sand {
+  0% { transform: translate(0, 0); opacity: 0; }
+  10% { opacity: 1; }
+  30% { transform: translate(calc(-30cqw), -5px); }
+  60% { transform: translate(calc(-60cqw), 1px); }
+  100% { transform: translate(calc(-100cqw - 10px), -3px); opacity: 0; }
+}
+
+/* Không chạy: đứng lại (dừng mọi chuyển động) và nói theo trạng thái */
+.ov-run:not(.st-running):not(.st-stopping) .ov-run-toil *,
+.ov-run:not(.st-running):not(.st-stopping) .toil-actor { animation-play-state: paused; }
+.ov-run:not(.st-running):not(.st-stopping) .toil-say { opacity: 1; }
+.ov-run.st-queued .toil-actor { animation: none; }   /* chưa chạy: đứng sẵn ở vạch xuất phát */
+.ov-run.st-queued .toil-pose { animation-delay: 0s !important; }
+.ov-run.st-paused .toil-say::after { content: "nghỉ tí… 😮‍💨"; }
+.ov-run.st-queued .toil-say::after { content: "chờ tới lượt…"; }
+.ov-run.st-waiting_input .toil-say::after { content: "cần bạn nhập! 🔔"; }
+.ov-run.st-stopping .toil-say { opacity: 1; animation: none; }
+.ov-run.st-stopping .toil-say::after { content: "thả tay…"; }
+/* Nghi treo: đá quá nặng – đứng một chỗ, gồng run bần bật, chân đạp trượt */
+.ov-run.st-hung .toil-lurch { animation: toil-strain .16s linear infinite; animation-play-state: running; }
+.ov-run.st-hung .toil-legc { animation-duration: .45s; animation-play-state: running; }
+.ov-run.st-hung .toil-say::after { content: "kẹt rồi!!"; }
+.ov-run:not(.st-running):not(.st-stopping):not(.st-hung) .toil-wind { display: none; }
+.ov-run.st-hung .toil-wind * { animation-play-state: running; animation-duration: 1.6s; }
+@keyframes toil-strain { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(.8px); } }
+
+@container (max-width: 130px) { .toil-actor, .toil-pyramid { display: none; } }
+@media (max-width: 640px) { .ov-run { grid-template-columns: 12px minmax(0, 1fr) auto; } .ov-run-toil { display: none; } }
+@media (prefers-reduced-motion: reduce) { .ov-run-toil *, .toil-actor { animation: none !important; } .toil-pose:first-of-type { opacity: 1; } }
+/* chân cong: keyframes sinh tự động */
+@keyframes toil-lg-0 { 0.00% { d: path("M25 29 Q27.92 37.64 18.90 39.00"); } 6.25% { d: path("M25 29 Q26.79 37.61 18.11 39.00"); } 12.50% { d: path("M25 29 Q25.56 37.38 17.32 39.00"); } 18.75% { d: path("M25 29 Q24.16 36.88 16.52 39.00"); } 25.00% { d: path("M25 29 Q22.26 35.76 15.73 39.00"); } 31.25% { d: path("M25 29 Q20.53 34.57 14.94 39.00"); } 37.50% { d: path("M25 29 Q20.12 34.59 14.15 39.00"); } 43.75% { d: path("M25 29 Q19.70 34.61 13.36 39.00"); } 50.00% { d: path("M25 29 Q19.28 34.62 12.57 39.00"); } 56.25% { d: path("M25 29 Q18.87 34.64 11.78 39.00"); } 62.50% { d: path("M25 29 Q18.65 34.33 11.39 38.34"); } 68.75% { d: path("M25 29 Q19.03 33.60 12.23 36.84"); } 75.00% { d: path("M25 29 Q21.51 35.99 13.70 35.86"); } 81.25% { d: path("M25 29 Q24.29 38.17 15.46 35.62"); } 87.50% { d: path("M25 29 Q26.64 38.69 17.14 36.17"); } 93.75% { d: path("M25 29 Q28.16 38.28 18.40 37.40"); } 100.00% { d: path("M25 29 Q27.92 37.64 18.90 39.00"); } } @keyframes toil-sh-0 { 0.00% { d: path("M18.30 39.00 L20.80 39.10"); } 6.25% { d: path("M17.51 39.00 L20.01 39.10"); } 12.50% { d: path("M16.72 39.00 L19.22 39.10"); } 18.75% { d: path("M15.92 39.00 L18.42 39.10"); } 25.00% { d: path("M15.13 39.00 L17.63 39.10"); } 31.25% { d: path("M14.34 39.00 L16.84 39.10"); } 37.50% { d: path("M13.55 39.00 L16.05 39.10"); } 43.75% { d: path("M12.76 39.00 L15.26 39.10"); } 50.00% { d: path("M11.97 39.00 L14.47 39.10"); } 56.25% { d: path("M11.18 39.00 L13.68 39.10"); } 62.50% { d: path("M10.79 38.34 L13.29 38.44"); } 68.75% { d: path("M11.63 36.84 L14.13 36.94"); } 75.00% { d: path("M13.10 35.86 L15.60 35.96"); } 81.25% { d: path("M14.86 35.62 L17.36 35.72"); } 87.50% { d: path("M16.54 36.17 L19.04 36.27"); } 93.75% { d: path("M17.80 37.40 L20.30 37.50"); } 100.00% { d: path("M18.30 39.00 L20.80 39.10"); } }
+@keyframes toil-lg-1 { 0.00% { d: path("M39 31 Q29.53 29.85 31.40 39.20"); } 6.25% { d: path("M39 31 Q29.89 30.07 30.61 39.20"); } 12.50% { d: path("M39 31 Q30.30 30.50 29.82 39.20"); } 18.75% { d: path("M39 31 Q30.83 31.22 29.02 39.20"); } 25.00% { d: path("M39 31 Q31.66 32.53 28.23 39.20"); } 31.25% { d: path("M39 31 Q32.76 34.45 27.44 39.20"); } 37.50% { d: path("M39 31 Q32.38 34.43 26.65 39.20"); } 43.75% { d: path("M39 31 Q32.01 34.42 25.86 39.20"); } 50.00% { d: path("M39 31 Q31.63 34.41 25.07 39.20"); } 56.25% { d: path("M39 31 Q31.25 34.40 24.27 39.20"); } 62.50% { d: path("M39 31 Q31.09 34.05 23.89 38.54"); } 68.75% { d: path("M39 31 Q31.55 33.28 24.73 37.04"); } 75.00% { d: path("M39 31 Q31.86 31.65 26.20 36.06"); } 81.25% { d: path("M39 31 Q30.85 27.38 27.96 35.82"); } 87.50% { d: path("M39 31 Q30.26 26.61 29.64 36.37"); } 93.75% { d: path("M39 31 Q29.58 27.70 30.90 37.60"); } 100.00% { d: path("M39 31 Q29.53 29.85 31.40 39.20"); } } @keyframes toil-sh-1 { 0.00% { d: path("M32.00 39.20 L29.50 39.30"); } 6.25% { d: path("M31.21 39.20 L28.71 39.30"); } 12.50% { d: path("M30.42 39.20 L27.92 39.30"); } 18.75% { d: path("M29.62 39.20 L27.12 39.30"); } 25.00% { d: path("M28.83 39.20 L26.33 39.30"); } 31.25% { d: path("M28.04 39.20 L25.54 39.30"); } 37.50% { d: path("M27.25 39.20 L24.75 39.30"); } 43.75% { d: path("M26.46 39.20 L23.96 39.30"); } 50.00% { d: path("M25.67 39.20 L23.17 39.30"); } 56.25% { d: path("M24.88 39.20 L22.38 39.30"); } 62.50% { d: path("M24.49 38.54 L21.99 38.64"); } 68.75% { d: path("M25.33 37.04 L22.83 37.14"); } 75.00% { d: path("M26.80 36.06 L24.30 36.16"); } 81.25% { d: path("M28.56 35.82 L26.06 35.92"); } 87.50% { d: path("M30.24 36.37 L27.74 36.47"); } 93.75% { d: path("M31.50 37.60 L29.00 37.70"); } 100.00% { d: path("M32.00 39.20 L29.50 39.30"); } }
+@keyframes toil-lg-2 { 0.00% { d: path("M24 32 Q25.40 41.09 16.40 39.20"); } 6.25% { d: path("M24 32 Q24.26 40.80 15.61 39.20"); } 12.50% { d: path("M24 32 Q23.08 40.28 14.82 39.20"); } 18.75% { d: path("M24 32 Q21.79 39.45 14.02 39.20"); } 25.00% { d: path("M24 32 Q20.13 37.86 13.23 39.20"); } 31.25% { d: path("M24 32 Q18.64 36.28 12.44 39.20"); } 37.50% { d: path("M24 32 Q18.23 36.29 11.65 39.20"); } 43.75% { d: path("M24 32 Q17.81 36.30 10.86 39.20"); } 50.00% { d: path("M24 32 Q17.40 36.31 10.07 39.20"); } 56.25% { d: path("M24 32 Q16.99 36.32 9.28 39.20"); } 62.50% { d: path("M24 32 Q16.76 36.00 8.89 38.54"); } 68.75% { d: path("M24 32 Q17.13 35.28 9.73 37.04"); } 75.00% { d: path("M24 32 Q17.84 34.79 11.20 36.06"); } 81.25% { d: path("M24 32 Q20.41 39.51 12.96 35.82"); } 87.50% { d: path("M24 32 Q22.58 41.17 14.64 36.37"); } 93.75% { d: path("M24 32 Q24.62 41.55 15.90 37.60"); } 100.00% { d: path("M24 32 Q25.40 41.09 16.40 39.20"); } } @keyframes toil-sh-2 { 0.00% { d: path("M15.80 39.20 L18.30 39.30"); } 6.25% { d: path("M15.01 39.20 L17.51 39.30"); } 12.50% { d: path("M14.22 39.20 L16.72 39.30"); } 18.75% { d: path("M13.42 39.20 L15.92 39.30"); } 25.00% { d: path("M12.63 39.20 L15.13 39.30"); } 31.25% { d: path("M11.84 39.20 L14.34 39.30"); } 37.50% { d: path("M11.05 39.20 L13.55 39.30"); } 43.75% { d: path("M10.26 39.20 L12.76 39.30"); } 50.00% { d: path("M9.47 39.20 L11.97 39.30"); } 56.25% { d: path("M8.68 39.20 L11.18 39.30"); } 62.50% { d: path("M8.29 38.54 L10.79 38.64"); } 68.75% { d: path("M9.13 37.04 L11.63 37.14"); } 75.00% { d: path("M10.60 36.06 L13.10 36.16"); } 81.25% { d: path("M12.36 35.82 L14.86 35.92"); } 87.50% { d: path("M14.04 36.37 L16.54 36.47"); } 93.75% { d: path("M15.30 37.60 L17.80 37.70"); } 100.00% { d: path("M15.80 39.20 L18.30 39.30"); } }

@@ -1298,6 +1298,7 @@ def home(request: Request):
             try:
                 seconds = max(0, int((datetime.now(timezone.utc) - datetime.fromisoformat(start.replace("Z", "+00:00"))).total_seconds()))
                 run["elapsed"] = f"{seconds // 60} phút {seconds % 60} giây"
+                run["elapsed_s"] = seconds          # hoạt hình đẩy đá: tải lại trang không đưa cậu bé về vạch xuất phát
             except ValueError:
                 pass
     # lịch hẹn giờ đang TỰ tạm dừng (của nhóm người này) -> băng đỏ đầu trang tới khi có người bật lại
