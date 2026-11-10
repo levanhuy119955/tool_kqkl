@@ -162,7 +162,7 @@ def _run(ctx):
 
         from app_config import get_output_dir
         from task_bao_cao_ngay import send_via_vala
-        # gửi ẢNH BẢNG + 1 dòng tiêu đề; không chụp được ảnh thì gửi tin chữ đầy đủ như cũ
+        # gửi 1 dòng tiêu đề rồi ẢNH BẢNG; không chụp được ảnh thì gửi tin chữ đầy đủ như cũ
         image = Path(get_output_dir()) / f"Tong_ket_mail_{now:%d_%m_%Y_%H%M}.png"
         text = f"Tổng kết xử lý mail {day:%d/%m/%Y} (tính tới {now:%H:%M}) – chi tiết trong bảng"
         try:
@@ -172,7 +172,7 @@ def _run(ctx):
             ctx.log(f"[Tổng kết] [!] Không chụp được ảnh bảng ({str(exc).splitlines()[0][:150]}) -> gửi tin chữ.")
             image, text = None, message
         send_via_vala(text, ctx.user_acc, ctx.user_pwd, vala_recipients(ctx, RECIPIENTS_KEY) or None,
-                      ctx.log, ctx.stop_event, ctx.pause_event, image_path=str(image) if image else None)
+                      ctx.log, ctx.stop_event, ctx.pause_event, files=[str(image)] if image else None)   # tin chữ trước, ảnh bảng sau
     return RunResult(summary=message.splitlines()[0][:300])
 
 
