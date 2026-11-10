@@ -18,9 +18,10 @@ from web.tasks import ConfigField, Param, RunResult, TaskSpec, vala_config_field
 
 TASK_ID = "ra_soat_tvan_ivan"
 RECIPIENTS_KEY = "rtv_vala_recipients"
-LIST_LIMIT = 20          # số dòng liệt kê trong đoạn văn; đủ danh sách nằm trong file Excel
 DEFAULT_SKIP = "0101360697-999"
 TVAN_SEND_TYPES = ("Gửi hồ sơ", "Gửi phụ lục")          # nghiệp vụ đăng ký... không liên quan phạt nộp chậm
+# Lỗi nghĩa là KH ĐÃ có tờ khai được chấp nhận -> không có nguy cơ phạt nộp chậm, bỏ khỏi danh sách (anh HuyLV 10/11)
+TVAN_SKIP_ERRORS = ("Đã tồn tại tờ khai chính thức được chấp nhận",)
 IVAN_STATUS_IDS = "3,4,8"                                # CXL (3, 4) + ERR (8) – trạng thái HIỆN TẠI của hồ sơ
 
 
@@ -63,7 +64,7 @@ def _fetch_all(call, page_size, stop_event):
     return rows, (total if isinstance(total, int) and total >= 0 else len(rows))
 
 
-def _http(base):
+def _http(base, proxy=""):
     """Session gọi API. Máy Bkav đặt proxy công ty qua biến môi trường (HTTPS_PROXY) nhưng danh sách 'đi thẳng' (vd *bkav.com,
     *nopbaohiem.vn) chỉ nằm ở cài đặt proxy của Windows -> requests vẫn đi proxy, proxy trả 503. Host thuộc danh sách
     đi thẳng của Windows thì bỏ proxy (như trình duyệt / Postman)"""
@@ -72,6 +73,10 @@ def _http(base):
 
     import requests
     s = requests.Session()
+    if proxy:                     # ô 'Proxy' ở tab Cấu hình: luôn đi qua proxy này (vd máy server bật VPN chặn 10.x)
+        s.trust_env = False
+        s.proxies = {"http": proxy, "https": proxy}
+        return s
     try:
         bypass = getattr(urllib.request, "proxy_bypass_registry", None)       # chỉ có trên Windows
         if bypass and bypass(urlparse(base).hostname or ""):
@@ -100,22 +105,23 @@ def _tvan_list(http, base, tok, path, label, day_from, day_to, stop_event):
     return [r for r in _fetch_all(call, size, stop_event)[0] if isinstance(r, dict)]
 
 
-def tvan_check(base, guid, token, fail_from, fail_to, cg_from, cg_to, stop_event=None):
+def tvan_check(base, guid, token, fail_from, fail_to, cg_from, cg_to, stop_event=None, proxy=""):
     """-> (giao dịch chưa nhận TB Bước 1 loại gửi hồ sơ / phụ lục, hồ sơ treo CG)"""
     base = base.rstrip("/")
-    http = _http(base)
+    http = _http(base, proxy)
     tok = _tvan_token(http, base, guid, token)
     failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event)
-    failed = [r for r in failed if r.get("transactionType") in TVAN_SEND_TYPES]
+    failed = [r for r in failed if r.get("transactionType") in TVAN_SEND_TYPES
+              and not any(x in str(r.get("errorDescription") or "") for x in TVAN_SKIP_ERRORS)]
     cg = _tvan_list(http, base, tok, "cg-applications", "TVAN API 4", cg_from, cg_to, stop_event)
     return failed, cg
 
 
-def ivan_pending(base, guid, token, day_from, day_to, stop_event=None):
+def ivan_pending(base, guid, token, day_from, day_to, stop_event=None, proxy=""):
     base = base.rstrip("/")
     if base.lower().endswith("/webserviceivan.asmx"):    # tài liệu IVAN ghi Base URL kèm đuôi .asmx -> dán nguyên vẫn đúng
         base = base[: -len("/WebserviceIVAN.asmx")]
-    http = _http(base)
+    http = _http(base, proxy)
     r = http.post(f"{base}/WebserviceIVAN.asmx/Token", json={}, auth=(guid, token), timeout=30)
     tok = _obj(r, "IVAN lấy token").get("accessToken")
     if not tok:
@@ -150,72 +156,69 @@ def _time(value):
         return str(value or "")
 
 
-def tvan_line(r):
-    """TVAN API 3: taxCode, transactionCode, errorCode, errorDescription, transactionType, transactionTime"""
-    err = " ".join(x for x in (r.get("errorCode"), r.get("errorDescription")) if x)
-    return (f"MST {r.get('taxCode') or '(không xác định)'} – {r.get('transactionType', '')} – gửi lúc "
-            f"{_time(r.get('transactionTime'))} – mã GD {r.get('transactionCode') or 'chưa có'}"
-            + (f" – lỗi: {err}" if err else ""))[:300]
+def _one_line(text, limit=180):
+    """Mô tả lỗi có thể nhiều dòng (lỗi XSD 'Chi tiết: cvc-...') -> 1 dòng, cắt gọn"""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
 
 
-def cg_line(r):
-    """TVAN API 4: taxCode, transactionId, transactionCode, status, transactionTime"""
-    return (f"MST {r.get('taxCode') or '(không xác định)'} – gửi lúc {_time(r.get('transactionTime'))} – "
-            f"mã GD {r.get('transactionCode') or 'chưa có'} – ID {r.get('transactionId', '')}")
+def _err(r):
+    return _one_line(" ".join(str(x) for x in (r.get("errorCode"), r.get("errorDescription")) if x))
 
 
-def ivan_line(r):
-    """IVAN API 4: taxCodeOrUnitCode, taxCode, unitCode, transactionType, status, transactionTime"""
-    if r.get("taxCode"):
-        who = f"MST {r['taxCode']}" + (f" / mã ĐV {r['unitCode']}" if r.get("unitCode") else "")
-    else:
-        who = f"mã ĐV {r.get('unitCode') or r.get('taxCodeOrUnitCode') or '(không xác định)'}"
-    return f"{who} – {r.get('transactionType', '')} – gửi lúc {_time(r.get('transactionTime'))} – trạng thái {r.get('status', '')}"
-
-
-def _listing(rows, fmt):
-    lines = [f"  - {fmt(r)}" for r in rows[:LIST_LIMIT]]
-    if len(rows) > LIST_LIMIT:
-        lines.append(f"  - ... và {len(rows) - LIST_LIMIT} trường hợp khác (xem file Excel)")
-    return lines
+def group_by_mst(rows):
+    """Giao dịch lỗi -> mỗi MST 1 nhóm (KH gửi đi gửi lại nhiều lần), MST lỗi nhiều xếp trước"""
+    groups = {}
+    for r in rows:
+        groups.setdefault(r.get("taxCode") or "(không xác định)", []).append(r)
+    out = []
+    for mst, items in groups.items():
+        items = sorted(items, key=lambda x: str(x.get("transactionTime") or ""))
+        out.append({"MST": mst, "Số lần gửi lỗi": len(items),
+                    "Loại": ", ".join(sorted({str(x.get("transactionType") or "") for x in items})),
+                    "Lần đầu": _time(items[0].get("transactionTime")), "Lần cuối": _time(items[-1].get("transactionTime")),
+                    "Lỗi lần cuối": _err(items[-1])})
+    return sorted(out, key=lambda g: (-g["Số lần gửi lỗi"], g["Lần cuối"]))
 
 
 def _dm(d):
     return f"{d.day}/{d.month}"
 
 
-def build_message(deadline, fail_from, failed, cg, ivan_from, ivan_to, ivan) -> str:
+def _status_counts(rows):
+    by = {}
+    for r in rows:
+        by[r.get("status") or "?"] = by.get(r.get("status") or "?", 0) + 1
+    return ", ".join(f"{v} {k}" for k, v in sorted(by.items()))
+
+
+def _customers(rows):
+    return len({r.get("taxCode") or r.get("taxCodeOrUnitCode") or r.get("unitCode") or id(r) for r in rows})
+
+
+def build_message(deadline, fail_from, failed, cg, ivan_from, ivan_to, ivan, attached=True) -> str:
+    """Đoạn 'Kết quả thực hiện' NGẮN GỌN, chỉ số liệu tổng quan để dán thẳng vào báo cáo (chi tiết: build_details + Excel)"""
     ky = deadline.replace(day=1) - datetime.timedelta(days=1)          # hạn 21/9 -> kỳ kê khai tháng 8
     n_days = (ivan_to - ivan_from).days + 1
+    see = " Danh sách chi tiết trong file đính kèm." if attached else ""
     lines = [f"Kết quả thực hiện: TTKH đã rà soát tình hình hoạt động của hệ thống TVAN và IVAN trong kỳ kê khai thuế "
              f"tháng {ky.month} (TVAN) và {n_days:02d} ngày cuối tháng {ivan_to.month}/{ivan_to.year} (IVAN). "
              f"Kết quả như sau:"]
     head = f"Hệ thống TVAN: Hạn cuối kỳ kê khai tháng {ky.month} là ngày {_dm(deadline)}. Qua rà soát, "
     what = "giao dịch chưa nhận được Thông báo tiếp nhận bước 1 (Chấp nhận nộp HSKT qua mạng từ T-VAN)"
-    span = f"gửi từ ngày {_dm(fail_from)} đến {_dm(deadline)}" if fail_from != deadline else f"gửi ngày {_dm(deadline)}"
+    span = f"từ ngày {_dm(fail_from)} đến {_dm(deadline)}" if fail_from != deadline else f"ngày {_dm(deadline)}"
     if not failed and not cg:
-        lines.append(head + f"không phát sinh {what}, không có hồ sơ bị treo (chưa hoàn tất gửi).")
+        lines.append(head + f"không phát sinh {what}, không có hồ sơ bị treo.")
     else:
-        lines.append(head + "kết quả như sau:")
-        if failed:
-            lines.append(f"- Phát sinh {len(failed)} {what} ({span}), gồm:")
-            lines += _listing(failed, tvan_line)
-        else:
-            lines.append(f"- Không phát sinh {what}.")
-        if cg:
-            lines.append(f"- Có {len(cg)} hồ sơ bị treo (trạng thái CG – chưa hoàn tất gửi) trong kỳ, gồm:")
-            lines += _listing(cg, cg_line)
-        else:
-            lines.append("- Không có hồ sơ bị treo (chưa hoàn tất gửi).")
-    lines.append("")
+        part1 = (f"phát sinh {len(failed)} {what} {span} của {_customers(failed)} khách hàng" if failed
+                 else f"không phát sinh {what}")
+        part2 = (f"{len(cg)} hồ sơ bị treo (chưa hoàn tất gửi) của {_customers(cg)} khách hàng" if cg
+                 else "không có hồ sơ bị treo")
+        lines.append(head + f"{part1}; {part2}.{see}")
     head = f"Hệ thống IVAN: Qua rà soát trong {n_days:02d} ngày cuối tháng {ivan_to.month}, "
     if ivan:
-        by = {}
-        for r in ivan:
-            by[r.get("status") or "?"] = by.get(r.get("status") or "?", 0) + 1
-        detail = ", ".join(f"{k}: {v}" for k, v in sorted(by.items()))
-        lines.append(head + f"phát sinh {len(ivan)} trường hợp có trạng thái CXL/ERR ({detail}), gồm:")
-        lines += _listing(ivan, ivan_line)
+        lines.append(head + f"phát sinh {len(ivan)} trường hợp có trạng thái CXL/ERR ({_status_counts(ivan)}) "
+                            f"của {_customers(ivan)} đơn vị.{see}")
     else:
         lines.append(head + "không phát sinh trường hợp nào có trạng thái CXL hoặc ERR.")
     return "\n".join(lines)
@@ -255,6 +258,15 @@ def _creds(ctx, prefix, label):
     return base, guid, token
 
 
+def _proxy(ctx, prefix):
+    """Ô Proxy: chưa lưu -> mặc định của ô; ghi 'không' / để trống -> tự động (theo danh sách đi thẳng của Windows)"""
+    raw = ctx.cfg.get(f"{prefix}_proxy")
+    if raw is None:
+        raw = {f.key: f.default for f in TASK.config_schema}.get(f"{prefix}_proxy", "")
+    raw = str(raw or "").strip()
+    return "" if raw.lower() in ("", "không", "khong", "no", "none") else raw
+
+
 def _run(ctx):
     deadline = ctx.params["tvan_day"]
     fail_from = deadline - datetime.timedelta(days=max(1, ctx.params["tvan_days"]) - 1)
@@ -265,12 +277,14 @@ def _run(ctx):
 
     ctx.log(f"[TVAN] Chưa nhận TB Bước 1 (gửi hồ sơ / phụ lục) {fail_from:%d/%m}–{deadline:%d/%m/%Y}; "
             f"hồ sơ treo CG {cg_from:%d/%m}–{deadline:%d/%m/%Y}...")
-    failed, cg = tvan_check(*_creds(ctx, "tvan", "TVAN"), fail_from, deadline, cg_from, deadline, ctx.stop_event)
+    failed, cg = tvan_check(*_creds(ctx, "tvan", "TVAN"), fail_from, deadline, cg_from, deadline, ctx.stop_event,
+                            proxy=_proxy(ctx, "tvan"))
     failed, cg = drop_test(failed, skip), drop_test(cg, skip)
     ctx.log(f"[TVAN] {'[!]' if failed else '[+]'} {len(failed)} giao dịch chưa nhận TB Bước 1.")
     ctx.log(f"[TVAN] {'[!]' if cg else '[+]'} {len(cg)} hồ sơ treo CG.")
     ctx.log(f"[IVAN] Giao dịch treo trạng thái CXL/ERR {ivan_from:%d/%m}–{ivan_to:%d/%m/%Y}...")
-    ivan = drop_test(ivan_pending(*_creds(ctx, "ivan", "IVAN"), ivan_from, ivan_to, ctx.stop_event), skip)
+    ivan = drop_test(ivan_pending(*_creds(ctx, "ivan", "IVAN"), ivan_from, ivan_to, ctx.stop_event,
+                                   proxy=_proxy(ctx, "ivan")), skip)
     ctx.log(f"[IVAN] {'[!]' if ivan else '[+]'} {len(ivan)} trường hợp.")
 
     message = build_message(deadline, fail_from, failed, cg, ivan_from, ivan_to, ivan)
@@ -283,7 +297,8 @@ def _run(ctx):
         out = Path(ctx.output_dir)
         out.mkdir(parents=True, exist_ok=True)
         path = out / f"RaSoat_TVAN_IVAN_{deadline:%d_%m_%Y}.xlsx"
-        write_excel(path, [("TVAN chua nhan B1", failed), ("TVAN treo CG", cg), ("IVAN CXL-ERR", ivan)])
+        write_excel(path, [("TVAN theo MST", group_by_mst(failed)), ("TVAN chua nhan B1", failed),
+                           ("TVAN treo CG", cg), ("IVAN CXL-ERR", ivan)])
         files.append(path.name)
         ctx.log(f"[Kết quả] Đã xuất danh sách chi tiết: {path.name}")
 
@@ -296,15 +311,18 @@ def _run(ctx):
                      problems=len(failed) + len(cg) + len(ivan), files=files)
 
 
-def _api_fields(prefix, label, default_url):
+def _api_fields(prefix, label, default_url, default_proxy=""):
     cat = f"API {label}"
     return (
         ConfigField(f"{prefix}_base_url", f"Địa chỉ API {label}", "text", default_url,
-                    "Chỉ tới tên miền, vd https://apidev-tvan.bkav.com (IVAN dán cả đuôi /WebserviceIVAN.asmx cũng được).",
+                    "Chỉ tới tên miền, vd https://api-tvan.bkav.com (IVAN dán cả đuôi /WebserviceIVAN.asmx cũng được).",
                     category=cat),
         ConfigField(f"{prefix}_partner_guid", "PartnerGUID", "text", "", "Bkav cấp.", category=cat),
         ConfigField(f"{prefix}_partner_token", "PartnerToken", "secret", "",
                     "Bkav cấp. Lưu mã hóa, không gửi lại trình duyệt.", category=cat),
+        ConfigField(f"{prefix}_proxy", "Proxy", "text", default_proxy,
+                    "Gọi API qua proxy này, vd http://proxybsh.bkav.com:3128 (máy server bật VPN không tới thẳng được "
+                    "máy chủ 10.x). Để trống = tự động theo cài đặt proxy của Windows.", category=cat),
     )
 
 
@@ -330,7 +348,7 @@ TASK = TaskSpec(
     description="Ngay sau hạn kê khai: tìm hồ sơ KH gửi qua TVAN / IVAN chưa thành công (bị treo, không nhận được thông "
                 "báo trả về) để chủ động hỗ trợ → đoạn 'Kết quả thực hiện' để copy, Excel khi có phát sinh, gửi Vala.",
     config_schema=(
-        *_api_fields("tvan", "TVAN", "https://apidev-tvan.bkav.com"),
+        *_api_fields("tvan", "TVAN", "https://api-tvan.bkav.com", "http://proxybsh.bkav.com:3128"),
         *_api_fields("ivan", "IVAN", ""),
         ConfigField("rtv_skip_mst", "MST / mã đơn vị bỏ qua (tài khoản test)", "text", DEFAULT_SKIP,
                     "Không đưa vào báo cáo. Nhiều mã cách nhau dấu ; (vd 0101360697-999; 0101360697-998).",

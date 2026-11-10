@@ -49,18 +49,31 @@ def test_message_zero_matches_template():
     assert "trong 02 ngày cuối tháng 9, không phát sinh trường hợp nào có trạng thái CXL hoặc ERR." in m
 
 
-def test_message_with_items_lists_them():
-    failed = [{"taxCode": f"010{i}", "transactionType": "Gửi hồ sơ"} for i in range(25)]
-    ivan = [{"taxCode": "01", "status": "CXL"}, {"unitCode": "TE1", "status": "ERR"}]
+def test_message_is_short_overview():
+    failed = [{"taxCode": "0101", "transactionType": "Gửi hồ sơ"}] * 3 + [{"taxCode": "0102", "transactionType": "Gửi hồ sơ"}]
+    ivan = [{"taxCode": "01", "status": "CXL"}, {"unitCode": "TE1", "status": "ERR"}, {"unitCode": "TE2", "status": "ERR"}]
     m = build_message(D21, D19, failed, [], D29, D30, ivan)
-    assert "Phát sinh 25 giao dịch" in m and "(gửi từ ngày 19/9 đến 21/9)" in m and "và 5 trường hợp khác" in m
-    assert "- Không có hồ sơ bị treo" in m
-    assert "phát sinh 2 trường hợp có trạng thái CXL/ERR (CXL: 1, ERR: 1)" in m
+    assert len(m.splitlines()) == 3                              # mở đầu + TVAN + IVAN, không liệt kê từng KH
+    assert "phát sinh 4 giao dịch chưa nhận được Thông báo tiếp nhận bước 1" in m and "từ ngày 19/9 đến 21/9 của 2 khách hàng" in m
+    assert "; không có hồ sơ bị treo. Danh sách chi tiết trong file đính kèm." in m
+    assert "phát sinh 3 trường hợp có trạng thái CXL/ERR (1 CXL, 2 ERR) của 3 đơn vị." in m
 
 
 def test_message_cg_only():
     m = build_message(D21, D21, [], [{"taxCode": "0101", "transactionId": 7}], D29, D30, [])
-    assert "- Không phát sinh giao dịch chưa nhận" in m and "Có 1 hồ sơ bị treo (trạng thái CG" in m and "ID 7" in m
+    assert "không phát sinh giao dịch chưa nhận" in m and "; 1 hồ sơ bị treo (chưa hoàn tất gửi) của 1 khách hàng." in m
+
+
+def test_group_by_mst_and_one_line_error():
+    from web.tasks.ra_soat_tvan_ivan import group_by_mst
+    rows = [{"taxCode": "A", "transactionType": "Gửi hồ sơ", "transactionTime": "2026-10-31T22:16:00",
+             "errorDescription": "Lỗi XSD.\n Chi tiết: cvc"},
+            {"taxCode": "A", "transactionType": "Gửi phụ lục", "transactionTime": "2026-10-31T18:10:00"},
+            {"taxCode": "B", "transactionType": "Gửi hồ sơ", "transactionTime": "2026-10-31T08:00:00"}]
+    g = group_by_mst(rows)
+    assert [x["MST"] for x in g] == ["A", "B"] and g[0]["Số lần gửi lỗi"] == 2
+    assert g[0]["Lần đầu"] == "18:10 31/10/2026" and g[0]["Lỗi lần cuối"] == "Lỗi XSD. Chi tiết: cvc"
+    assert g[0]["Loại"] == "Gửi hồ sơ, Gửi phụ lục"
 
 
 def test_drop_test_mst():
@@ -77,20 +90,21 @@ def test_ivan_hasnext_and_minus_one_total():
     assert len(rows) == 3 and total == 3
 
 
-def test_lines_use_documented_fields():
-    from web.tasks.ra_soat_tvan_ivan import ivan_line, tvan_line
-    t = tvan_line({"taxCode": "0101234567", "transactionCode": "", "errorCode": "", "errorDescription": "Mô tả lỗi",
-                   "transactionType": "Gửi hồ sơ", "transactionTime": "2026-09-21T08:15:22"})
-    assert t == "MST 0101234567 – Gửi hồ sơ – gửi lúc 08:15 21/09/2026 – mã GD chưa có – lỗi: Mô tả lỗi"
-    i = ivan_line({"taxCodeOrUnitCode": "0101234567", "taxCode": "0101234567", "unitCode": "TE1961E",
-                   "transactionType": "Gửi hồ sơ", "status": "CXL", "transactionTime": "2026-09-30T09:30:00+07:00"})
-    assert i == "MST 0101234567 / mã ĐV TE1961E – Gửi hồ sơ – gửi lúc 09:30 30/09/2026 – trạng thái CXL"
-    assert ivan_line({"unitCode": "TE1", "status": "CXL"}).startswith("mã ĐV TE1 –")
-
-
 def test_error_reads_lowercase_errorcode():
     try:
         _obj(_Resp({"isOk": False, "errorCode": 400004, "Object": "Khoảng thời gian tra cứu tối đa 31 ngày"}, 400), "IVAN")
         assert False
     except RuntimeError as e:
         assert "400004" in str(e) and "31 ngày" in str(e)
+
+
+def test_proxy_config():
+    import types
+
+    from web.tasks.ra_soat_tvan_ivan import _http, _proxy
+    ctx = types.SimpleNamespace(cfg={})
+    assert _proxy(ctx, "tvan") == "http://proxybsh.bkav.com:3128" and _proxy(ctx, "ivan") == ""
+    ctx.cfg = {"tvan_proxy": "không"}
+    assert _proxy(ctx, "tvan") == ""
+    s = _http("https://api-tvan.bkav.com", "http://p:3128")
+    assert s.trust_env is False and s.proxies["https"] == "http://p:3128"
