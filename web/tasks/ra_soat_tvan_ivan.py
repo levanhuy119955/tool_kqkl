@@ -269,7 +269,7 @@ def _proxy(ctx, prefix):
 
 def _run(ctx):
     deadline = ctx.params["tvan_day"]
-    fail_from = deadline - datetime.timedelta(days=max(1, ctx.params["tvan_days"]) - 1)
+    fail_from = deadline - datetime.timedelta(days=max(0, ctx.params["tvan_days"]))     # 0 = chỉ ngày hạn
     cg_from = deadline.replace(day=1)
     ivan_to = ctx.params["ivan_to"]
     ivan_from = ivan_to - datetime.timedelta(days=max(1, ctx.params["ivan_days"]) - 1)
@@ -336,9 +336,9 @@ TASK = TaskSpec(
     params=(
         Param("tvan_day", "TVAN: ngày hạn cuối kỳ kê khai", "date", "last_21",
               "Mặc định ngày 21 gần nhất đã qua. Hồ sơ treo CG rà từ ngày 01 của tháng này tới ngày hạn."),
-        Param("tvan_days", "TVAN: số ngày sát hạn rà 'chưa nhận TB Bước 1'", "number", 3,
-              "Rà N ngày tính lùi từ ngày hạn (3 = 19–21). API tính từng lần gửi, lần lỗi đã gửi lại thành công vẫn có "
-              "-> chỉ rà sát hạn.", minimum=1, maximum=31),
+        Param("tvan_days", "TVAN: rà 'chưa nhận TB Bước 1' thêm bao nhiêu ngày trước hạn", "number", 2,
+              "0 = chỉ ngày hạn; 2 = 19–21. API tính từng lần gửi, lần lỗi đã gửi lại thành công vẫn có -> chỉ rà sát hạn.",
+              minimum=0, maximum=30),
         Param("ivan_to", "IVAN: ngày cuối tháng", "date", "prev_month_end", "Mặc định ngày cuối tháng trước."),
         Param("ivan_days", "IVAN: số ngày cuối tháng", "number", 2,
               "Rà hồ sơ treo CXL / ERR trong N ngày tính lùi từ ngày trên.", minimum=1, maximum=31),
@@ -349,7 +349,7 @@ TASK = TaskSpec(
                 "báo trả về) để chủ động hỗ trợ → đoạn 'Kết quả thực hiện' để copy, Excel khi có phát sinh, gửi Vala.",
     config_schema=(
         *_api_fields("tvan", "TVAN", "https://api-tvan.bkav.com", "http://proxybsh.bkav.com:3128"),
-        *_api_fields("ivan", "IVAN", ""),
+        *_api_fields("ivan", "IVAN", "https://api.nopbaohiem.vn/WebserviceIVAN.asmx", "http://proxybsh.bkav.com:3128"),
         ConfigField("rtv_skip_mst", "MST / mã đơn vị bỏ qua (tài khoản test)", "text", DEFAULT_SKIP,
                     "Không đưa vào báo cáo. Nhiều mã cách nhau dấu ; (vd 0101360697-999; 0101360697-998).",
                     category="Lọc"),

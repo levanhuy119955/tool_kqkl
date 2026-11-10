@@ -103,7 +103,7 @@ def test_proxy_config():
 
     from web.tasks.ra_soat_tvan_ivan import _http, _proxy
     ctx = types.SimpleNamespace(cfg={})
-    assert _proxy(ctx, "tvan") == "http://proxybsh.bkav.com:3128" and _proxy(ctx, "ivan") == ""
+    assert _proxy(ctx, "tvan") == _proxy(ctx, "ivan") == "http://proxybsh.bkav.com:3128"
     ctx.cfg = {"tvan_proxy": "không"}
     assert _proxy(ctx, "tvan") == ""
     s = _http("https://api-tvan.bkav.com", "http://p:3128")
