@@ -2,7 +2,7 @@
 import pathlib
 import re
 
-ROOT = pathlib.Path(r"C:\Users\Admin\Desktop\tool_kqkl\web")
+ROOT = pathlib.Path(__file__).resolve().parent.parent / "web"
 
 
 def _pt(p):
@@ -263,11 +263,12 @@ css.write_text(c, encoding="utf-8")
 
 toil = s[s.index('<span class="ov-run-toil"'):s.index('<span class="ov-run-go">')]
 demo = ROOT / "static" / "_toil_demo.html"
-d = demo.read_text(encoding="utf-8")
-d = re.sub(r'<div class="ov-run st-running" style="display:block.*?(?=</main>)', "", d, flags=re.S)
-d = re.sub(r'<span class="ov-run-toil".*?(?=<span class="ov-run-go">)',
-           lambda m: toil.replace("{{ run.elapsed_s|default(0) }}", re.search(r"--el: (\d+)", m.group(0)).group(1)), d, flags=re.S)
-big = '<div class="ov-run st-running" style="display:block;margin-top:24px;zoom:3.2;width:230px">{}</div>'
+if demo.exists():      # trang demo tạm (nếu có) cập nhật theo
+    d = demo.read_text(encoding="utf-8")
+    d = re.sub(r'<div class="ov-run st-running" style="display:block.*?(?=</main>)', "", d, flags=re.S)
+    d = re.sub(r'<span class="ov-run-toil".*?(?=<span class="ov-run-go">)',
+               lambda m: toil.replace("{{ run.elapsed_s|default(0) }}", re.search(r"--el: (\d+)", m.group(0)).group(1)), d, flags=re.S)
+    big = '<div class="ov-run st-running" style="display:block;margin-top:24px;zoom:3.2;width:230px">{}</div>'
 
-demo.write_text(d, encoding="utf-8")
-print("ok")
+    demo.write_text(d, encoding="utf-8")
+    print("ok")
