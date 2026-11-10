@@ -46,7 +46,8 @@ def _counts(gtx, mai) -> dict:
             reasons[why] = reasons.get(why, 0) + 1
     return {"g": c, "g_total": c["assigned"] + c["created"] + c["manual"] + c["error"], "g_done": c["assigned"] + c["created"],
             "m": k, "m_total": k["done"] + k["nv"] + k["wait"] + k["error"], "m_nv": k["nv"] + k["wait"],
-            "top": sorted(reasons.items(), key=lambda x: -x[1])[:3]}
+            "top": sorted(reasons.items(), key=lambda x: -x[1])[:3],
+            "other": sum(sorted(reasons.values(), reverse=True)[3:])}      # lý do ngoài top 3 -> 1 dòng, tổng đủ 100%
 
 
 def build_message(day, now_hm, gtx, mai) -> str:
@@ -72,7 +73,8 @@ def build_message(day, now_hm, gtx, mai) -> str:
     if k["dry"]:
         lines.append(f"   - Chạy thử (chưa làm thật): {k['dry']}")
     if s["top"]:
-        lines.append("   - Lý do chuyển NV nhiều nhất: " + "; ".join(f"{why} ({n})" for why, n in s["top"]))
+        lines.append("   - Lý do chuyển NV nhiều nhất: " + "; ".join(f"{why} ({n})" for why, n in s["top"])
+                     + (f"; lý do khác ({s['other']})" if s["other"] else ""))
     return "\n".join(lines)
 
 
@@ -109,6 +111,7 @@ def build_html(day, now_hm, gtx, mai) -> str:
         sec("Lý do chuyển NV nhiều nhất")
         for why, n in s["top"]:
             row(why, n, s["m_nv"])
+        row("Lý do khác", s["other"], s["m_nv"], show_zero=False)
     color = {"good": "#1b7f3b", "warn": "#b26a00", "bad": "#c62828", "total": "#000"}
     body = []
     for label, n, pct, kind in rows:

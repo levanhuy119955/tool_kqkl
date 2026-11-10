@@ -37,3 +37,11 @@ def test_build_html_table():
     assert ">Tool gán được</td>" in h and ">67%</td>" in h          # 2/3 thư
     assert "Lý do chuyển NV nhiều nhất" in h and "AI chưa chắc &lt;x&gt;" in h   # lý do được escape
     assert "Chạy thử" not in h                                       # dòng 0 ẩn
+
+
+def test_reasons_other_row_sums_to_total():
+    from web.tasks.tong_ket_mail import build_html
+    mai = [{"kind": "nv", "result": f"Chuyển NV A: lý do {c}"} for c in "aaaaabbbcdef"]   # 12 hồ sơ, 6 lý do
+    h = build_html(datetime.date(2026, 11, 9), "16:47", [], mai)
+    assert ">Lý do khác</td>" in h and ">25%</td>" in h                 # d, e, f = 3/12 ngoài top 3
+    assert "lý do khác (3)" in build_message(datetime.date(2026, 11, 9), "16:47", [], mai)
