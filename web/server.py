@@ -3588,8 +3588,8 @@ def api_mail_ai_summary(request: Request, group_id: int, date_from: str = "", da
         runs.add(e.get("run"))
         by_day.setdefault(e.get("at", "")[:10], {k2: 0 for k2 in KINDS})[k] += 1
         if k in ("nv", "wait"):
-            why = re.sub(r"^(Chuyển NV \S*|Để NV xử lý):\s*", "", e.get("result", ""))
-            why = re.sub(r"[\d.,]+", "…", why.split(":")[0].split("(")[0]).strip()[:60] or "khác"
+            from web.tasks.tong_ket_mail import reason_key
+            why = reason_key(e.get("result", ""))
             nv_reasons[why] = nv_reasons.get(why, 0) + 1
     rows = []
     for e in reversed(picked):

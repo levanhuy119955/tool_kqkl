@@ -45,3 +45,13 @@ def test_reasons_other_row_sums_to_total():
     h = build_html(datetime.date(2026, 11, 9), "16:47", [], mai)
     assert ">Lý do khác</td>" in h and ">25%</td>" in h                 # d, e, f = 3/12 ngoài top 3
     assert "lý do khác (3)" in build_message(datetime.date(2026, 11, 9), "16:47", [], mai)
+
+
+def test_reason_key_keeps_full_department():
+    from web.tasks.tong_ket_mail import reason_key
+    a = reason_key("Để NV xử lý: AI chọn MuaCKS ngoài nhóm nhãn của thư trả lời bộ phận Kinh doanh IVAN (MuaIvan, KXL)")
+    assert a == "AI chọn MuaCKS ngoài nhóm nhãn của thư trả lời bộ phận Kinh doanh IVAN"
+    assert reason_key("Chuyển NV HuyLV: AI chưa chắc: thư 12: MuaCKS 0.6") == "AI chưa chắc"
+    long = reason_key("x " * 100)
+    assert len(long) <= 111 and long.endswith("…")
+    assert reason_key("") == "khác"

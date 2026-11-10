@@ -19,6 +19,17 @@ def _group_dir(group_id, task_id):
     return settings.DATA_ROOT / "groups" / str(int(group_id)) / task_id
 
 
+def reason_key(result, limit=110):
+    """Lý do chuyển / để NV -> nhóm để đếm (dùng chung với tab 📊 Tổng kết – server.api_mail_ai_summary).
+    Bỏ tiền tố 'Chuyển NV x:' / 'Để NV xử lý:', bỏ phần chi tiết sau ':' / '(' , số -> '…' để các hồ sơ cùng lý do gộp
+    1 dòng. Giữ đủ tên bộ phận (vd 'Kinh doanh IVAN'); quá dài thì cắt ở ranh giới từ"""
+    why = re.sub(r"^(Chuyển NV \S*|Để NV xử lý):\s*", "", str(result or ""))
+    why = re.sub(r"\d[\d.,]*", "…", why.split(":")[0].split("(")[0]).strip()
+    if len(why) > limit:
+        why = why[:limit].rsplit(" ", 1)[0] + "…"
+    return why or "khác"
+
+
 def _today(entries, day):
     iso = day.isoformat()
     return [e for e in entries if str(e.get("at", ""))[:10] == iso]
@@ -41,8 +52,7 @@ def _counts(gtx, mai) -> dict:
         k[kind] += 1
         if kind in ("nv", "wait"):
             # cùng cách gom lý do với tab 📊 Tổng kết (server.api_mail_ai_summary)
-            why = re.sub(r"^(Chuyển NV \S*|Để NV xử lý):\s*", "", e.get("result", ""))
-            why = re.sub(r"[\d.,]+", "…", why.split(":")[0].split("(")[0]).strip()[:60] or "khác"
+            why = reason_key(e.get("result", ""))
             reasons[why] = reasons.get(why, 0) + 1
     return {"g": c, "g_total": c["assigned"] + c["created"] + c["manual"] + c["error"], "g_done": c["assigned"] + c["created"],
             "m": k, "m_total": k["done"] + k["nv"] + k["wait"] + k["error"], "m_nv": k["nv"] + k["wait"],
