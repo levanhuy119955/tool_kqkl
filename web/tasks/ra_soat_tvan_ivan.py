@@ -4,7 +4,7 @@
 
 - TVAN API 3 (chưa nhận TB Bước 1): N ngày sát hạn (mặc định 19–21), chỉ 'Gửi hồ sơ' / 'Gửi phụ lục'. API 3 tính từng
   lần gửi (lần lỗi đã gửi lại thành công vẫn có) -> chỉ rà sát hạn, khi KH không còn kịp tự gửi lại.
-- TVAN API 4 (hồ sơ CG = chưa hoàn tất gửi, theo trạng thái hiện tại): cả kỳ, từ ngày 01 tới hạn.
+- TVAN API 4 (hồ sơ CG = chưa hoàn tất gửi, theo trạng thái hiện tại): cùng khoảng ngày với API 3.
 - IVAN API 4 (giao dịch treo, chưa có mã GD) lọc trạng thái hiện tại CXL (3,4) + ERR (8), N ngày cuối tháng.
 - TVAN bỏ giao dịch tài khoản nội bộ Bkav (excludeInternal); cả 2 bỏ MST test ở tab Cấu hình.
 """
@@ -270,14 +270,14 @@ def _proxy(ctx, prefix):
 def _run(ctx):
     deadline = ctx.params["tvan_day"]
     fail_from = deadline - datetime.timedelta(days=max(0, ctx.params["tvan_days"]))     # 0 = chỉ ngày hạn
-    cg_from = deadline.replace(day=1)
     ivan_to = ctx.params["ivan_to"]
     ivan_from = ivan_to - datetime.timedelta(days=max(1, ctx.params["ivan_days"]) - 1)
     skip = skip_list(ctx.cfg.get("rtv_skip_mst", DEFAULT_SKIP))
 
-    ctx.log(f"[TVAN] Chưa nhận TB Bước 1 (gửi hồ sơ / phụ lục) {fail_from:%d/%m}–{deadline:%d/%m/%Y}; "
-            f"hồ sơ treo CG {cg_from:%d/%m}–{deadline:%d/%m/%Y}...")
-    failed, cg = tvan_check(*_creds(ctx, "tvan", "TVAN"), fail_from, deadline, cg_from, deadline, ctx.stop_event,
+    # chưa nhận TB Bước 1 và hồ sơ treo CG cùng khoảng ngày đã chọn (anh HuyLV 10/11: CG không rà cả kỳ)
+    span = f"ngày {deadline:%d/%m/%Y}" if fail_from == deadline else f"{fail_from:%d/%m}–{deadline:%d/%m/%Y}"
+    ctx.log(f"[TVAN] Giao dịch chưa nhận TB Bước 1 (gửi hồ sơ / phụ lục) + hồ sơ treo CG, {span}...")
+    failed, cg = tvan_check(*_creds(ctx, "tvan", "TVAN"), fail_from, deadline, fail_from, deadline, ctx.stop_event,
                             proxy=_proxy(ctx, "tvan"))
     failed, cg = drop_test(failed, skip), drop_test(cg, skip)
     ctx.log(f"[TVAN] {'[!]' if failed else '[+]'} {len(failed)} giao dịch chưa nhận TB Bước 1.")
@@ -335,9 +335,9 @@ TASK = TaskSpec(
     supports_pause=False,
     params=(
         Param("tvan_day", "TVAN: ngày hạn cuối kỳ kê khai", "date", "last_21",
-              "Mặc định ngày 21 gần nhất đã qua. Hồ sơ treo CG rà từ ngày 01 của tháng này tới ngày hạn."),
-        Param("tvan_days", "TVAN: rà 'chưa nhận TB Bước 1' thêm bao nhiêu ngày trước hạn", "number", 2,
-              "0 = chỉ ngày hạn; 2 = 19–21. API tính từng lần gửi, lần lỗi đã gửi lại thành công vẫn có -> chỉ rà sát hạn.",
+              "Mặc định ngày 21 gần nhất đã qua."),
+        Param("tvan_days", "TVAN: rà thêm bao nhiêu ngày trước hạn", "number", 2,
+              "Áp dụng cho cả 'chưa nhận TB Bước 1' và 'hồ sơ treo CG'. 0 = chỉ ngày hạn; 2 = 19–21. API Bước 1 tính từng lần gửi, lần lỗi đã gửi lại thành công vẫn có -> chỉ rà sát hạn.",
               minimum=0, maximum=30),
         Param("ivan_to", "IVAN: ngày cuối tháng", "date", "prev_month_end", "Mặc định ngày cuối tháng trước."),
         Param("ivan_days", "IVAN: số ngày cuối tháng", "number", 2,
