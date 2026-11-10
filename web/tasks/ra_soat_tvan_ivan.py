@@ -227,11 +227,14 @@ def write_excel(path, sheets):
 # ---------- chạy ----------
 def _creds(ctx, prefix, label):
     from app_config import load_secret
-    base = str(ctx.cfg.get(f"{prefix}_base_url") or "").strip()
+    # cấu hình lượt chạy chỉ có ô ĐÃ LƯU; ô để nguyên giá trị mặc định (Địa chỉ API TVAN) không có -> lấy mặc định
+    defaults = {f.key: f.default for f in TASK.config_schema}
+    base = str(ctx.cfg.get(f"{prefix}_base_url") or defaults.get(f"{prefix}_base_url") or "").strip()
     guid = str(ctx.cfg.get(f"{prefix}_partner_guid") or "").strip()
     token = load_secret(f"{prefix}_partner_token") or ""
-    if not (base and guid and token):
-        raise ValueError(f"Thiếu cấu hình {label}: điền Địa chỉ API, PartnerGUID, PartnerToken ở tab Cấu hình.")
+    missing = [name for name, v in (("Địa chỉ API", base), ("PartnerGUID", guid), ("PartnerToken", token)) if not v]
+    if missing:
+        raise ValueError(f"Thiếu cấu hình {label}: {', '.join(missing)} (tab Cấu hình, đúng nhóm đang chạy).")
     return base, guid, token
 
 
