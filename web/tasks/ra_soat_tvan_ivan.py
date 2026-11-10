@@ -63,23 +63,39 @@ def _fetch_all(call, page_size, stop_event):
     return rows, (total if isinstance(total, int) and total >= 0 else len(rows))
 
 
-def _tvan_token(base, guid, token):
+def _http(base):
+    """Session gọi API. Máy Bkav đặt proxy công ty qua biến môi trường (HTTPS_PROXY) nhưng danh sách 'đi thẳng' (vd *bkav.com,
+    *nopbaohiem.vn) chỉ nằm ở cài đặt proxy của Windows -> requests vẫn đi proxy, proxy trả 503. Host thuộc danh sách
+    đi thẳng của Windows thì bỏ proxy (như trình duyệt / Postman)"""
+    import urllib.request
+    from urllib.parse import urlparse
+
     import requests
-    r = requests.post(f"{base}/api/auth/token", json={"PartnerGuid": guid, "PartnerToken": token}, timeout=30)
+    s = requests.Session()
+    try:
+        bypass = getattr(urllib.request, "proxy_bypass_registry", None)       # chỉ có trên Windows
+        if bypass and bypass(urlparse(base).hostname or ""):
+            s.trust_env = False
+    except Exception:
+        pass
+    return s
+
+
+def _tvan_token(http, base, guid, token):
+    r = http.post(f"{base}/api/auth/token", json={"PartnerGuid": guid, "PartnerToken": token}, timeout=30)
     tok = _obj(r, "TVAN lấy token").get("access_token")
     if not tok:
         raise RuntimeError("TVAN: không nhận được access_token.")
     return tok
 
 
-def _tvan_list(base, tok, path, label, day_from, day_to, stop_event):
-    import requests
+def _tvan_list(http, base, tok, path, label, day_from, day_to, stop_event):
     size = 500                                           # TVAN khuyên 100–500 (tối đa 1000)
 
     def call(page):
         q = {"fromDate": day_from.isoformat(), "toDate": day_to.isoformat(), "excludeInternal": "true",
              "pageNumber": page, "pageSize": size}
-        return _obj(requests.get(f"{base}/api/v1/statistics/{path}", params=q,
+        return _obj(http.get(f"{base}/api/v1/statistics/{path}", params=q,
                                  headers={"Authorization": f"Bearer {tok}"}, timeout=90), label)
     return [r for r in _fetch_all(call, size, stop_event)[0] if isinstance(r, dict)]
 
@@ -87,19 +103,20 @@ def _tvan_list(base, tok, path, label, day_from, day_to, stop_event):
 def tvan_check(base, guid, token, fail_from, fail_to, cg_from, cg_to, stop_event=None):
     """-> (giao dịch chưa nhận TB Bước 1 loại gửi hồ sơ / phụ lục, hồ sơ treo CG)"""
     base = base.rstrip("/")
-    tok = _tvan_token(base, guid, token)
-    failed = _tvan_list(base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event)
+    http = _http(base)
+    tok = _tvan_token(http, base, guid, token)
+    failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event)
     failed = [r for r in failed if r.get("transactionType") in TVAN_SEND_TYPES]
-    cg = _tvan_list(base, tok, "cg-applications", "TVAN API 4", cg_from, cg_to, stop_event)
+    cg = _tvan_list(http, base, tok, "cg-applications", "TVAN API 4", cg_from, cg_to, stop_event)
     return failed, cg
 
 
 def ivan_pending(base, guid, token, day_from, day_to, stop_event=None):
-    import requests
     base = base.rstrip("/")
     if base.lower().endswith("/webserviceivan.asmx"):    # tài liệu IVAN ghi Base URL kèm đuôi .asmx -> dán nguyên vẫn đúng
         base = base[: -len("/WebserviceIVAN.asmx")]
-    r = requests.post(f"{base}/WebserviceIVAN.asmx/Token", json={}, auth=(guid, token), timeout=30)
+    http = _http(base)
+    r = http.post(f"{base}/WebserviceIVAN.asmx/Token", json={}, auth=(guid, token), timeout=30)
     tok = _obj(r, "IVAN lấy token").get("accessToken")
     if not tok:
         raise RuntimeError("IVAN: không nhận được accessToken.")
@@ -108,7 +125,7 @@ def ivan_pending(base, guid, token, day_from, day_to, stop_event=None):
     def call(page):
         body = {"FromDate": day_from.isoformat(), "ToDate": day_to.isoformat(), "PageNumber": str(page),
                 "PageSize": str(size), "ProfileStatusIDs": IVAN_STATUS_IDS}
-        return _obj(requests.post(f"{base}/WebserviceIVAN.asmx/GetPendingTransactions", json=body,
+        return _obj(http.post(f"{base}/WebserviceIVAN.asmx/GetPendingTransactions", json=body,
                                   headers={"Authorization": f"Bearer {tok}"}, timeout=90), "IVAN API 4")
     return [r for r in _fetch_all(call, size, stop_event)[0] if isinstance(r, dict)]
 
