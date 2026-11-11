@@ -189,6 +189,7 @@ def _run(ctx):
 
             results = xl.push_to_ccs(page, items, ctx.log, ctx.stop_event, reopen=_reopen)
             bad = [(it, st) for it, st in results if st.startswith("LỖI")]
+            _mark_pushed(folder, results)
             ok = sum(1 for _it, st in results if st.startswith("ok"))
             skipped = len(results) - ok - len(bad)
             for it, st in bad:
@@ -205,6 +206,26 @@ def _run(ctx):
                 browser.close()
             except Exception:
                 pass
+
+
+PUSHED_FILE = "roster_pushed.json"
+
+
+def _mark_pushed(folder, results):
+    """Ghi lúc nhập lên CCS của từng ngày (mọi ô ngày đó không lỗi) -> Rà soát chỉ lấy CCS làm chuẩn cho ngày đã nhập
+    sau lần chốt gần nhất (11/11: chốt xong chưa nhập, Rà soát xóa nhầm người khỏi lịch đã chốt)"""
+    by_day = {}
+    for it, st in results:
+        iso = it["date"].isoformat()
+        by_day[iso] = by_day.get(iso, True) and not st.startswith("LỖI")
+    path = folder / PUSHED_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    now = datetime.datetime.now().isoformat(timespec="minutes")
+    data.update({d: now for d, ok in by_day.items() if ok})
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 TASK = TaskSpec(

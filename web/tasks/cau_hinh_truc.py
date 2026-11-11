@@ -588,6 +588,19 @@ SYNC_CCS_OPTIONS = ("Chỉ thêm (CCS thừa người -> chỉ cảnh báo)", "G
 SYNC_DAYS_AHEAD = 21        # đồng bộ các ngày đã chốt từ hôm nay tới N ngày tới
 
 
+def _pushed_since_final(group_id, iso, rec) -> bool:
+    """Ngày iso đã 'Nhập lên CCS' (task Xếp lịch ghi roster_pushed.json) sau lần ✔ Chốt gần nhất (rec['_at'])?"""
+    from web import settings
+
+    try:
+        pushed = json.loads((settings.DATA_ROOT / "groups" / str(int(group_id)) / "xep_lich" / "roster_pushed.json")
+                            .read_text(encoding="utf-8")).get(iso)
+        at = datetime.datetime.strptime(str(rec.get("_at") or ""), "%H:%M %d/%m/%Y")
+    except (OSError, ValueError, TypeError):
+        return False
+    return bool(pushed) and datetime.datetime.fromisoformat(pushed) >= at
+
+
 def _sync_rosters(ctx, steps, today, now=None) -> tuple:
     """Đồng bộ Lịch đã chốt ↔ Lịch CCS (anh HuyLV chốt 03/11, THIET_KE §7.16), mọi ngày đã chốt từ hôm nay:
       - Thứ 7 ca hành chính (Trực sớm, Sáng, Chiều) + ngày lễ: LỊCH ĐÃ CHỐT là chuẩn -> sửa CCS (Chỉ thêm / Ghi đè)
@@ -708,6 +721,14 @@ def _sync_rosters(ctx, steps, today, now=None) -> tuple:
                                             "replace": overwrite and bool(d["extra"])})
                         continue
                     if not d["add"] and not d["remove"]:
+                        continue
+                    if not _pushed_since_final(ctx.group_id, iso, rec):
+                        # chốt xong chưa 'Nhập lên CCS' -> CCS là lịch cũ, không được lấy làm chuẩn (lỗi 11/11)
+                        diffs = "; ".join(x for x in (
+                            f"CCS chưa có {', '.join(a for _, a in d['remove'])}" if d["remove"] else "",
+                            f"CCS có thêm {', '.join(d['add'])}" if d["add"] else "") if x)
+                        changes.append(f"⚠ {head}: {diffs} – ngày này chưa 'Nhập lên CCS' từ lần chốt gần nhất → "
+                                       "KHÔNG sửa Lịch đã chốt; nhập lịch lên CCS ở Xếp lịch.")
                         continue
                     txt = ", ".join(x for x in (f"thêm {', '.join(d['add'])}" if d["add"] else "",
                                                 f"bớt {', '.join(a for _, a in d['remove'])}" if d["remove"] else "") if x)
