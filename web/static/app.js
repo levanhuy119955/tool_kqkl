@@ -1099,7 +1099,9 @@
     }
     const count = logPanel.querySelector(`[data-log-count="${level}"]`);
     if (count) count.textContent = String(Number(count.textContent || 0) + 1);
-    logPanel.querySelector("[data-log-line-count]").textContent = String(log.querySelectorAll(".log-line").length);
+    // cộng dồn như bộ đếm theo mức (trước 11/11 đếm lại toàn bộ dòng sau MỖI dòng -> lượt dài như Mail AI chậm dần)
+    const total = logPanel.querySelector("[data-log-line-count]");
+    total.textContent = String(Number(total.textContent || 0) + 1);
     updateLogEmptyState();
     // Tick "Tự cuộn" = luôn bám dòng cuối; bỏ tick thì chỉ bám khi đang đứng ở cuối.
     if (logPanel.querySelector("[data-log-autoscroll]")?.checked || wasAtBottom) scrollLogToBottom();
@@ -3016,19 +3018,6 @@
   // Mở từ nút "Xem lượt chạy" của 1 người (?user=acc): hiện mọi trạng thái của người đó
   if (adminStatus && adminUser?.value && [...adminStatus.options].some((o) => o.value === "")) adminStatus.value = "";
   if (adminStatus) applyAdminRunFilters();
-
-  document.querySelectorAll("[data-live-run]").forEach((row) => {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${window.location.host}/ws?run_id=${encodeURIComponent(row.dataset.runId)}`);
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(event.data);
-      if (message.type === "log") {
-        const progress = row.querySelector(".run-progress > span");
-        if (progress) progress.textContent = message.line || message.text || progress.textContent;
-      }
-      if (message.type === "status" && message.status !== "waiting_input") window.setTimeout(() => window.location.reload(), 500);
-    });
-  });
 
   if (document.body.dataset.csrf) {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";

@@ -906,7 +906,10 @@
           stop.disabled = true;
           status.textContent = message;
         };
+        let polling = false;      // CCS / máy chủ chậm > 1,5 s: không chồng nhiều lượt hỏi (mỗi lượt tải tới 5000 dòng log)
         const poll = async () => {
+          if (polling) return;
+          polling = true;
           try {
             const [log, info] = await Promise.all([
               api(`/api/runs/${encodeURIComponent(runId)}/log?tail=5000`),
@@ -926,6 +929,8 @@
             }
           } catch (error) {
             finish(error.message);
+          } finally {
+            polling = false;
           }
         };
         const start = async () => {

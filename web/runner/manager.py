@@ -1490,8 +1490,11 @@ class RunManager:
                 authorized_user_ids.add(owner_id)
         with self._subscriber_lock:
             subscribers = set(self._subscribers.get(run_id, ()))
-            for user_id in authorized_user_ids:
-                subscribers.update(self._user_subscribers.get(user_id, ()))
+            # kênh chung /ws/updates (mọi tab của admin / chủ lượt) chỉ dùng trạng thái, hỏi OTP, thông báo – KHÔNG gửi
+            # từng dòng log (trang bỏ qua; trước 11/11 mỗi tab admin nhận mọi dòng log của mọi lượt – M6 báo cáo kiến trúc)
+            if payload.get("type") != "log":
+                for user_id in authorized_user_ids:
+                    subscribers.update(self._user_subscribers.get(user_id, ()))
         for loop, subscriber_queue in subscribers:
             try:
                 loop.call_soon_threadsafe(self._enqueue_event, subscriber_queue, event)
@@ -1510,6 +1513,8 @@ class RunManager:
     @staticmethod
     def _enqueue_event(subscriber_queue, payload):
         if subscriber_queue.full():
+            if payload.get("type") == "log":
+                return      # hàng đợi đầy: bỏ dòng log trực tiếp (log.txt vẫn đủ), không đẩy rơi sự kiện 'xong' / hỏi OTP
             try:
                 subscriber_queue.get_nowait()
             except (queue.Empty, asyncio.QueueEmpty):
