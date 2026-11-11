@@ -1,5 +1,6 @@
 """Task registry for PPC Web."""
 
+import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import import_module
@@ -236,6 +237,9 @@ def load_tasks():
     task_map = {}
     for module in iter_modules([str(Path(__file__).parent)]):
         if module.name.startswith("_") or module.name == "__init__":
+            continue
+        # task thử bộ chạy: chỉ cho bộ test tự động (tests/conftest.py bật PPC_TEST_TASKS), ẩn trên web (anh HuyLV 11/11)
+        if module.name == "demo" and not os.environ.get("PPC_TEST_TASKS"):
             continue
         loaded = import_module(f"{__name__}.{module.name}")
         spec = getattr(loaded, "TASK", None)

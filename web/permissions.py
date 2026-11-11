@@ -31,7 +31,7 @@ def task_menu(user_id, is_admin=False, task_statuses=None):
     implementations = task_catalog()
     categories = {}
     for task_id, name, menu in settings.TASK_CATALOG:
-        if task_id not in granted or (task_id == "demo" and not is_admin):
+        if task_id not in granted:
             continue
         spec = implementations.get(task_id)
         if spec and spec.admin_only and not is_admin:
@@ -45,17 +45,6 @@ def task_menu(user_id, is_admin=False, task_statuses=None):
                 "available": spec is not None,
                 "status": status,
                 "supports_pause": spec.supports_pause if spec else False,
-            }
-        )
-    if is_admin:
-        categories.setdefault("Báo cáo", []).append(
-            {
-                "id": "demo",
-                "name": implementations["demo"].name,
-                "phase": 1,
-                "available": True,
-                "status": (task_statuses or {}).get("demo", "idle"),
-                "supports_pause": True,
             }
         )
     return [{"name": name, "tasks": tasks} for name, tasks in categories.items()]

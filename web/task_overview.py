@@ -145,11 +145,6 @@ OVERVIEW = {
                    ("cc:le", "Ngưỡng tỷ lệ đáp ứng")],
         "outputs": [(None, "Excel KPI tháng")],
     },
-    "demo": {
-        "what": "Task thử bộ chạy: đếm giây, ghi log nhiều mức, tạo file kết quả.",
-        "run": "Chạy tay để kiểm tra hệ thống.",
-        "inputs": [], "outputs": [],
-    },
 }
 
 CC_TABS = {"staff": "Nhân sự", "le": "Ngày lễ & mục tiêu", "work59": "Work 59", "cert": "Chứng thư số", "pbx": "Tổng đài",

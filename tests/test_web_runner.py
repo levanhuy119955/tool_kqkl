@@ -1,4 +1,7 @@
+import os
 import queue
+
+os.environ.setdefault("PPC_TEST_TASKS", "1")   # task demo chỉ bật cho test (chạy bằng unittest không qua conftest)
 import json
 import threading
 import tempfile
@@ -146,7 +149,7 @@ class WebRunnerIntegrationTests(unittest.TestCase):
         self.assertEqual(visible.status_code, 200)
         self.assertNotIn("demo", {task["id"] for task in visible.json()["tasks"]})
         admin_tasks = self.admin.get("/api/tasks").json()["tasks"]
-        self.assertIn("demo", {task["id"] for task in admin_tasks})
+        self.assertNotIn("demo", {task["id"] for task in admin_tasks})     # 11/11: ẩn khỏi menu cả quản trị
         self.assertEqual(self.one.get("/").status_code, 200)
         task_page = self.one.get("/tasks/thong_ke_loi")
         self.assertEqual(task_page.status_code, 200)

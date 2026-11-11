@@ -28,7 +28,7 @@
     <p class="dashboard-subtitle">{{ task.description if task else 'Tính năng này chưa được triển khai trong đợt hiện tại.' }}</p>
     {% endif %}
   </div>
-  <svg class="heading-decoration icon" aria-hidden="true"><use href="{% if task_entry.id == 'thong_ke_loi' or task_entry.id == 'demo' %}#icon-report{% else %}#icon-task{% endif %}"></use></svg>
+  <svg class="heading-decoration icon" aria-hidden="true"><use href="{% if task_entry.id == 'thong_ke_loi' %}#icon-report{% else %}#icon-task{% endif %}"></use></svg>
 </div>
 
 <nav class="task-tabs" aria-label="Mục task">
