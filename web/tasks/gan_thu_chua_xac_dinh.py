@@ -198,8 +198,8 @@ def _run(ctx):
         except (InterruptedError, KeyboardInterrupt):
             raise
         except Exception as exc:
-            if acc == ctx.user_acc:
-                raise
+            if acc == ctx.user_acc or str(exc).startswith("Không truy cập được CCS"):
+                raise       # CCS sập / mạng (ccs_common.open_ccs) – không phải lỗi tài khoản, giữ nguyên câu báo
             # không để chữ 'sai mật khẩu' của tài khoản xử lý thư làm web tưởng mật khẩu NGƯỜI CHẠY sai
             raise RuntimeError(f"Không đăng nhập được CCS bằng tài khoản xử lý thư {acc} – kiểm tra lại tài khoản / "
                                f"MK ở tab Cấu hình ({str(exc).splitlines()[0][:80].replace('mật khẩu', 'MK')})") from None
