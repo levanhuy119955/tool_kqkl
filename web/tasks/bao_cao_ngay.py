@@ -8,8 +8,8 @@ OTP Vala hỏi trên web của người chạy; dùng tài khoản Bkav của ng
 from datetime import date, timedelta
 from pathlib import Path
 
-from web.tasks import (ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, tldu_followup, vala_config_field,
-                       vala_params, vala_recipients)
+from web.tasks import (ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, mysql_config, tldu_followup,
+                       vala_config_field, vala_params, vala_recipients)
 
 
 def _run(ctx):
@@ -75,12 +75,7 @@ def _run(ctx):
     mysql_cfg = None
     mysql_password = load_secret("mysql_pass")
     if mysql_password:
-        mysql_cfg = {
-            "host": ctx.cfg.get("mysql_host") or "10.3.45.15",
-            "port": int(ctx.cfg.get("mysql_port") or 3306),
-            "user": ctx.cfg.get("mysql_user") or "bkavca",
-            "password": mysql_password,
-        }
+        mysql_cfg = mysql_config(ctx.cfg, mysql_password)
     else:
         ctx.log("[!] Chưa có mật khẩu MySQL (Quản trị → Cấu hình hệ thống) – tỷ lệ đáp ứng sẽ không tính được.")
     recipients = vala_recipients(ctx, "daily_vala_recipients")

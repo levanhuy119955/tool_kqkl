@@ -8,7 +8,7 @@ from datetime import date
 
 import re
 
-from web.tasks import (ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, tldu_followup, vala_config_field,
+from web.tasks import (ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, mysql_config, tldu_followup, vala_config_field,
                        vala_params, vala_recipients)
 
 
@@ -28,12 +28,7 @@ def _run(ctx):
     password = load_secret("mysql_pass")
     if not password:
         raise ValueError("Chưa có mật khẩu MySQL tổng đài – quản trị đặt ở Quản trị → Cấu hình hệ thống.")
-    mysql_cfg = {
-        "host": ctx.cfg.get("mysql_host") or task.MYSQL_DEFAULT_HOST,
-        "port": int(ctx.cfg.get("mysql_port") or task.MYSQL_DEFAULT_PORT),
-        "user": ctx.cfg.get("mysql_user") or task.MYSQL_DEFAULT_USER,
-        "password": password,
-    }
+    mysql_cfg = mysql_config(ctx.cfg, password)
     staff = [str(acc) for acc in (ctx.cfg.get("work59_all_accs") or []) if str(acc).strip()]
     seen = {"rate": ""}
 

@@ -168,6 +168,36 @@ def close_playwright(context, browser, pw, log_cb=None):
         if log_cb and dt > 3:
             log_cb(f"  [i] Đóng {name} mất {dt:.0f}s.")
 
+def _start_ccs_session(ccs_user, ccs_pass, log_callback):
+    """Mở Chrome + đăng nhập CCS (ccs3 lỗi -> tự thử ccs2 -> ccs) cho Rà soát Log (chạy tay và Task 7 – trước 11/11 dán 2 lần).
+    -> (playwright, browser, context, page, host). Lỗi -> đóng hết rồi báo lỗi lên (không để Chrome mồ côi)."""
+    pw = sync_playwright().start()
+    browser = context = None
+    try:
+        browser = pw.chromium.launch(
+            channel="chrome", headless=chrome_hidden(),
+            args=chrome_args(["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"])
+        )
+        context = browser.new_context(
+            http_credentials={"username": ccs_user, "password": ccs_pass},
+            ignore_https_errors=True
+        )
+        page = context.new_page()
+        ccs_host = open_ccs(page, log_callback)
+        page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user)
+        page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
+        page.get_by_role("button", name="Đăng nhập").click()
+        try:
+            # Menu "Tìm kiếm" chỉ xuất hiện sau khi đăng nhập thành công
+            page.get_by_role("link", name="Tìm kiếm", exact=True).wait_for(timeout=15000)
+        except Exception:
+            raise RuntimeError(f"Đăng nhập CCS ({host_label(ccs_host)}) thất bại (CCS không phản hồi, hoặc tài khoản / mật khẩu CCS chưa đúng).")
+        return pw, browser, context, page, ccs_host
+    except BaseException:
+        close_playwright(context, browser, pw, log_callback)
+        raise
+
+
 def normalize_phone_number(raw_phone: str) -> str:
     unquoted = urllib.parse.unquote(raw_phone)
     clean_p = unquoted.split("-")[0].strip()
@@ -1959,22 +1989,7 @@ def run_ra_soat_log_manual(wav_files: list, ccs_user: str = "", ccs_pass: str = 
             try:
                 check_stop_signal(stop_event, pause_event)
                 log_callback("[*] Khởi động trình duyệt để hỗ trợ tra cứu CCS nếu phát hiện SĐT...")
-                p = sync_playwright().start()
-                browser = p.chromium.launch(
-                    channel="chrome", headless=chrome_hidden(),
-                    args=chrome_args(["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"])
-                )
-                context = browser.new_context(
-                    http_credentials={"username": ccs_user, "password": ccs_pass},
-                    ignore_https_errors=True
-                )
-                page = context.new_page()
-                ccs_host = open_ccs(page, log_callback)     # ccs3 lỗi -> tự thử ccs2 -> ccs
-                page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user)
-                page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
-                page.get_by_role("button", name="Đăng nhập").click()
-                # Xác nhận đăng nhập thành công: menu "Tìm kiếm" chỉ xuất hiện sau khi vào được CCS
-                page.get_by_role("link", name="Tìm kiếm", exact=True).wait_for(timeout=15000)
+                p, browser, context, page, ccs_host = _start_ccs_session(ccs_user, ccs_pass, log_callback)
                 log_callback(f"[+] Đã kết nối sẵn sàng hệ thống CCS ({host_label(ccs_host)}).")
             except InterruptedError:
                 raise
@@ -2202,26 +2217,7 @@ def run_ra_soat_log_nkxl(target_year: int, target_month: int, target_day: int | 
         temp_dir = tempfile.mkdtemp(prefix="bkav_voip_")
         log_callback("\n[*] Khởi động phiên làm việc mới kết nối CCS...")
 
-        p_ccs = sync_playwright().start()
-        browser = p_ccs.chromium.launch(
-            channel="chrome", headless=chrome_hidden(),
-            args=chrome_args(["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"])
-        )
-        context = browser.new_context(
-            http_credentials={"username": ccs_user, "password": ccs_pass},
-            ignore_https_errors=True
-        )
-        page = context.new_page()
-
-        ccs_host = open_ccs(page, log_callback)     # ccs3 lỗi -> tự thử ccs2 -> ccs
-        page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user)
-        page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
-        page.get_by_role("button", name="Đăng nhập").click()
-        try:
-            # Menu "Tìm kiếm" chỉ xuất hiện sau khi đăng nhập thành công
-            page.get_by_role("link", name="Tìm kiếm", exact=True).wait_for(timeout=15000)
-        except Exception:
-            raise RuntimeError(f"Đăng nhập CCS ({host_label(ccs_host)}) thất bại (CCS không phản hồi, hoặc tài khoản / mật khẩu CCS chưa đúng).")
+        p_ccs, browser, context, page, ccs_host = _start_ccs_session(ccs_user, ccs_pass, log_callback)
         log_callback(f"[+] Đã kết nối và đăng nhập sẵn sàng hệ thống CCS ({host_label(ccs_host)}).")
 
         if scanner:

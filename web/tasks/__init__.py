@@ -143,6 +143,15 @@ def vala_config_field(key):
     return ConfigField(key, "Người nhận Vala", "text", "", VALA_RECIPIENTS_HELP, category="Gửi Vala")
 
 
+MYSQL_DEFAULT_HOST, MYSQL_DEFAULT_PORT, MYSQL_DEFAULT_USER = "10.3.45.15", 3306, "bkavca"
+
+
+def mysql_config(cfg, password) -> dict:
+    """Kết nối MySQL tổng đài từ cấu hình lượt (Quản trị → Cấu hình hệ thống); trước 11/11 dựng tay ở 4 task"""
+    return {"host": cfg.get("mysql_host") or MYSQL_DEFAULT_HOST, "port": int(cfg.get("mysql_port") or MYSQL_DEFAULT_PORT),
+            "user": cfg.get("mysql_user") or MYSQL_DEFAULT_USER, "password": password}
+
+
 def vala_recipients(ctx, config_key):
     """Người nhận thực tế: ô 'Gửi tới' của lượt > cấu hình 'Người nhận Vala' > '' (= chính người chạy)"""
     return str(ctx.params.get("vala_to") or ctx.cfg.get(config_key) or "").strip()

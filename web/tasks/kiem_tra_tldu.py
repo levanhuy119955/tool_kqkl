@@ -3,7 +3,7 @@
 from datetime import date
 from pathlib import Path
 
-from web.tasks import ConfigField, Param, RunResult, TaskSpec, vala_config_field, vala_params, vala_recipients
+from web.tasks import ConfigField, Param, RunResult, TaskSpec, mysql_config, vala_config_field, vala_params, vala_recipients
 
 
 def _run(ctx):
@@ -15,12 +15,7 @@ def _run(ctx):
     mysql_password = load_secret("mysql_pass")
     if not mysql_password:
         raise ValueError("Chưa cấu hình mật khẩu MySQL trong Quản trị → Cấu hình hệ thống.")
-    mysql_cfg = {
-        "host": ctx.cfg.get("mysql_host") or "10.3.45.15",
-        "port": int(ctx.cfg.get("mysql_port") or 3306),
-        "user": ctx.cfg.get("mysql_user") or "bkavca",
-        "password": mysql_password,
-    }
+    mysql_cfg = mysql_config(ctx.cfg, mysql_password)
     sql_from, sql_to = ctx.params["sql_from"], ctx.params["sql_to"]
     if str(sql_from).strip().lower() in ("", "auto") or str(sql_to).strip().lower() in ("", "auto"):
         # Lượt tự gọi / hẹn giờ: khung giờ mặc định theo loại ngày (thường / T7 / CN / lễ); tool tự kéo tới 23:59 nếu có trực tối

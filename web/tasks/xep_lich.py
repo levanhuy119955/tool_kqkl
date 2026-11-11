@@ -9,7 +9,7 @@ import datetime
 import json
 from pathlib import Path
 
-from web.tasks import ConfigField, Param, RunResult, TaskSpec
+from web.tasks import ConfigField, Param, RunResult, TaskSpec, mysql_config
 
 ACTIONS = ("read_history", "fetch_options", "push", "suggest", "hol_stats")
 
@@ -20,8 +20,7 @@ def _mysql_cfg(ctx):
     password = load_secret("mysql_pass")
     if not password:
         raise ValueError("Chưa có mật khẩu MySQL tổng đài – quản trị đặt ở Quản trị → Cấu hình hệ thống.")
-    return {"host": ctx.cfg.get("mysql_host") or "10.3.45.15", "port": int(ctx.cfg.get("mysql_port") or 3306),
-            "user": ctx.cfg.get("mysql_user") or "bkavca", "password": password}
+    return mysql_config(ctx.cfg, password)
 
 
 def _extra(ctx):
