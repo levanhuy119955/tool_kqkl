@@ -708,6 +708,14 @@ def _sync_rosters(ctx, steps, today, now=None) -> tuple:
                     for acc in d["unknown"]:
                         unknown.setdefault(acc, f"{day:%d/%m}")
                     if d["dir"] == "to_ccs":
+                        if (d["add"] or d["extra"]) and not _pushed_since_final(ctx.group_id, iso, rec):
+                            # T7 / CN / lễ: chưa 'Nhập lên CCS' sau lần chốt -> không tự ghi lên CCS (anh HuyLV 11/11)
+                            diffs = "; ".join(x for x in (
+                                f"CCS chưa có {', '.join(d['add'])}" if d["add"] else "",
+                                f"CCS có thêm {', '.join(d['extra'])}" if d["extra"] else "") if x)
+                            changes.append(f"⚠ {head}: {diffs} – ngày này chưa 'Nhập lên CCS' từ lần chốt gần nhất → "
+                                           "KHÔNG ghi lên CCS; nhập lịch lên CCS ở Xếp lịch.")
+                            continue
                         if d["add"]:
                             changes.append(f"{head}: Lịch đã chốt có {', '.join(d['add'])} mà CCS chưa có → "
                                            + ("đã thêm lên CCS" if real else "SẼ thêm lên CCS (chạy thử)"))
