@@ -424,6 +424,8 @@ def save_done(cells: dict, work: dict = None, boost_dates=()):
     """Lưu bản nháp đã chốt (ghi đè các ngày của bản nháp này, giữ ~13 tháng). work: phân việc T7 / CN từng người trong
     từng ca -> lưu ở khóa '_work' {shift_id: {acc: việc chính}} của từng ngày (task 2.1 đếm NV Nghe / NV Gọi)"""
     done = load_done()
+    strip = lambda rec: {k: v for k, v in (rec or {}).items() if k != "_at"}
+    before = {d: repr(strip(done.get(d))) for d, _ in cells}
     for (d_iso, sid), accs in cells.items():
         done.setdefault(d_iso, {})[sid] = list(accs)
     if work is not None:
@@ -440,11 +442,13 @@ def save_done(cells: dict, work: dict = None, boost_dates=()):
                 done[d_iso].pop("_work", None)
     now = datetime.datetime.now().strftime("%H:%M %d/%m/%Y")
     for d_iso in {d for d, _ in cells}:
-        done[d_iso]["_at"] = now                    # lúc chốt (hiện khi mở lại)
         if d_iso in boost_dates:
             done[d_iso]["_boost"] = True
         else:
             done[d_iso].pop("_boost", None)
+        # chốt lại y nguyên -> giữ lúc chốt cũ: không mất mốc 'đã Nhập lên CCS sau lần chốt' của Rà soát (anh HuyLV 11/11)
+        if not done[d_iso].get("_at") or repr(strip(done[d_iso])) != before[d_iso]:
+            done[d_iso]["_at"] = now                # lúc chốt (hiện khi mở lại)
     # Giữ ~13 tháng: lịch trực lễ cần so với đợt lễ cùng kỳ năm trước (vd Tết năm ngoái) khi cân đối
     cutoff = (datetime.date.today() - datetime.timedelta(days=400)).isoformat()
     update_config({DONE_KEY: {k: v for k, v in done.items() if k >= cutoff}})

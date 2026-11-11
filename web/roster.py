@@ -238,3 +238,46 @@ def load_history(group_id):
         return data if isinstance(data, dict) and isinstance(data.get("history"), dict) else None
     except (OSError, ValueError):
         return None
+
+
+# ---------- Trang xem lịch cho NV (/lich-truc, không cần đăng nhập – anh HuyLV 11/11) ----------
+PUBLISH_INDEX = "published.json"
+_PUB_LOCK = threading.Lock()
+
+
+def publish_dir(group_id) -> Path:
+    path = data_dir(group_id) / "published"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load_published(group_id) -> dict:
+    """{key: {kind: 'week' | 'le', label, sort / end (ngày ISO đầu / cuối), at, files: [tên ảnh]}}"""
+    try:
+        data = json.loads((publish_dir(group_id) / PUBLISH_INDEX).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def publish_images(group_id, key, kind, label, sort, end, images, render, keep_days=400):
+    """✔ Chốt -> vẽ ảnh lịch (images: [(tên file, html, rộng)]) vào thư mục published + ghi mục lục.
+    Chốt lại cùng tuần -> ghi đè ảnh cũ. Bỏ mục cũ hơn keep_days (~13 tháng, như roster_done)"""
+    folder = publish_dir(group_id)
+    files = []
+    for name, html, width in images:
+        tmp = folder / f"{name}.tmp.png"
+        render(html, str(tmp), width)
+        tmp.replace(folder / name)
+        files.append(name)
+    cutoff = (datetime.date.today() - datetime.timedelta(days=keep_days)).isoformat()
+    with _PUB_LOCK:
+        index = load_published(group_id)
+        index[key] = {"kind": kind, "label": label, "sort": sort, "end": end, "files": files,
+                      "at": datetime.datetime.now().strftime("%H:%M %d/%m/%Y")}
+        for old_key in [k for k, v in index.items() if str(v.get("sort", "")) < cutoff]:
+            for name in index.pop(old_key).get("files") or []:
+                (folder / name).unlink(missing_ok=True)
+        tmp = folder / f"{PUBLISH_INDEX}.tmp"
+        tmp.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(folder / PUBLISH_INDEX)

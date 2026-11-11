@@ -345,6 +345,12 @@
     const doneSec = el("section", "task-panel rs-section");
     doneSec.append(el("h2", "", "4. Chốt, xuất, nhập CCS"));
     doneSec.append(help("Thứ tự thường dùng: kiểm tra bản nháp → 🖼 Tải ảnh gửi NV (Thứ 7 – CN và ca Thứ 2 – 6 là 2 ảnh riêng) → ✔ Chốt lịch (lưu để cân đối các lần sau) → ⬆ Nhập lên CCS."));
+    const pubLink = el("a", "", `${location.origin}/lich-truc/${state.groupId}`);
+    pubLink.href = `/lich-truc/${encodeURIComponent(state.groupId)}`;
+    pubLink.target = "_blank";
+    const pubNote = help("🔗 Trang xem lịch cho NV (không cần đăng nhập, tự cập nhật ảnh mỗi lần ✔ Chốt): ");
+    pubNote.append(pubLink);
+    doneSec.append(pubNote);
     const actions = el("div", "rs-actions");
     const runStatus = el("div", "rs-run-status");
     actions.append(

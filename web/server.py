@@ -2861,13 +2861,65 @@ async def api_roster_finalize(request: Request, group_id: int):
             xl.save_done(draft["cells"], work, boost_dates=boost)
             sessions = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
             duty_lines = _duty_resync(user, group_id, cfg, draft, work)
+            published = _publish_week(group_id, cfg, draft, work, monday)
         db.audit(user["id"], "roster_finalize", str(group_id), f"Chốt lịch tuần {monday:%d/%m/%Y}")
         notice = f"Đã chốt lịch tuần {monday:%d/%m/%Y}."
+        if published:
+            notice += f" Ảnh lịch đang cập nhật ở trang xem lịch cho NV: /lich-truc/{group_id}"
         if duty_lines:
             notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
         return {"notice": notice, "sessions": sessions}
 
     return await asyncio.to_thread(_work)
+
+
+def _publish_later(group_id, key, kind, label, sort, end, images):
+    """Vẽ ảnh lịch đã chốt cho trang /lich-truc ở luồng riêng (Chrome mất vài giây – nút Chốt không phải chờ)"""
+    import threading
+    from web import roster
+
+    def _go():
+        try:
+            roster.publish_images(group_id, key, kind, label, sort, end, images, render=_roster_render_png)
+        except Exception:
+            logging.getLogger("ppc_web").exception("Không vẽ được ảnh lịch cho trang /lich-truc (%s)", key)
+
+    threading.Thread(target=_go, daemon=True, name=f"roster-publish-{key}").start()
+    return True
+
+
+def _publish_week(group_id, cfg, draft, work, monday) -> bool:
+    """(Trong roster.runtime) ✔ Chốt lịch tuần -> ảnh Thứ 7 – CN + ảnh ca Thứ 2 – 6 (như 2 nút Tải ảnh). Lỗi không hỏng việc chốt"""
+    import task_xep_lich as xl
+
+    try:
+        d = draft["dates"]
+        key = f"w{monday:%Y%m%d}"
+        images = [(f"{key}_t7cn.png", xl.build_image_html(cfg, draft, draft["cells"], work), 1040)]
+        html_wd = xl.build_weekday_image_html(cfg, draft, draft["cells"])
+        if html_wd:
+            images.append((f"{key}_t2t6.png", html_wd, 1040))
+        label = (f"T7 {d['sat']:%d/%m} – CN {d['sun']:%d/%m} · T2–T6 {d['wd'][0]:%d/%m}–{d['wd'][-1]:%d/%m/%Y}")
+        return _publish_later(group_id, key, "week", label, d["sat"].isoformat(), d["wd"][-1].isoformat(), images)
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không dựng được ảnh lịch tuần cho trang /lich-truc")
+        return False
+
+
+def _publish_holiday(group_id, cfg, plan, cells, work) -> bool:
+    """(Trong roster.runtime) ✔ Chốt lịch lễ -> ảnh lịch lễ cho trang /lich-truc"""
+    import task_xep_lich as xl
+
+    try:
+        html, width = xl.build_holiday_image_html(cfg, plan, cells, work)
+        d0 = plan["days"][0]["date"]
+        key = f"le{d0.replace('-', '')}"
+        return _publish_later(group_id, key, "le", f"Lịch trực lễ {plan.get('title', '')}".strip(), d0,
+                              max(x["date"] for x in plan["days"]),
+                              [(f"{key}.png", html, width)])
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không dựng được ảnh lịch lễ cho trang /lich-truc")
+        return False
 
 
 def _duty_resync(user, group_id, roster_cfg, draft, work) -> list:
@@ -3318,6 +3370,8 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
                 xl.save_done(cells, work)
                 n = sum(len(v) for (d, s), v in cells.items() if s != xl.HOL_RESERVE_ID)
                 notice = f"Đã chốt lịch trực lễ {plan.get('title', '')} ({n} lượt, kèm phân việc)."
+                if _publish_holiday(group_id, cfg, plan, cells, work):
+                    notice += f" Ảnh lịch lễ đang cập nhật ở trang xem lịch cho NV: /lich-truc/{group_id}"
                 duty_lines = _duty_resync_holiday(user, group_id, cfg, plan, cells, work)
                 if duty_lines:
                     notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
@@ -4433,6 +4487,93 @@ async def websocket_updates(websocket: WebSocket):
         pass
     finally:
         run_manager.unsubscribe_user(user["id"], subscriber_queue)
+
+
+# ---------- Trang xem lịch trực cho NV: CÔNG KHAI, không đăng nhập (anh HuyLV 11/11 – tin ảnh lịch trôi mất trong box Vala) ----------
+def _published_groups() -> list:
+    with db.connect() as conn:
+        groups = [dict(r) for r in conn.execute("SELECT id, name FROM groups ORDER BY id").fetchall()]
+    from web import roster
+
+    return [g for g in groups if (settings.DATA_ROOT / "groups" / str(g["id"]) / roster.TASK_ID / "published"
+                                  / roster.PUBLISH_INDEX).is_file()]
+
+
+@app.get("/lich-truc", response_class=HTMLResponse)
+def public_roster_home():
+    groups = _published_groups()
+    if len(groups) == 1:
+        return RedirectResponse(f"/lich-truc/{groups[0]['id']}", status_code=303)
+    import html as h
+
+    items = "".join(f'<li><a href="/lich-truc/{g["id"]}">{h.escape(g["name"])}</a></li>' for g in groups)
+    return HTMLResponse(_public_roster_page("Lịch trực", f"<ul class='weeks'>{items or '<li>Chưa có lịch nào.</li>'}</ul>"))
+
+
+@app.get("/lich-truc/{group_id}", response_class=HTMLResponse)
+def public_roster_page(group_id: int, k: str = ""):
+    """Mặc định: các lịch đang áp dụng / sắp tới (tuần này + tuần sau, lễ). ?k=<mã> xem 1 lịch cũ. Dưới cùng: danh sách lưu trữ"""
+    import html as h
+
+    from web import roster
+
+    index = roster.load_published(group_id)
+    if not index:
+        raise HTTPException(status_code=404, detail="Chưa có lịch trực nào được chốt.")
+    entries = sorted(index.items(), key=lambda kv: (kv[1].get("sort", ""), kv[0]), reverse=True)
+    today = datetime.now().date().isoformat()
+    if k in index:
+        shown = [(k, index[k])]
+    else:
+        shown = sorted([e for e in entries if e[1].get("end", "") >= today], key=lambda kv: kv[1].get("sort", ""))[:3] \
+            or entries[:1]
+
+    def status(v):
+        if v.get("sort", "") <= today <= v.get("end", ""):
+            return " <span class='tag now'>đang áp dụng</span>"
+        return " <span class='tag next'>sắp tới</span>" if v.get("sort", "") > today else ""
+
+    body = []
+    for key, v in shown:
+        imgs = "".join(f'<a href="/lich-truc/{group_id}/anh/{h.escape(f)}" target="_blank" rel="noopener">'
+                       f'<img src="/lich-truc/{group_id}/anh/{h.escape(f)}?v={h.escape(v.get("at", ""))}" '
+                       f'alt="{h.escape(v.get("label", ""))}" loading="lazy"></a>' for f in v.get("files") or [])
+        body.append(f"<section><h2>{h.escape(v.get('label', key))}{status(v)}</h2>"
+                    f"<p class='at'>Chốt lúc {h.escape(v.get('at', ''))} · bấm ảnh để xem to / tải về</p>{imgs}</section>")
+    links = "".join(f'<li><a href="/lich-truc/{group_id}?k={h.escape(key)}">{h.escape(v.get("label", key))}</a>'
+                    f'{status(v)}</li>' for key, v in entries)
+    nav = f'<p><a href="/lich-truc/{group_id}">« Lịch đang áp dụng</a></p>' if k in index else ""
+    content = nav + "".join(body) + f"<h2>Tất cả lịch đã chốt</h2><ul class='weeks'>{links}</ul>"
+    return HTMLResponse(_public_roster_page("Lịch trực Phòng 1", content))
+
+
+@app.get("/lich-truc/{group_id}/anh/{name}")
+def public_roster_image(group_id: int, name: str):
+    from web import roster
+
+    index = roster.load_published(group_id)
+    if not any(name in (v.get("files") or []) for v in index.values()):     # chỉ ảnh có trong mục lục (không đọc file khác)
+        raise HTTPException(status_code=404, detail="Không có ảnh này.")
+    return FileResponse(roster.publish_dir(group_id) / name, media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
+def _public_roster_page(title, content) -> str:
+    return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
+<style>
+:root {{ --bg:#f6f7f9; --fg:#1d2330; --muted:#667085; --card:#fff; --line:#e3e6eb; --link:#1a5fd0; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg:#14171c; --fg:#e7eaf0; --muted:#98a2b3; --card:#1d2128; --line:#2c323c; --link:#7fb0ff; }} }}
+body {{ margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }}
+main {{ max-width:1100px; margin:0 auto; padding:16px; }}
+h1 {{ font-size:22px; margin:4px 0 12px; }} h2 {{ font-size:17px; margin:20px 0 4px; }}
+section {{ background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:16px; }}
+img {{ display:block; max-width:100%; height:auto; margin:10px 0; border:1px solid var(--line); border-radius:6px; background:#fff; }}
+a {{ color:var(--link); }} .at {{ color:var(--muted); margin:0; font-size:13px; }}
+.tag {{ font-size:12px; padding:1px 8px; border-radius:10px; vertical-align:middle; }}
+.now {{ background:#dcfce7; color:#166534; }} .next {{ background:#dbeafe; color:#1e40af; }}
+.weeks li {{ margin:4px 0; }}
+</style></head><body><main><h1>{title}</h1>{content}</main></body></html>"""
 
 
 @app.get("/login", response_class=HTMLResponse)
