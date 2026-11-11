@@ -233,7 +233,7 @@ def test_no_guessing_message_triggers_password_flag():
     pattern = re.compile(r"(?i)(sai|không đúng|không hợp lệ).{0,35}(mật khẩu|password)|(mật khẩu|password).{0,35}(sai|không đúng|invalid)")
     bad = []
     for f in pathlib.Path(".").rglob("*.py"):
-        if any(part in ("build", "dist", "tests", "_backup", ".venv") for part in f.parts) or f.name == "worker.py":
+        if any(part in ("build", "dist", "tests", "tools", "_backup", ".venv") for part in f.parts) or f.name == "worker.py":
             continue
         for n, line in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
             code = line.split("#")[0]

@@ -124,6 +124,21 @@ def pick_runs(queued, active, catalog, available) -> list:
     return picked
 
 
+def _roster_patch_days(done: dict, patch: dict) -> tuple:
+    """Ngày nào được ghi bản đồng bộ của lượt Rà soát vào Lịch đã chốt: chỉ khi ngày đó KHÔNG bị ✔ Chốt lại trong lúc lượt
+    chạy ('_at' – lúc chốt – vẫn như bản lượt đã đọc). -> ({ngày: bản ghi}, [ngày bỏ qua]) (C3 – báo cáo kiến trúc 11/11)"""
+    apply, stale = {}, []
+    for day, rec in patch.items():
+        if not isinstance(rec, dict):
+            continue
+        cur = done.get(day)
+        if isinstance(cur, dict) and cur.get("_at") != rec.get("_at"):
+            stale.append(day)
+        else:
+            apply[day] = rec
+    return apply, stale
+
+
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -215,10 +230,10 @@ class RunManager:
         self._run_configs.clear()
         self._run_credentials.clear()
 
-    def create_run(self, user, task, group_id, params, extra_secrets=None, schedule_id=None, share_user_ids=None,
-                   parent_run_id=None):
-        self.start()
-        effective = config_store.get_effective_config(user["id"], group_id, task.id)
+    def _build_run_config(self, user_id, task, group_id, extra_secrets=None) -> dict:
+        """Cấu hình + bí mật đầy đủ của 1 lượt (gộp khóa dùng chung từ task khác). Dùng cho cả create_run lẫn lượt còn
+        xếp hàng sau khi khởi động lại server -> 2 đường không còn lệch nhau (C4 – báo cáo kiến trúc 11/11)"""
+        effective = config_store.get_effective_config(user_id, group_id, task.id)
         if extra_secrets:
             effective["secrets"].update(extra_secrets)      # chỉ trong bộ nhớ của lượt, không ghi CSDL
         if task.id in ("ra_soat_log_nkxl", "ra_soat_log_nkxl_71") and group_id is not None:
@@ -227,7 +242,7 @@ class RunManager:
             effective["config"]["cau_hinh_cham_active_id"] = group_config.get("cau_hinh_cham_active_id", "")
         if task.id in ("bao_cao_ngay", "thong_ke_thu7", "bao_cao_kpi", "xep_lich"):
             # Như desktop: các báo cáo tỷ lệ đáp ứng dùng chung Danh bạ SML, ngưỡng tỷ lệ đạt, giờ SQL... của cài đặt 2.2
-            tldu_config = config_store.get_effective_config(user["id"], group_id, "kiem_tra_tldu")["config"]
+            tldu_config = config_store.get_effective_config(user_id, group_id, "kiem_tra_tldu")["config"]
             for key, value in tldu_config.items():
                 if key.startswith("tldu_") and key not in effective["config"]:
                     effective["config"][key] = value
@@ -236,13 +251,13 @@ class RunManager:
                 effective["config"]["tldu_staff"] = tldu_config["tldu_staff"]
         if task.id in ("cau_hinh_truc", "thong_ke_thu7"):
             # Lịch đã chốt (roster_done + roster_cfg) của Xếp lịch: Tự động cấu hình trực / NV Nghe – Gọi của Số liệu Thứ 7
-            roster_config = config_store.get_effective_config(user["id"], group_id, "xep_lich")["config"]
+            roster_config = config_store.get_effective_config(user_id, group_id, "xep_lich")["config"]
             for key, value in roster_config.items():
                 if key.startswith("roster_") and key not in effective["config"]:
                     effective["config"][key] = value
         if task.id == "cham_thu_task7" or (task.id == "ra_soat_log_nkxl_71" and not effective["config"].get("ai_model")):
             # Chấm thử (và 7.1 chưa chọn mô hình riêng) dùng đúng mô hình AI mà task 7 của nhóm đang dùng
-            task7_config = config_store.get_effective_config(user["id"], group_id, "ra_soat_log_nkxl")["config"]
+            task7_config = config_store.get_effective_config(user_id, group_id, "ra_soat_log_nkxl")["config"]
             if task7_config.get("ai_model"):
                 effective["config"]["ai_model"] = task7_config["ai_model"]
         if task.id in CERT_TASK_IDS:
@@ -250,10 +265,16 @@ class RunManager:
             for other_id in CERT_TASK_IDS:
                 if other_id == task.id:
                     continue
-                other_secrets = config_store.get_effective_config(user["id"], group_id, other_id)["secrets"]
+                other_secrets = config_store.get_effective_config(user_id, group_id, other_id)["secrets"]
                 for key in CERT_SHARED_SECRETS:
                     if not effective["secrets"].get(key) and other_secrets.get(key):
                         effective["secrets"][key] = other_secrets[key]
+        return effective
+
+    def create_run(self, user, task, group_id, params, extra_secrets=None, schedule_id=None, share_user_ids=None,
+                   parent_run_id=None):
+        self.start()
+        effective = self._build_run_config(user["id"], task, group_id, extra_secrets)
         user_pwd = ""
         if "ccs" in task.services or "vala" in task.services:
             with db.connect() as conn:
@@ -300,9 +321,10 @@ class RunManager:
                 ),
             )
             run_id = cursor.lastrowid
-        self._run_configs[run_id] = (effective["config"], effective["secrets"])
-        if user_pwd:
-            self._run_credentials[run_id] = user_pwd
+            # gán TRƯỚC khi khối with commit: vòng lặp 0,25 s chỉ thấy lượt sau commit -> luôn có cấu hình đầy đủ
+            self._run_configs[run_id] = (effective["config"], effective["secrets"])
+            if user_pwd:
+                self._run_credentials[run_id] = user_pwd
         with self._access_cache_lock:
             self._run_owners[run_id] = user["id"]
         run_directory = self._run_dir(run_id)
@@ -899,9 +921,14 @@ class RunManager:
         try:
             with roster._LOCK:
                 done = dict(config_store._entry("group", str(group_id), roster.TASK_ID)["data"].get("roster_done") or {})
-                done.update({day: rec for day, rec in patch.items() if isinstance(rec, dict)})
-                config_store.save_config("group", str(group_id), roster.TASK_ID, None, values={"roster_done": done},
-                                         note_prefix=f"đồng bộ từ CCS – lượt #{run_id}")
+                apply, stale = _roster_patch_days(done, patch)
+                for day in stale:
+                    self._append_log(run_id, "warning", f"Lịch đã chốt ngày {day} vừa được ✔ Chốt lại trong lúc lượt "
+                                     "chạy – KHÔNG ghi bản đồng bộ cũ đè lên (lượt Rà soát sau sẽ so lại).")
+                if apply:
+                    done.update(apply)
+                    config_store.save_config("group", str(group_id), roster.TASK_ID, None, values={"roster_done": done},
+                                             note_prefix=f"đồng bộ từ CCS – lượt #{run_id}")
         except Exception:
             logger.exception("Could not persist synced roster for run %s.", run_id)
             self._append_log(run_id, "warning", "Không lưu được Lịch đã chốt (đồng bộ từ CCS) vào Xếp lịch.")
@@ -1086,10 +1113,14 @@ class RunManager:
             command_queue = self._context.Queue()
             run_config = self._run_configs.get(run_id)
             if run_config is None:
-                effective = config_store.get_effective_config(row["user_id"], row["group_id"], row["task_id"])
+                # lượt còn xếp hàng từ trước khi khởi động lại server: dựng cấu hình ĐÚNG như create_run (C4)
+                task = task_catalog()[row["task_id"]]
+                effective = self._build_run_config(row["user_id"], task, row["group_id"])
                 run_config = (effective["config"], effective["secrets"])
                 self._run_configs[run_id] = run_config
-                task = task_catalog()[row["task_id"]]
+                if any(param.type == "password" for param in task.params):
+                    self._append_log(run_id, "warning", "Server đã khởi động lại khi lượt đang chờ: mật khẩu nhập tay "
+                                     "của lượt (chỉ giữ trong bộ nhớ) không còn – nếu lượt báo thiếu mật khẩu thì chạy lại.")
                 if "ccs" in task.services or "vala" in task.services:
                     with db.connect() as conn:
                         credential = conn.execute(

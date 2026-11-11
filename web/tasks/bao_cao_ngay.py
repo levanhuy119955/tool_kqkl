@@ -104,21 +104,23 @@ def _run(ctx):
                        "Lỗi bàn giao Work 59", "Lỗi CCS")
     if weekend_w59 and not any(str(item).startswith(handover_errors) for item in problems or []):
         try:
-            from web.tasks.cau_hinh_truc import load_state, save_state
+            from web.tasks.cau_hinh_truc import state_tx
 
-            state = load_state(ctx.group_id)
-            w = state.get("w59_opened") or {}
-            today_iso = date.today().isoformat()
-            w["days"] = {a: d for a, d in (w.get("days") or {}).items() if d == today_iso}
-            w["accs"] = [a for a in w.get("accs") or [] if a in w["days"]]
-            if w["accs"]:
-                state["w59_opened"] = w        # giữ người tool mở HÔM NAY cho lượt Báo cáo hôm sau
-            else:
-                state.pop("w59_opened", None)
-            save_state(ctx.group_id, state)
+            # chỉ xóa acc VỪA bàn giao; acc bị bỏ qua (chờ trả % ngày thường, đang nhận theo lịch) giữ lại cho lượt sau
+            # (trước 11/11 xóa mọi acc không mở hôm nay – kể cả acc chưa bàn giao)
+            handed = {a.lower() for a in weekend_w59}
+            with state_tx(ctx.group_id) as state:
+                w = state.get("w59_opened") or {}
+                w["accs"] = [a for a in w.get("accs") or [] if a.lower() not in handed]
+                w["days"] = {a: d for a, d in (w.get("days") or {}).items() if a.lower() not in handed}
+                if w["accs"]:
+                    state["w59_opened"] = w
+                else:
+                    state.pop("w59_opened", None)
             ctx.log("[Bàn giao 59] Đã xử lý xong acc mở Work 59 cuối tuần / ca tối – xóa khỏi danh sách ghi nhớ.")
-        except Exception:
-            pass
+        except Exception as exc:
+            ctx.log(f"[!] Chưa xóa được danh sách ghi nhớ Work 59 ({str(exc).splitlines()[0][:150]}) – lượt Báo cáo "
+                    "sau sẽ ngắt + chia lại cho các acc này (vô hại, đã 0%).")
     first = next((line for line in str(report or "").splitlines() if line.strip()), "Đã lập báo cáo.")
     rate_line = next((line for line in str(report or "").splitlines() if "Tỷ lệ đáp ứng" in line), "")
     followups, note = tldu_followup(report_date, rate_line, f"ngày {report_date:%d/%m}")

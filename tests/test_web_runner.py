@@ -163,9 +163,10 @@ class WebRunnerIntegrationTests(unittest.TestCase):
         # Work 59 không có cấu hình riêng: mục dùng chung (Work 59, Nhân sự) nhúng ngay trong tab Cấu hình (từ 26/10)
         self.assertIn("Task này không có cấu hình riêng", work59_config_page.text)
         self.assertIn("data-common-config", work59_config_page.text)
-        common_page = self.admin.get("/common-config")
-        self.assertEqual(common_page.status_code, 200)
-        self.assertIn("data-common-config", common_page.text)
+        # trang ⚙ Cấu hình chung đã bỏ (26/10): link cũ chuyển sang tab Cấu hình của task dùng mục đó
+        common_page = self.admin.get("/common-config?tab=pbx", follow_redirects=False)
+        self.assertEqual(common_page.status_code, 303)
+        self.assertIn("/tasks/cau_hinh_truc?tab=config", common_page.headers["location"])
         task7_config_page = self.admin.get("/tasks/ra_soat_log_nkxl?tab=config")
         self.assertEqual(task7_config_page.status_code, 200)
         self.assertIn("data-task7-editor", task7_config_page.text)      # trình sửa cấu hình chấm giống desktop
@@ -177,7 +178,7 @@ class WebRunnerIntegrationTests(unittest.TestCase):
             self.assertEqual(self.admin.get(f"/tasks/{task_id}").status_code, 200, task_id)
         self.assertIn("<textarea", self.admin.get("/tasks/gia_han_cert").text)
         self.assertEqual(self.one.get("/tasks/thong_ke_loi?tab=history").status_code, 200)
-        self.assertEqual(self.admin.get("/tasks/demo").status_code, 200)
+        self.assertEqual(self.admin.get("/tasks/demo").status_code, 403)       # 11/11: demo ẩn khỏi web, cả quản trị
         admin_runs_page = self.admin.get("/admin?section=runs")
         self.assertEqual(admin_runs_page.status_code, 200)
         self.assertIn("data-download-log", admin_runs_page.text)

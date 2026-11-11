@@ -17,10 +17,17 @@ Chạy thật / chạy thử theo TỪNG PHẦN (hàng đợi, giờ tổng đà
 tick -> mọi phần chỉ ghi log. Bấm ✔ Chốt lịch ở Xếp lịch -> resync_sessions() tính lại ngay các mốc Thứ 7 / CN.
 """
 
+import contextlib
 import dataclasses
 import datetime
 import json
+import logging
+import os
 import re
+import shutil
+import threading
+import time
+import uuid
 from pathlib import Path
 
 from web.tasks import ConfigField, Param, RunResult, ScheduleSpec, TaskSpec, vala_config_field
@@ -119,13 +126,14 @@ def _backup_tet(ctx, s, p, real):
     """Trước khi tool sửa hàng đợi Tết lần đầu: lưu danh sách đang có để sáng hôm sau trả lại đúng như cũ"""
     if not real or not p.get("tet_queues"):
         return
-    state = load_state(ctx.group_id)
-    saved = state.setdefault("tet_backup", {}).setdefault(s.base, {})
-    for q in p["tet_queues"]:
-        if q not in saved:
-            saved[q] = s.read_queue(q)
-            ctx.log(f"[{s.name}] Hàng đợi Tết {q}: lưu danh sách hiện tại ({len(saved[q])} người) để sáng mai trả lại.")
-    save_state(ctx.group_id, state)
+    have = (load_state(ctx.group_id).get("tet_backup") or {}).get(s.base) or {}
+    read = {q: s.read_queue(q) for q in p["tet_queues"] if q not in have}     # đọc tổng đài NGOÀI khóa state
+    with state_tx(ctx.group_id) as state:
+        saved = state.setdefault("tet_backup", {}).setdefault(s.base, {})
+        for q, smls in read.items():
+            if q not in saved:
+                saved[q] = smls
+                ctx.log(f"[{s.name}] Hàng đợi Tết {q}: lưu danh sách hiện tại ({len(smls)} người) để sáng mai trả lại.")
 
 
 def _when(sess) -> str:
@@ -147,34 +155,111 @@ def state_dir(group_id) -> Path:
     return settings.DATA_ROOT / "groups" / str(int(group_id)) / TASK_ID
 
 
+STATE_BAK = STATE_FILE + ".bak"
+STATE_LOCK = "state.lock"
+STATE_LOCK_TIMEOUT = 60.0
+_state_guard = threading.RLock()            # server có nhiều luồng; khóa file chỉ phân biệt TIẾN TRÌNH
+_state_held = threading.local()             # số tầng state_tx lồng nhau của luồng này -> khóa file chỉ lấy 1 lần
+
+
 def load_state(group_id) -> dict:
-    try:
-        return json.loads((state_dir(group_id) / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    """Đọc state.json. File hỏng -> đọc bản .bak (bản tốt trước lần ghi cuối) và báo log, KHÔNG trả {} im lặng
+    (trả {} rồi ghi lại = xóa sạch sổ trả tổng đài / Work 59 – báo cáo kiến trúc 11/11, C1)"""
+    folder = state_dir(group_id)
+    for name in (STATE_FILE, STATE_BAK):
+        try:
+            return json.loads((folder / name).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            logging.getLogger("ppc_web").error("state.json nhóm %s: không đọc được %s (%s) – thử bản dự phòng",
+                                               group_id, name, exc)
+    return {}
 
 
-def save_state(group_id, state):
+@contextlib.contextmanager
+def _state_lock(group_id):
+    """Khóa liên tiến trình quanh 1 lần đọc-sửa-ghi state.json (lượt trực, Báo cáo đầu ngày, server khi ✔ Chốt lịch).
+    Lồng nhau trong cùng luồng được (chỉ khóa 1 lần)."""
+    import msvcrt
+
+    with _state_guard:
+        depth = getattr(_state_held, "depth", 0)
+        if depth:
+            _state_held.depth = depth + 1
+            try:
+                yield
+            finally:
+                _state_held.depth = depth
+            return
+        folder = state_dir(group_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / STATE_LOCK, "a+b") as fh:
+            deadline = time.monotonic() + STATE_LOCK_TIMEOUT
+            while True:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"state.json nhóm {group_id} đang bị tiến trình khác giữ quá "
+                                           f"{STATE_LOCK_TIMEOUT:.0f} giây – thử lại sau.")
+                    time.sleep(0.1)
+            _state_held.depth = 1
+            try:
+                yield
+            finally:
+                _state_held.depth = 0
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _write_state(group_id, state):
     folder = state_dir(group_id)
     folder.mkdir(parents=True, exist_ok=True)
     text = json.dumps(state, ensure_ascii=False, indent=1)
-    tmp = folder / (STATE_FILE + ".tmp")
+    tmp = folder / f"{STATE_FILE}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"    # tên riêng: tiến trình khác không giẫm
     tmp.write_text(text, encoding="utf-8")
-    # Windows: file đích đang được tiến trình khác mở (lượt khác đang đọc, phần mềm diệt virus quét) -> replace báo
-    # "Access is denied" -> thử lại vài lần, cuối cùng ghi thẳng vào file
-    import time
-
-    for attempt in range(8):
-        try:
-            tmp.replace(folder / STATE_FILE)
-            return
-        except PermissionError:
-            time.sleep(0.25 * (attempt + 1))
-    (folder / STATE_FILE).write_text(text, encoding="utf-8")
+    target = folder / STATE_FILE
     try:
-        tmp.unlink()
-    except OSError:
-        pass
+        # Windows: file đích đang bị mở (lượt khác đang đọc, diệt virus quét) -> replace báo Access denied -> thử lại
+        for attempt in range(8):
+            try:
+                if target.exists():
+                    shutil.copyfile(target, folder / STATE_BAK)     # bản tốt gần nhất cho load_state khi file chính hỏng
+                os.replace(tmp, target)
+                return
+            except PermissionError:
+                time.sleep(0.25 * (attempt + 1))
+        raise PermissionError(f"Không ghi được {target} (file đang bị khóa) – lần ghi này bị bỏ, file cũ còn nguyên.")
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def save_state(group_id, state):
+    """Ghi đè cả state (có khóa). Đọc-sửa-ghi thì dùng state_tx để không đè phần tiến trình khác vừa ghi."""
+    with _state_lock(group_id):
+        _write_state(group_id, state)
+
+
+@contextlib.contextmanager
+def state_tx(group_id):
+    """with state_tx(gid) as state: ...sửa state... -> đọc + ghi trong 1 khóa. Lỗi giữa chừng -> không ghi gì.
+    Không gọi tổng đài / CCS bên trong (giữ khóa lâu làm lượt khác chờ)."""
+    outer = getattr(_state_held, "tx", None)
+    if outer is not None and outer[0] == group_id:
+        yield outer[1]                      # lồng trong 1 state_tx khác -> dùng chung bản đang sửa, khối ngoài ghi 1 lần
+        return
+    with _state_lock(group_id):
+        state = load_state(group_id)
+        _state_held.tx = (group_id, state)
+        try:
+            yield state
+        finally:
+            _state_held.tx = None
+        save_state(group_id, state)         # qua save_state (khóa lồng được) -> test thay load/save_state vẫn đúng
 
 
 def planner(group_id, today: datetime.date) -> list:
@@ -454,19 +539,18 @@ _APPLY_FAILED = []
 def _journal(group_id, base, kind, key, added, removed):
     """Sổ ghi tool đã đổi gì (chỉ lần lưu thật) trên từng server: hàng đợi -> SML tool thêm / gỡ (thêm rồi gỡ = triệt
     tiêu), giờ tổng đài -> mã dòng (theo cấu hình bình thường). Sáng hôm sau ô 5a Tắt chỉ trả đúng phần này"""
-    state = load_state(group_id)
-    srv = state.setdefault("tool_changes", {}).setdefault(base.rstrip("/"), {})
-    if kind == "rows":
-        srv["rows"] = list(dict.fromkeys(srv.get("rows", []) + [str(r) for r in added]))
-    else:
-        q = srv.setdefault("queues", {}).setdefault(str(key), {"added": [], "removed": []})
-        for mine, other, xs in ((q["added"], q["removed"], added), (q["removed"], q["added"], removed)):
-            for x in map(str, xs):
-                if x in other:
-                    other.remove(x)
-                elif x not in mine:
-                    mine.append(x)
-    save_state(group_id, state)
+    with state_tx(group_id) as state:
+        srv = state.setdefault("tool_changes", {}).setdefault(base.rstrip("/"), {})
+        if kind == "rows":
+            srv["rows"] = list(dict.fromkeys(srv.get("rows", []) + [str(r) for r in added]))
+        else:
+            q = srv.setdefault("queues", {}).setdefault(str(key), {"added": [], "removed": []})
+            for mine, other, xs in ((q["added"], q["removed"], added), (q["removed"], q["added"], removed)):
+                for x in map(str, xs):
+                    if x in other:
+                        other.remove(x)
+                    elif x not in mine:
+                        mine.append(x)
 
 
 def _undo_tool(current, change, normal) -> list:
@@ -538,11 +622,10 @@ def _remember(ctx, s, p, day, label):
     except Exception as exc:
         ctx.log(f"[Rà soát] [!] Không đọc lại được {s.name} để làm mốc so sánh: {str(exc).splitlines()[0][:150]}")
         return
-    state = load_state(ctx.group_id)
-    watch = state.get("watch") if (state.get("watch") or {}).get("day") == day.isoformat() else {"day": day.isoformat()}
-    watch.setdefault("servers", {})[s.base] = {**seen, "at": datetime.datetime.now().strftime("%H:%M"), "by": label}
-    state["watch"] = watch
-    save_state(ctx.group_id, state)
+    with state_tx(ctx.group_id) as state:
+        watch = state.get("watch") if (state.get("watch") or {}).get("day") == day.isoformat() else {"day": day.isoformat()}
+        watch.setdefault("servers", {})[s.base] = {**seen, "at": datetime.datetime.now().strftime("%H:%M"), "by": label}
+        state["watch"] = watch
 
 
 def pbx_fmt(smls, names) -> str:
@@ -1104,28 +1187,28 @@ def _check(ctx, p, day) -> tuple:
                     ctx.log(f"   • 🆕 Bỏ mốc: {old_outlook[key]}")
                     plan_new.append(f"Bỏ mốc: {old_outlook[key]}")
         # ---- lưu trạng thái
-        state = load_state(ctx.group_id)
-        state["normal_drift"] = {k: v for k, v in drift.items() if k in alerts}
-        state["alerts"] = prev
-        if today and not dry_run:
-            state["outlook"] = {"_day": day.isoformat(), **outlook}
-        watch = state.get("watch") if (state.get("watch") or {}).get("day") == day.isoformat() else {"day": day.isoformat()}
-        for base, seen in reads.items() if not remembered else []:      # đã tự sửa -> giữ mốc đọc sau khi sửa
-            watch.setdefault("servers", {})[base] = {**seen, "at": now, "by": "rà soát"}
-        state["watch"] = watch
-        if found:
-            state["watch_changes"] = ((state.get("watch_changes") or []) + [{**f, "day": day.isoformat()} for f in found])[-100:]
         # nội dung từng lượt cho tab 📅 Hôm nay (thay vì chỉ đếm "lệch mới 2, 2 lỗi")
         detail = ([f"Lịch trực: {x}" for x in synced] + [f"[{f['server']}] sửa tay: {f['text']}" for f in found]
                   + new_alerts + [f"Đã tự sửa: {x}" for x in fixed] + [f"Hết lệch: {x}" for x in gone]
                   + [f"Kế hoạch: {x}" for x in plan_new])
         head = _check_head(synced, found, new_alerts, fixed, gone, plan_new, errors)
-        if getattr(ctx, "run_id", None):
-            notes = {k: v for k, v in (state.get("check_detail") or {}).items() if v.get("day") == day.isoformat()}
-            notes[str(ctx.run_id)] = {"day": day.isoformat(), "head": head, "lines": detail[:30],
-                                      "still": len(still), "dry": dry_run}
-            state["check_detail"] = notes
-        save_state(ctx.group_id, state)
+        with state_tx(ctx.group_id) as state:
+            state["normal_drift"] = {k: v for k, v in drift.items() if k in alerts}
+            state["alerts"] = prev
+            if today and not dry_run:
+                state["outlook"] = {"_day": day.isoformat(), **outlook}
+            watch = state.get("watch") if (state.get("watch") or {}).get("day") == day.isoformat() else {"day": day.isoformat()}
+            for base, seen in reads.items() if not remembered else []:      # đã tự sửa -> giữ mốc đọc sau khi sửa
+                watch.setdefault("servers", {})[base] = {**seen, "at": now, "by": "rà soát"}
+            state["watch"] = watch
+            if found:
+                state["watch_changes"] = ((state.get("watch_changes") or [])
+                                          + [{**f, "day": day.isoformat()} for f in found])[-100:]
+            if getattr(ctx, "run_id", None):
+                notes = {k: v for k, v in (state.get("check_detail") or {}).items() if v.get("day") == day.isoformat()}
+                notes[str(ctx.run_id)] = {"day": day.isoformat(), "head": head, "lines": detail[:30],
+                                          "still": len(still), "dry": dry_run}
+                state["check_detail"] = notes
         parts = [f"Rà soát {now}:"]
         parts.append(f"lịch đổi {len(synced)}" if synced else "lịch không đổi")
         parts.append(f"tổng đài bị sửa tay {len(found)}" if found else "tổng đài không ai sửa")
@@ -1471,11 +1554,10 @@ def _send_vala(ctx, message, with_runner=False, echo=True):
 
 
 def _mark_pending(group_id, what, day):
-    state = load_state(group_id)
-    pending = state.get("pending_restore") or {"since": day.isoformat(), "what": []}
-    pending["what"] = list(dict.fromkeys(pending.get("what", []) + [what]))[-20:]
-    state["pending_restore"] = pending
-    save_state(group_id, state)
+    with state_tx(group_id) as state:
+        pending = state.get("pending_restore") or {"since": day.isoformat(), "what": []}
+        pending["what"] = list(dict.fromkeys(pending.get("what", []) + [what]))[-20:]
+        state["pending_restore"] = pending
 
 
 # ------------------------------------------------------------------ các thao tác
@@ -1590,11 +1672,10 @@ def _restore(ctx, p, steps, reason="", check_ccs=False, only_tool=False) -> str:
         _remember(ctx, s, p, datetime.date.today(), "trả về bình thường" + (" – chạy thử, chưa đổi" if dry else ""))
     _for_each_server(ctx, p, real, real, work, record=False)
     if not dry:
-        state = load_state(ctx.group_id)
-        state.pop("pending_restore", None)
-        state.pop("tet_backup", None)
-        state.pop("tool_changes", None)
-        save_state(ctx.group_id, state)
+        with state_tx(ctx.group_id) as state:
+            state.pop("pending_restore", None)
+            state.pop("tet_backup", None)
+            state.pop("tool_changes", None)
         if keep_rows or keep_smls or skip_tg:
             _mark_pending(ctx.group_id, "ca kéo dài đang trực lúc bấm tay trả về bình thường", datetime.date.today())
             for base in p["servers"]:       # phần giữ lại vẫn là của tool -> ghi sổ để sáng mai trả nốt
@@ -1881,17 +1962,19 @@ def _open_w59(ctx, page, accs, real, step_label) -> list:
     from task_chuyen_viec_59 import enable_receiving
 
     frame = page.frame_locator('iframe[name="pnlcontent"]')
+    if rec:
+        # ghi sổ TRƯỚC khi mở (C2 – báo cáo 11/11): Dừng / lỗi giữa chừng thì hôm sau Báo cáo đầu ngày vẫn ngắt + chia hồ sơ.
+        # Acc mở không được cũng nằm trong sổ: hôm sau ngắt về 0% (vốn đã 0%) – vô hại
+        today = datetime.date.today().isoformat()
+        with state_tx(ctx.group_id) as state:
+            prev = (state.get("w59_opened") or {}).get("accs") or []
+            days = dict((state.get("w59_opened") or {}).get("days") or {})
+            days.update({a: today for a in rec})
+            state["w59_opened"] = {"accs": list(dict.fromkeys(prev + rec)), "at": today,
+                                   "days": days}   # days: Báo cáo đầu ngày không ngắt người mới mở trong chính hôm đó
     done = enable_receiving(page, frame, accs, ctx.log, ctx.stop_event, ctx.pause_event, percent="100")
     opened = [a for a, ok in done.items() if ok and a.lower() not in daily]
     failed = [a for a, ok in done.items() if not ok]
-    if opened:
-        state = load_state(ctx.group_id)
-        prev = (state.get("w59_opened") or {}).get("accs") or []
-        days = dict((state.get("w59_opened") or {}).get("days") or {})
-        days.update({a: datetime.date.today().isoformat() for a in opened})
-        state["w59_opened"] = {"accs": list(dict.fromkeys(prev + opened)), "at": datetime.date.today().isoformat(),
-                               "days": days}       # days: Báo cáo đầu ngày không ngắt người mới mở trong chính hôm đó
-        save_state(ctx.group_id, state)
     ctx.log(f"   ⇒ ✔ Đã mở: {', '.join(a for a, ok in done.items() if ok) or 'không ai'}"
             + (f" · [!] chưa mở được: {', '.join(failed)}" if failed else "")
             + (f" · đã ghi lại: {', '.join(opened)}" if opened else ""))
@@ -1968,8 +2051,8 @@ def _w59_reset(ctx, page, day, keep, real, step_label) -> list:
     state = load_state(ctx.group_id)
     if not allc:
         if real:
-            state["w59_reset_day"] = day.isoformat()
-            save_state(ctx.group_id, state)
+            with state_tx(ctx.group_id) as st:
+                st["w59_reset_day"] = day.isoformat()
         return []
     frame = page.frame_locator('iframe[name="pnlcontent"]')
     # đọc cả người lịch cho nhận: giữa ngày hết ca họ bị ngắt 0% -> cần biết % ngày thường để sáng ngày làm việc kế tiếp trả
@@ -1987,20 +2070,21 @@ def _w59_reset(ctx, page, day, keep, real, step_label) -> list:
     if not real:
         ctx.log(f"   ⇒ CHƯA ĐỔI trên CCS ({step_label} đang Chạy thử).")
         return []
-    done = enable_receiving(page, frame, list(on), ctx.log, ctx.stop_event, ctx.pause_event, percent="0") if on else {}
-    state = load_state(ctx.group_id)
-    wk = state.get("w59_weekday") or {"accs": {}, "at": day.isoformat()}
-    have = {a.lower() for a in wk["accs"]}
-    # người bị ngắt: chỉ ghi khi ngắt được · người lịch cho nhận (không ngắt): ghi luôn
-    new = {a: v for a, v in rec.items() if (done.get(a) or a.lower() in keep_low) and a.lower() not in have}
-    wk["accs"].update(new)
-    # ai đang ở ô Acc ca ngày lúc ngắt -> Thứ 2 chỉ trả nếu vẫn còn trong ô (anh bỏ ra cuối tuần thì giữ 0%)
+    # ghi sổ % ngày thường TRƯỚC khi ngắt (C2 – báo cáo 11/11): Dừng / lỗi giữa lúc ngắt vẫn còn sổ để Thứ 2 trả lại.
+    # Acc ngắt không được cũng nằm trong sổ: Thứ 2 đọc thấy đang đúng % ngày thường -> coi như đã trả – vô hại
     daily_now = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
-    wk["daily"] = list(wk.get("daily") or []) + [a for a in new if a.lower() in daily_now]
-    if wk["accs"]:
-        state["w59_weekday"] = wk
-    state["w59_reset_day"] = day.isoformat()
-    save_state(ctx.group_id, state)
+    with state_tx(ctx.group_id) as st:
+        wk = st.get("w59_weekday") or {"accs": {}, "at": day.isoformat()}
+        have = {a.lower() for a in wk["accs"]}
+        new = {a: v for a, v in rec.items() if a.lower() not in have}     # đã có từ hôm trước (CN sau T7) -> giữ % cũ
+        wk["accs"].update(new)
+        # ai đang ở ô Acc ca ngày lúc ngắt -> Thứ 2 chỉ trả nếu vẫn còn trong ô (anh bỏ ra cuối tuần thì giữ 0%)
+        wk["daily"] = list(wk.get("daily") or []) + [a for a in new if a.lower() in daily_now]
+        if wk["accs"]:
+            st["w59_weekday"] = wk
+    done = enable_receiving(page, frame, list(on), ctx.log, ctx.stop_event, ctx.pause_event, percent="0") if on else {}
+    with state_tx(ctx.group_id) as st:
+        st["w59_reset_day"] = day.isoformat()
     failed = [a for a, ok in done.items() if not ok]
     return ([f"Chưa ngắt được Work 59 ngày thường của {a} – kiểm tra tay." for a in failed]
             + [f"Không đọc được % Work 59 của {a} (chưa phân công vào work 59?) – kiểm tra tay." for a in unknown])
@@ -2051,21 +2135,20 @@ def restore_weekday_w59(ctx, today=None) -> list:
                 browser.close()
     skipped = {a.lower() for a in dropped + manual}
     ok = {a.lower() for a, good in done.items() if good}
-    state = load_state(ctx.group_id)
     gone = ok | skipped         # đã trả / bỏ qua có lý do -> xoá khỏi sổ; còn lại = lỗi, lượt sau thử lại
-    left = {a: v for a, v in ((state.get("w59_weekday") or {}).get("accs") or {}).items() if a.lower() not in gone}
-    if left:
-        state["w59_weekday"]["accs"] = left
-    else:
-        state.pop("w59_weekday", None)
     keep_tool = ok | {a.lower() for a in manual}     # dropped vẫn để Báo cáo ngắt + chia hồ sơ nếu tool đã mở cuối tuần
-    w = state.get("w59_opened")
-    if w:
-        w["accs"] = [a for a in w.get("accs") or [] if a.lower() not in keep_tool]
-        w["days"] = {a: d for a, d in (w.get("days") or {}).items() if a.lower() not in keep_tool}
-        if not w["accs"]:
-            state.pop("w59_opened", None)
-    save_state(ctx.group_id, state)
+    with state_tx(ctx.group_id) as state:
+        left = {a: v for a, v in ((state.get("w59_weekday") or {}).get("accs") or {}).items() if a.lower() not in gone}
+        if left:
+            state["w59_weekday"]["accs"] = left
+        else:
+            state.pop("w59_weekday", None)
+        w = state.get("w59_opened")
+        if w:
+            w["accs"] = [a for a in w.get("accs") or [] if a.lower() not in keep_tool]
+            w["days"] = {a: d for a, d in (w.get("days") or {}).items() if a.lower() not in keep_tool}
+            if not w["accs"]:
+                state.pop("w59_opened", None)
     ctx.log(f"[Work 59] ⇒ Đã trả lại: {', '.join(a for a in accs if a.lower() in ok) or 'không ai'}"
             + (f" · [!] chưa trả được: {', '.join(left)}" if left else ""))
     return [f"Chưa trả lại được mức nhận việc Work 59 ngày thường của {a} ({v}%) – kiểm tra tay." for a, v in left.items()]
@@ -2286,23 +2369,23 @@ def _ledger(state, day) -> dict:
 def _ledger_add(group_id, day, ran=(), items=(), cut=()):
     """ran: mã mốc đã chạy thật (ext:<ca>, ca:<ca>, ca4w59, ss:<buổi>) · items: [{acc, src 'ccs'|'fin', row, end, smls, w59}]
     · cut: acc vừa ngắt Work 59 (đánh dấu mọi dòng của acc đó)"""
-    state = load_state(group_id)
-    led = _ledger(state, day)
-    led["ran"] = list(dict.fromkeys(led["ran"] + list(ran)))
-    for it in items:
-        key = f"{it['src']}:{it['row']}:{it['acc'].lower()}"
-        old = led["items"].get(key) or {}
-        new = {**old, "acc": it["acc"], "src": it["src"], "row": it["row"], "end": max(old.get("end", ""), it.get("end", "")),
-               "smls": list(dict.fromkeys((old.get("smls") or []) + [str(x) for x in it.get("smls") or []]))}
-        if it.get("w59"):
-            new["w59"], new["cut"] = True, False
-        led["items"][key] = new
     cut = {a.lower() for a in cut}
-    for it in led["items"].values():
-        if it["acc"].lower() in cut and it.get("w59"):
-            it["cut"] = True
-    state["tool_done"] = led
-    save_state(group_id, state)
+    with state_tx(group_id) as state:
+        led = _ledger(state, day)
+        led["ran"] = list(dict.fromkeys(led["ran"] + list(ran)))
+        for it in items:
+            key = f"{it['src']}:{it['row']}:{it['acc'].lower()}"
+            old = led["items"].get(key) or {}
+            new = {**old, "acc": it["acc"], "src": it["src"], "row": it["row"],
+                   "end": max(old.get("end", ""), it.get("end", "")),
+                   "smls": list(dict.fromkeys((old.get("smls") or []) + [str(x) for x in it.get("smls") or []]))}
+            if it.get("w59"):
+                new["w59"], new["cut"] = True, False
+            led["items"][key] = new
+        for it in led["items"].values():
+            if it["acc"].lower() in cut and it.get("w59"):
+                it["cut"] = True
+        state["tool_done"] = led
 
 
 def _failed_accs(accs, problems) -> set:
@@ -2583,35 +2666,34 @@ def _plan(ctx, p, steps, day, replan=False) -> tuple:
                     "ca ngày); ai đang nhận mà lịch đã chốt không cho nhận → ngắt 0% (kể cả acc ca ngày). Mức % ngày thường "
                     "được ghi lại → sáng ngày làm việc kế tiếp trả lại (acc trực đêm / acc tool tự mở: không trả).")
         events += _session_events(sessions, day, before)
-    state = load_state(ctx.group_id)
-    state.setdefault("plan", {})
-    state["plan"] = {k: v for k, v in state["plan"].items() if k >= (day - datetime.timedelta(days=7)).isoformat()}
-    # mốc 'kiểm tra lại' đã hẹn trước lượt này (lượt chạy tay sáng sớm) -> giữ
-    keep = [e for e in ((state["plan"].get(day.isoformat()) or {}).get("events") or []) if e["id"].startswith("ver:")]
-    every = ctx.cfg.get("duty_recheck_minutes")
-    every = 30 if every in (None, "") else max(0, int(every))     # chưa lưu tab Cấu hình -> mặc định 30
-    checks = _build_checks(every, p, day, events)
-    rasoat = ""
-    if checks:
-        rasoat = (f"Rà soát tổng đài mỗi {every} phút từ {checks[0]['time']} tới {checks[-1]['time']} "
-                  f"({len(checks)} lượt: đồng bộ lịch theo mục 7, tổng đài "
-                  f"{'tự sửa' if str(ctx.cfg.get('duty_check_autofix') or '').startswith('Bật') else 'chỉ báo'} khi lệch lịch, "
-                  f"gửi Vala theo ô 'Rà soát tổng đài: gửi Vala').")
-    elif events and every <= 0:
-        rasoat = "Rà soát định kỳ đang TẮT (tab Cấu hình → 'Rà soát lại mỗi ... phút' = 0)."
-    if replan:
-        hm = datetime.datetime.now().strftime("%H:%M")
-        old = (state["plan"].get(day.isoformat()) or {}).get("events") or []
-        old_ids = {e["id"] for e in old}
-        late = [e for e in events if e["time"] <= hm and e["id"].startswith("ext:") and e["id"] not in old_ids
-                and hm <= (e.get("end") or "23:59")]       # ca tối mới thêm khi đã vào ca -> chạy bù ngay
-        keep = [e for e in old if e["time"] <= hm]
-        events = [e for e in events if e["time"] > hm] + late
-        checks = [e for e in checks if e["time"] > hm]
-    events = sorted(events + checks + keep, key=lambda e: e["time"])
-    state["plan"][day.isoformat()] = {"made_at": datetime.datetime.now().strftime("%H:%M %d/%m"), "events": events,
-                                      "dry_run": dry, "modes": steps}
-    save_state(ctx.group_id, state)
+    with state_tx(ctx.group_id) as state:
+        state.setdefault("plan", {})
+        state["plan"] = {k: v for k, v in state["plan"].items() if k >= (day - datetime.timedelta(days=7)).isoformat()}
+        # mốc 'kiểm tra lại' đã hẹn trước lượt này (lượt chạy tay sáng sớm) -> giữ
+        keep = [e for e in ((state["plan"].get(day.isoformat()) or {}).get("events") or []) if e["id"].startswith("ver:")]
+        every = ctx.cfg.get("duty_recheck_minutes")
+        every = 30 if every in (None, "") else max(0, int(every))     # chưa lưu tab Cấu hình -> mặc định 30
+        checks = _build_checks(every, p, day, events)
+        rasoat = ""
+        if checks:
+            rasoat = (f"Rà soát tổng đài mỗi {every} phút từ {checks[0]['time']} tới {checks[-1]['time']} "
+                      f"({len(checks)} lượt: đồng bộ lịch theo mục 7, tổng đài "
+                      f"{'tự sửa' if str(ctx.cfg.get('duty_check_autofix') or '').startswith('Bật') else 'chỉ báo'} khi lệch lịch, "
+                      f"gửi Vala theo ô 'Rà soát tổng đài: gửi Vala').")
+        elif events and every <= 0:
+            rasoat = "Rà soát định kỳ đang TẮT (tab Cấu hình → 'Rà soát lại mỗi ... phút' = 0)."
+        if replan:
+            hm = datetime.datetime.now().strftime("%H:%M")
+            old = (state["plan"].get(day.isoformat()) or {}).get("events") or []
+            old_ids = {e["id"] for e in old}
+            late = [e for e in events if e["time"] <= hm and e["id"].startswith("ext:") and e["id"] not in old_ids
+                    and hm <= (e.get("end") or "23:59")]       # ca tối mới thêm khi đã vào ca -> chạy bù ngay
+            keep = [e for e in old if e["time"] <= hm]
+            events = [e for e in events if e["time"] > hm] + late
+            checks = [e for e in checks if e["time"] > hm]
+        events = sorted(events + checks + keep, key=lambda e: e["time"])
+        state["plan"][day.isoformat()] = {"made_at": datetime.datetime.now().strftime("%H:%M %d/%m"), "events": events,
+                                          "dry_run": dry, "modes": steps}
     baseline = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in _all_queues(p)}
     main = [e for e in events if e["id"].split(":")[0] in ("ss", "ext", "ca", "ca59", "hol", "early", "early_end")]
     live = _live_vs_normal(ctx, p, baseline) if main and baseline and not replan else None
@@ -2696,39 +2778,37 @@ def resync_sessions(group_id, sessions_by_day: dict, cfg: dict, now=None, roster
     p = {"normal_rows": pbx_cfg.get("normal_rows") if isinstance(pbx_cfg.get("normal_rows"), dict) else {}}
     every = cfg.get("duty_recheck_minutes")
     every = 30 if every in (None, "") else max(0, int(every))
-    state = load_state(group_id)
-    plans = state.setdefault("plan", {})
-    out = []
-    for iso in sorted(sessions_by_day):
-        day = datetime.date.fromisoformat(iso)
-        hol = iso in (rosters or {})
-        if day < today or (day.weekday() < 5 and not hol):
-            continue
-        new = _session_events(sessions_by_day[iso], day, before)
-        if hol and step_mode(cfg, "hol_hours") != "off":
-            ev = _holiday_event(p, rosters[iso], day, before)
-            if ev:
-                new.append(ev)
-        entry = plans.get(iso) or {"made_at": "", "events": []}
-        old = list(entry.get("events") or [])
-        others = [e for e in old if e["id"].split(":")[0] not in ("ss", "chk", "hol")]
-        if day == today:
-            past = [e for e in old if e["id"].split(":")[0] in ("ss", "hol") and e["time"] <= hm]
-            new = past + [e for e in new if e["time"] > hm and e["id"] not in {x["id"] for x in past}]
-            past_chk = [e for e in old if e["id"].startswith("chk:") and e["time"] <= hm]
-            checks = past_chk + [c for c in _build_checks(every, p, day, others + new) if c["time"] > hm]
-        else:
-            checks = []             # ngày sau: lượt lập kế hoạch buổi sáng hôm đó dựng lượt rà soát
-        before_txt = ", ".join(f"{e['time']} {e['label']}" for e in old
-                               if e["id"].split(":")[0] in ("ss", "hol")) or "không có"
-        entry["events"] = sorted(others + new + checks, key=lambda e: e["time"])
-        entry["synced_at"] = now.strftime("%H:%M %d/%m")
-        plans[iso] = entry
-        after_txt = ", ".join(f"{e['time']} {e['label']}" for e in new) or "không có buổi nào"
-        if before_txt != after_txt:
-            out.append(f"{'Hôm nay' if day == today else f'{day:%d/%m}'}: {after_txt}")
-    if out:
-        save_state(group_id, state)
+    with state_tx(group_id) as state:
+        plans = state.setdefault("plan", {})
+        out = []
+        for iso in sorted(sessions_by_day):
+            day = datetime.date.fromisoformat(iso)
+            hol = iso in (rosters or {})
+            if day < today or (day.weekday() < 5 and not hol):
+                continue
+            new = _session_events(sessions_by_day[iso], day, before)
+            if hol and step_mode(cfg, "hol_hours") != "off":
+                ev = _holiday_event(p, rosters[iso], day, before)
+                if ev:
+                    new.append(ev)
+            entry = plans.get(iso) or {"made_at": "", "events": []}
+            old = list(entry.get("events") or [])
+            others = [e for e in old if e["id"].split(":")[0] not in ("ss", "chk", "hol")]
+            if day == today:
+                past = [e for e in old if e["id"].split(":")[0] in ("ss", "hol") and e["time"] <= hm]
+                new = past + [e for e in new if e["time"] > hm and e["id"] not in {x["id"] for x in past}]
+                past_chk = [e for e in old if e["id"].startswith("chk:") and e["time"] <= hm]
+                checks = past_chk + [c for c in _build_checks(every, p, day, others + new) if c["time"] > hm]
+            else:
+                checks = []             # ngày sau: lượt lập kế hoạch buổi sáng hôm đó dựng lượt rà soát
+            before_txt = ", ".join(f"{e['time']} {e['label']}" for e in old
+                                   if e["id"].split(":")[0] in ("ss", "hol")) or "không có"
+            entry["events"] = sorted(others + new + checks, key=lambda e: e["time"])
+            entry["synced_at"] = now.strftime("%H:%M %d/%m")
+            plans[iso] = entry
+            after_txt = ", ".join(f"{e['time']} {e['label']}" for e in new) or "không có buổi nào"
+            if before_txt != after_txt:
+                out.append(f"{'Hôm nay' if day == today else f'{day:%d/%m}'}: {after_txt}")
     return out
 
 
@@ -2953,15 +3033,14 @@ def _early(ctx, p, steps, day) -> tuple:
     _for_each_server(ctx, p, not dry, False, work)
     all_added = sorted({x for qs in added.values() for v in qs.values() for x in v})
     if not dry:
-        state = load_state(ctx.group_id)
-        old = state.get("early_added") if (state.get("early_added") or {}).get("day") == day.isoformat() else None
-        old = old or {"day": day.isoformat(), "servers": {}}
-        for base, qs in added.items():
-            for q, smls in qs.items():
-                have = old["servers"].setdefault(base, {}).setdefault(q, [])
-                have += [x for x in smls if x not in have]
-        state["early_added"] = old
-        save_state(ctx.group_id, state)
+        with state_tx(ctx.group_id) as state:
+            old = state.get("early_added") if (state.get("early_added") or {}).get("day") == day.isoformat() else None
+            old = old or {"day": day.isoformat(), "servers": {}}
+            for base, qs in added.items():
+                for q, smls in qs.items():
+                    have = old["servers"].setdefault(base, {}).setdefault(q, [])
+                    have += [x for x in smls if x not in have]
+            state["early_added"] = old
         _ledger_add(ctx.group_id, day, ran=["early"],
                     items=[{"acc": a, "src": "ccs", "row": r["label"], "end": EARLY_UNTIL,
                             "smls": [x for x in duty_auto.smls_of([a], staff) if x in targets]}
@@ -3016,9 +3095,8 @@ def _early_end(ctx, p, steps, day) -> tuple:
         _remember(ctx, s, p, day, f"ca sớm – {EARLY_UNTIL} gỡ SML" + (" – chạy thử, chưa đổi" if dry else ""))
     _for_each_server(ctx, p, not dry, False, work)
     if not dry:
-        state = load_state(ctx.group_id)
-        state.pop("early_added", None)
-        save_state(ctx.group_id, state)
+        with state_tx(ctx.group_id) as state:
+            state.pop("early_added", None)
         if removed:
             _schedule_verify(ctx, day, f"ca sớm – {EARLY_UNTIL} gỡ SML")
     ctx.log("===== KẾT QUẢ" + (" (CHẠY THỬ – chưa lưu gì)" if dry and removed else "") + " =====")
@@ -3032,21 +3110,20 @@ def _schedule_verify(ctx, day, label):
     """Vừa lưu thật lên tổng đài -> hẹn 1 lượt 'kiểm tra lại' sau VERIFY_MINUTES phút, so với hiện trạng lúc này"""
     if day != datetime.date.today():
         return
-    state = load_state(ctx.group_id)
-    servers = ((state.get("watch") or {}).get("servers") or {}) if (state.get("watch") or {}).get("day") == day.isoformat() else {}
-    if not servers:
-        return
-    at = (datetime.datetime.now() + datetime.timedelta(minutes=VERIFY_MINUTES)).strftime("%H:%M")
-    vid = f"ver:{at}:{label}"
-    state.setdefault("verify", {})[vid] = {"day": day.isoformat(), "label": label, "servers": servers,
-                                           "at": datetime.datetime.now().strftime("%H:%M")}
-    state["verify"] = {k: v for k, v in state["verify"].items() if v.get("day", "") >= (day - datetime.timedelta(days=3)).isoformat()}
-    entry = state.setdefault("plan", {}).setdefault(day.isoformat(), {"made_at": "", "events": []})
-    entry["events"] = sorted((entry.get("events") or []) + [{
-        "id": vid, "time": at, "label": f"kiểm tra lại sau {label}",
-        "params": {"action": ACTIONS["verify"], "day": day.isoformat(), "shift": vid, "_quiet": True}}],
-        key=lambda e: e["time"])
-    save_state(ctx.group_id, state)
+    with state_tx(ctx.group_id) as state:
+        servers = ((state.get("watch") or {}).get("servers") or {}) if (state.get("watch") or {}).get("day") == day.isoformat() else {}
+        if not servers:
+            return
+        at = (datetime.datetime.now() + datetime.timedelta(minutes=VERIFY_MINUTES)).strftime("%H:%M")
+        vid = f"ver:{at}:{label}"
+        state.setdefault("verify", {})[vid] = {"day": day.isoformat(), "label": label, "servers": servers,
+                                               "at": datetime.datetime.now().strftime("%H:%M")}
+        state["verify"] = {k: v for k, v in state["verify"].items() if v.get("day", "") >= (day - datetime.timedelta(days=3)).isoformat()}
+        entry = state.setdefault("plan", {}).setdefault(day.isoformat(), {"made_at": "", "events": []})
+        entry["events"] = sorted((entry.get("events") or []) + [{
+            "id": vid, "time": at, "label": f"kiểm tra lại sau {label}",
+            "params": {"action": ACTIONS["verify"], "day": day.isoformat(), "shift": vid, "_quiet": True}}],
+            key=lambda e: e["time"])
     ctx.log(f"   • Đã hẹn {at}: tự đọc lại 2 server kiểm tra (khác kết quả lúc này / chưa Apply → 🔔).")
 
 
