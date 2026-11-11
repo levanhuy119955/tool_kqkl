@@ -4,7 +4,7 @@
   // + nút Xem log đầy đủ / Dừng. Xong -> khung xanh (OK) / đỏ (lỗi) kèm tóm tắt kết quả.
   const RUN_DONE = ["completed", "failed", "stopped"];
   // linh vật làm màu (nhện + người que) – gọi cùng sự kiện cho cả hai
-  const mascots = (name, ...args) => [window.ppcSpider, window.ppcStick].filter(Boolean).map((m) => m[name]?.(...args));
+  const mascots = (name, ...args) => [window.ppcSpider, window.ppcCrab, window.ppcStick].filter(Boolean).map((m) => m[name]?.(...args));
   const RUN_LABEL = {queued: "Đang xếp hàng", running: "Đang chạy", waiting_input: "Chờ bạn trả lời ở 🔔", paused: "Tạm dừng",
     stopping: "Đang dừng", completed: "Hoàn tất", failed: "Lỗi", stopped: "Đã dừng"};
   const fmtElapsed = (sec) => {
