@@ -814,7 +814,11 @@ class RunManager:
                         self._jobs.pop(run_id, None)
                 with self._access_cache_lock:
                     self._last_log_db_update.pop(run_id, None)
-                self._publish(run_id, {"type": "status", "status": self.get_run(run_id)["status"]})
+                run = self.get_run(run_id)
+                if run:
+                    self._publish(run_id, {"type": "status", "status": run["status"]})
+                if job.get("discard_pending"):
+                    self._discard_if_scheduled(run_id)
             elif not process.is_alive() and not job["finished"] and not job.get("hard_killing"):
                 self._set_terminal(run_id, "failed", "Tiến trình kết thúc bất thường.")
                 with self._lock:
@@ -857,7 +861,7 @@ class RunManager:
             if status == "completed" and job.get("followups"):
                 self._spawn_followups(run_id, job["followups"])
             if status == "completed" and job.get("discard"):
-                self._discard_if_scheduled(run_id)
+                job["discard_pending"] = True   # xóa khi tiến trình con đã thoát hẳn (M3: rmtree lúc worker còn ghi)
         elif message["type"] == "prompt_request":
             self._create_prompt(run_id, message)
         elif message["type"] in {"prompt_cancelled", "prompt_expired"}:

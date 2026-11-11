@@ -27,18 +27,32 @@ def _record_attempt(acc, ip, succeeded):
             )
 
 
+IP_FAILURE_FACTOR = 3        # 1 máy gõ sai NHIỀU tài khoản: khóa máy đó sau LIMIT x 3 lần (mỗi lần sai mở 1 Chrome)
+
+
 def is_locked_out(acc, ip):
+    """Khóa theo cặp (tài khoản, máy gõ) – máy khác gõ sai không khóa được tài khoản của người khác (trước 11/11 chỉ
+    theo tài khoản: ai trong mạng cũng khóa được HuyLV – H5 báo cáo kiến trúc); thêm giới hạn tổng theo máy"""
     cutoff = time.time() - settings.LOGIN_FAILURE_WINDOW_SECONDS
     with db.connect() as conn:
-        row = conn.execute(
+        pair = conn.execute(
             """SELECT COUNT(*) AS failures, MAX(attempted_at) AS last_failure
                FROM login_attempts
-               WHERE acc = ? AND succeeded = 0 AND attempted_at >= ?""",
-            (acc, cutoff),
+               WHERE acc = ? AND ip IS ? AND succeeded = 0 AND attempted_at >= ?""",
+            (acc, ip, cutoff),
         ).fetchone()
-    if row["failures"] < settings.LOGIN_FAILURE_LIMIT:
+        by_ip = conn.execute(
+            """SELECT COUNT(*) AS failures, MAX(attempted_at) AS last_failure
+               FROM login_attempts
+               WHERE ip IS ? AND succeeded = 0 AND attempted_at >= ?""",
+            (ip, cutoff),
+        ).fetchone()
+    lasts = [row["last_failure"] for row, limit in ((pair, settings.LOGIN_FAILURE_LIMIT),
+                                                     (by_ip, settings.LOGIN_FAILURE_LIMIT * IP_FAILURE_FACTOR))
+             if row["failures"] >= limit]
+    if not lasts:
         return False, 0
-    remaining = settings.LOGIN_LOCK_SECONDS - (time.time() - row["last_failure"])
+    remaining = settings.LOGIN_LOCK_SECONDS - (time.time() - max(lasts))
     return remaining > 0, max(1, int(remaining)) if remaining > 0 else 0
 
 

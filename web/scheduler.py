@@ -337,9 +337,17 @@ def _holidays(group_id) -> list:
     from web import common_config
 
     try:
-        return common_config.load(group_id)["holidays"]
+        days = common_config.load(group_id)["holidays"]
+        _HOLIDAY_CACHE[group_id] = days
+        return days
     except Exception:
-        return []
+        # đọc lỗi (CSDL đang khóa...) -> dùng danh sách đọc được lần trước + ghi log; trước 11/11 trả [] im lặng
+        # -> lượt hẹn giờ 'bỏ qua ngày lễ' vẫn chạy vào ngày lễ (M4 báo cáo kiến trúc)
+        logger.exception("Không đọc được ngày lễ nhóm %s – dùng danh sách lần trước.", group_id)
+        return _HOLIDAY_CACHE.get(group_id, [])
+
+
+_HOLIDAY_CACHE = {}
 
 
 def is_holiday(group_id, day: date) -> bool:

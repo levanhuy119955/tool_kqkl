@@ -2664,18 +2664,21 @@ async def api_roster_save_cfg(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID, edit=True)
     payload = await _roster_payload(request)
-    raw = payload.get("cfg")
-    if not isinstance(raw, dict):
-        raise HTTPException(status_code=400, detail="Cấu hình không hợp lệ.")
-    accs = [str(s.get("acc", "")).strip().lower() for s in raw.get("staff") or [] if isinstance(s, dict)]
-    dup = sorted({a for a in accs if a and accs.count(a) > 1})
-    if dup:
-        raise HTTPException(status_code=400, detail="Trùng acc trong danh sách NV: " + ", ".join(dup))
-    with roster.runtime(user["id"], group_id, "Sửa cấu hình xếp lịch"):
-        xl.save_cfg(raw)
-        cfg = xl.load_cfg()
-        mismatch = xl.hours_mismatch(cfg)
-    return {"cfg": cfg, "hours_mismatch": mismatch, "notice": "Đã lưu cấu hình xếp lịch của nhóm."}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        raw = payload.get("cfg")
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="Cấu hình không hợp lệ.")
+        accs = [str(s.get("acc", "")).strip().lower() for s in raw.get("staff") or [] if isinstance(s, dict)]
+        dup = sorted({a for a in accs if a and accs.count(a) > 1})
+        if dup:
+            raise HTTPException(status_code=400, detail="Trùng acc trong danh sách NV: " + ", ".join(dup))
+        with roster.runtime(user["id"], group_id, "Sửa cấu hình xếp lịch"):
+            xl.save_cfg(raw)
+            cfg = xl.load_cfg()
+            mismatch = xl.hours_mismatch(cfg)
+        return {"cfg": cfg, "hours_mismatch": mismatch, "notice": "Đã lưu cấu hình xếp lịch của nhóm."}
+
+    return await asyncio.to_thread(_work)
 
 
 @app.put("/api/roster/groups/{group_id}/leave")
@@ -2687,22 +2690,25 @@ async def api_roster_save_leave(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    raw = payload.get("leave")
-    if not isinstance(raw, dict):
-        raise HTTPException(status_code=400, detail="Danh sách nghỉ phép không hợp lệ.")
-    leave = {}
-    for d_iso, accs in raw.items():
-        try:
-            datetime.strptime(str(d_iso), "%Y-%m-%d")
-        except ValueError:
-            continue
-        clean = sorted({str(a).strip() for a in (accs or []) if str(a).strip()}, key=str.lower)
-        if clean:
-            leave[str(d_iso)] = clean
-    with roster.runtime(user["id"], group_id, "Khai báo nghỉ phép"):
-        xl.save_leave(leave)
-        saved = xl.load_leave()
-    return {"leave": saved}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        raw = payload.get("leave")
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="Danh sách nghỉ phép không hợp lệ.")
+        leave = {}
+        for d_iso, accs in raw.items():
+            try:
+                datetime.strptime(str(d_iso), "%Y-%m-%d")
+            except ValueError:
+                continue
+            clean = sorted({str(a).strip() for a in (accs or []) if str(a).strip()}, key=str.lower)
+            if clean:
+                leave[str(d_iso)] = clean
+        with roster.runtime(user["id"], group_id, "Khai báo nghỉ phép"):
+            xl.save_leave(leave)
+            saved = xl.load_leave()
+        return {"leave": saved}
+
+    return await asyncio.to_thread(_work)
 
 
 @app.put("/api/roster/groups/{group_id}/swaps")
@@ -2715,24 +2721,27 @@ async def api_roster_save_swaps(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    week = str(payload.get("week") or "")
-    if not re.fullmatch(r"\d{4}-W\d{2}", week):
-        raise HTTPException(status_code=400, detail="Tuần không hợp lệ.")
-    with roster.runtime(user["id"], group_id, "Khai báo đổi lịch Thứ 7"):
-        cfg = xl.load_cfg()
-        sat = xl.sat_of_week(week)
-        lines = []
-        for item in payload.get("swaps") or []:
-            if not isinstance(item, dict):
-                continue
-            prefix = "PT: " if item.get("kind") == "lead" else ""
-            lines.append(f"{prefix}{str(item.get('off') or '').strip()} > {str(item.get('on') or '').strip()}")
-        swaps, errors = xl.parse_swaps("\n".join(lines), cfg, sat)
-        if errors:
-            raise HTTPException(status_code=400, detail={"message": "Đổi lịch chưa hợp lệ.", "errors": errors})
-        xl.save_week_swaps(week, swaps)
-        saved = xl.load_swaps()
-    return {"swaps": saved}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        week = str(payload.get("week") or "")
+        if not re.fullmatch(r"\d{4}-W\d{2}", week):
+            raise HTTPException(status_code=400, detail="Tuần không hợp lệ.")
+        with roster.runtime(user["id"], group_id, "Khai báo đổi lịch Thứ 7"):
+            cfg = xl.load_cfg()
+            sat = xl.sat_of_week(week)
+            lines = []
+            for item in payload.get("swaps") or []:
+                if not isinstance(item, dict):
+                    continue
+                prefix = "PT: " if item.get("kind") == "lead" else ""
+                lines.append(f"{prefix}{str(item.get('off') or '').strip()} > {str(item.get('on') or '').strip()}")
+            swaps, errors = xl.parse_swaps("\n".join(lines), cfg, sat)
+            if errors:
+                raise HTTPException(status_code=400, detail={"message": "Đổi lịch chưa hợp lệ.", "errors": errors})
+            xl.save_week_swaps(week, swaps)
+            saved = xl.load_swaps()
+        return {"swaps": saved}
+
+    return await asyncio.to_thread(_work)
 
 
 @app.post("/api/roster/groups/{group_id}/schedule")
@@ -2745,39 +2754,42 @@ async def api_roster_schedule(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    monday = _roster_base(payload.get("base"))
-    counts = {}
-    for sid, value in (payload.get("counts") or {}).items():
-        try:
-            counts[str(sid)] = max(0, min(50, int(value)))
-        except (TypeError, ValueError):
-            continue
-    history_data = roster.load_history(group_id) if payload.get("use_history", True) else None
-    history = history_data["history"] if history_data else None
-    weeks = int(history_data.get("weeks") or 4) if history_data else 4
-    with roster.runtime(user["id"], group_id):
-        cfg = xl.load_cfg()
-        dates = xl.plan_dates(monday)
-        leave_raw = xl.load_leave()
-        leave = {d.isoformat(): {a.lower() for a in leave_raw.get(d.isoformat(), [])} for d in dates["all"]}
-        draft = xl.schedule(cfg, xl.load_swaps(), monday, leave, counts, history,
-                            done=xl.load_done(), weeks=weeks, boost=bool(payload.get("boost")))
-        # Đề xuất số người đã áp dụng: ca Thứ 7 đủ người có n người làm CHÍNH Chat / Mail {shift_id: {chat, mail}}
-        main = {}
-        for sid, want in (payload.get("main") or {}).items():
-            if isinstance(want, dict):
-                main[str(sid)] = {g: max(0, int(want.get(g) or 0)) for g in ("chat", "mail")}
-        work, extra_warn = xl.assign_extras(cfg, draft, draft["cells"], main=main or None)
-        checks = _roster_checks(cfg, draft["cells"])
-    notes = []
-    if history_data is None:
-        notes.append("Chưa đọc lịch CCS các tuần trước – xếp Chủ nhật từ đầu danh sách và chưa cân đối theo lịch cũ. "
-                     "Bấm '📥 Đọc lịch CCS' rồi xếp lại để cân đối.")
-    elif history_data.get("base") != monday.isoformat():
-        notes.append(f"Lịch CCS đã đọc là của tuần {history_data.get('base')} (lúc {history_data.get('at')}) – "
-                     "khác tuần đang xếp, nên đọc lại.")
-    return {"draft": roster.draft_to_json(draft), "work": roster.work_to_json(work),
-            "warnings": notes + draft["warnings"] + extra_warn, "checks": checks}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        monday = _roster_base(payload.get("base"))
+        counts = {}
+        for sid, value in (payload.get("counts") or {}).items():
+            try:
+                counts[str(sid)] = max(0, min(50, int(value)))
+            except (TypeError, ValueError):
+                continue
+        history_data = roster.load_history(group_id) if payload.get("use_history", True) else None
+        history = history_data["history"] if history_data else None
+        weeks = int(history_data.get("weeks") or 4) if history_data else 4
+        with roster.runtime(user["id"], group_id):
+            cfg = xl.load_cfg()
+            dates = xl.plan_dates(monday)
+            leave_raw = xl.load_leave()
+            leave = {d.isoformat(): {a.lower() for a in leave_raw.get(d.isoformat(), [])} for d in dates["all"]}
+            draft = xl.schedule(cfg, xl.load_swaps(), monday, leave, counts, history,
+                                done=xl.load_done(), weeks=weeks, boost=bool(payload.get("boost")))
+            # Đề xuất số người đã áp dụng: ca Thứ 7 đủ người có n người làm CHÍNH Chat / Mail {shift_id: {chat, mail}}
+            main = {}
+            for sid, want in (payload.get("main") or {}).items():
+                if isinstance(want, dict):
+                    main[str(sid)] = {g: max(0, int(want.get(g) or 0)) for g in ("chat", "mail")}
+            work, extra_warn = xl.assign_extras(cfg, draft, draft["cells"], main=main or None)
+            checks = _roster_checks(cfg, draft["cells"])
+        notes = []
+        if history_data is None:
+            notes.append("Chưa đọc lịch CCS các tuần trước – xếp Chủ nhật từ đầu danh sách và chưa cân đối theo lịch cũ. "
+                         "Bấm '📥 Đọc lịch CCS' rồi xếp lại để cân đối.")
+        elif history_data.get("base") != monday.isoformat():
+            notes.append(f"Lịch CCS đã đọc là của tuần {history_data.get('base')} (lúc {history_data.get('at')}) – "
+                         "khác tuần đang xếp, nên đọc lại.")
+        return {"draft": roster.draft_to_json(draft), "work": roster.work_to_json(work),
+                "warnings": notes + draft["warnings"] + extra_warn, "checks": checks}
+
+    return await asyncio.to_thread(_work)
 
 
 @app.post("/api/roster/groups/{group_id}/check")
@@ -2790,13 +2802,16 @@ async def api_roster_check(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    monday = _roster_base(payload.get("base"))
-    draft, work = _roster_draft_and_work(payload, monday)
-    with roster.runtime(user["id"], group_id):
-        cfg = xl.load_cfg()
-        checks = _roster_checks(cfg, draft["cells"])
-        checks["sessions"] = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
-    return checks
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        monday = _roster_base(payload.get("base"))
+        draft, work = _roster_draft_and_work(payload, monday)
+        with roster.runtime(user["id"], group_id):
+            cfg = xl.load_cfg()
+            checks = _roster_checks(cfg, draft["cells"])
+            checks["sessions"] = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
+        return checks
+
+    return await asyncio.to_thread(_work)
 
 
 @app.post("/api/roster/groups/{group_id}/work")
@@ -2809,13 +2824,16 @@ async def api_roster_work(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    monday = _roster_base(payload.get("base"))
-    draft, work = _roster_draft_and_work(payload, monday)
-    with roster.runtime(user["id"], group_id):
-        cfg = xl.load_cfg()
-        keep = {k: {"primary": v["primary"], "extras": []} for k, v in work.items()} if payload.get("keep") else {}
-        new_work, warnings = xl.assign_extras(cfg, draft, draft["cells"], keep=keep)
-    return {"work": roster.work_to_json(new_work), "warnings": warnings}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        monday = _roster_base(payload.get("base"))
+        draft, work = _roster_draft_and_work(payload, monday)
+        with roster.runtime(user["id"], group_id):
+            cfg = xl.load_cfg()
+            keep = {k: {"primary": v["primary"], "extras": []} for k, v in work.items()} if payload.get("keep") else {}
+            new_work, warnings = xl.assign_extras(cfg, draft, draft["cells"], keep=keep)
+        return {"work": roster.work_to_json(new_work), "warnings": warnings}
+
+    return await asyncio.to_thread(_work)
 
 
 @app.post("/api/roster/groups/{group_id}/finalize")
@@ -2828,25 +2846,28 @@ async def api_roster_finalize(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    monday = _roster_base(payload.get("base"))
-    draft, work = _roster_draft_and_work(payload, monday)
-    if not any(draft["cells"].values()):
-        raise HTTPException(status_code=400, detail="Bản nháp trống – xếp tự động hoặc điền tay trước khi chốt.")
-    with roster.runtime(user["id"], group_id, f"Chốt lịch tuần {monday:%d/%m/%Y}"):
-        cfg = xl.load_cfg()
-        conflicts = xl.find_conflicts(cfg, draft["cells"])
-        if conflicts and not payload.get("force"):
-            raise HTTPException(status_code=409, detail={"message": "Bản nháp còn người trùng ca.", "errors": [
-                f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts]})
-        boost = {draft["dates"]["sat"].isoformat()} if draft["boost"] else set()
-        xl.save_done(draft["cells"], work, boost_dates=boost)
-        sessions = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
-        duty_lines = _duty_resync(user, group_id, cfg, draft, work)
-    db.audit(user["id"], "roster_finalize", str(group_id), f"Chốt lịch tuần {monday:%d/%m/%Y}")
-    notice = f"Đã chốt lịch tuần {monday:%d/%m/%Y}."
-    if duty_lines:
-        notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
-    return {"notice": notice, "sessions": sessions}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        monday = _roster_base(payload.get("base"))
+        draft, work = _roster_draft_and_work(payload, monday)
+        if not any(draft["cells"].values()):
+            raise HTTPException(status_code=400, detail="Bản nháp trống – xếp tự động hoặc điền tay trước khi chốt.")
+        with roster.runtime(user["id"], group_id, f"Chốt lịch tuần {monday:%d/%m/%Y}"):
+            cfg = xl.load_cfg()
+            conflicts = xl.find_conflicts(cfg, draft["cells"])
+            if conflicts and not payload.get("force"):
+                raise HTTPException(status_code=409, detail={"message": "Bản nháp còn người trùng ca.", "errors": [
+                    f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts]})
+            boost = {draft["dates"]["sat"].isoformat()} if draft["boost"] else set()
+            xl.save_done(draft["cells"], work, boost_dates=boost)
+            sessions = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
+            duty_lines = _duty_resync(user, group_id, cfg, draft, work)
+        db.audit(user["id"], "roster_finalize", str(group_id), f"Chốt lịch tuần {monday:%d/%m/%Y}")
+        notice = f"Đã chốt lịch tuần {monday:%d/%m/%Y}."
+        if duty_lines:
+            notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
+        return {"notice": notice, "sessions": sessions}
+
+    return await asyncio.to_thread(_work)
 
 
 def _duty_resync(user, group_id, roster_cfg, draft, work) -> list:
@@ -2905,17 +2926,22 @@ async def api_roster_export(request: Request, group_id: int, kind: str):
     draft, work = _roster_draft_and_work(payload, monday)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     sat = draft["dates"]["sat"]
-    with roster.runtime(user["id"], group_id):
-        cfg = xl.load_cfg()
-        if kind == "excel":
-            path = str(roster.export_dir(group_id) / f"Lich_truc_{sat:%Y%m%d}_{stamp}.xlsx")
-            xl.export_excel(cfg, draft, draft["cells"], path)
-        elif kind == "image_wd":
-            html = xl.build_weekday_image_html(cfg, draft, draft["cells"])
-            if not html:
-                raise HTTPException(status_code=400, detail="Bản nháp chưa có ai ở các ca Thứ 2 – Thứ 6.")
-        else:
-            html = xl.build_image_html(cfg, draft, draft["cells"], work)
+    def _build():     # đọc cấu hình + dựng Excel / HTML trong khóa roster -> luồng phụ
+        path = html = None
+        with roster.runtime(user["id"], group_id):
+            cfg = xl.load_cfg()
+            if kind == "excel":
+                path = str(roster.export_dir(group_id) / f"Lich_truc_{sat:%Y%m%d}_{stamp}.xlsx")
+                xl.export_excel(cfg, draft, draft["cells"], path)
+            elif kind == "image_wd":
+                html = xl.build_weekday_image_html(cfg, draft, draft["cells"])
+                if not html:
+                    raise HTTPException(status_code=400, detail="Bản nháp chưa có ai ở các ca Thứ 2 – Thứ 6.")
+            else:
+                html = xl.build_image_html(cfg, draft, draft["cells"], work)
+        return path, html
+
+    path, html = await asyncio.to_thread(_build)
     if kind in ("image", "image_wd"):
         # Vẽ ảnh ngoài khóa (Chrome mất vài giây) – không dùng dữ liệu cấu hình nữa
         name = (f"Lich_truc_T2_T6_{draft['dates']['wd'][0]:%Y%m%d}" if kind == "image_wd"
@@ -2967,18 +2993,21 @@ async def api_roster_push_preview(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    monday = _roster_base(payload.get("base"))
-    draft, work = _roster_draft_and_work(payload, monday)
-    with roster.runtime(user["id"], group_id):
-        cfg = xl.load_cfg()
-        items, notes = xl.push_items(cfg, draft["cells"], work)
-        items, past_note = _drop_past_items(items)
-        notes = ([past_note] if past_note else []) + list(notes)
-        conflicts = xl.find_conflicts(cfg, draft["cells"])
-    preview = [{"date": it["date"].isoformat(), "day": xl.fmt_day(it["date"]), "row": it["row"], "dist": it["dist"],
-                "accs": it["accs"], "shift": it["shift"]} for it in sorted(items, key=lambda x: (x["date"], x["row"]))]
-    return {"items": preview, "notes": notes,
-            "conflicts": [f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts]}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        monday = _roster_base(payload.get("base"))
+        draft, work = _roster_draft_and_work(payload, monday)
+        with roster.runtime(user["id"], group_id):
+            cfg = xl.load_cfg()
+            items, notes = xl.push_items(cfg, draft["cells"], work)
+            items, past_note = _drop_past_items(items)
+            notes = ([past_note] if past_note else []) + list(notes)
+            conflicts = xl.find_conflicts(cfg, draft["cells"])
+        preview = [{"date": it["date"].isoformat(), "day": xl.fmt_day(it["date"]), "row": it["row"], "dist": it["dist"],
+                    "accs": it["accs"], "shift": it["shift"]} for it in sorted(items, key=lambda x: (x["date"], x["row"]))]
+        return {"items": preview, "notes": notes,
+                "conflicts": [f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts]}
+
+    return await asyncio.to_thread(_work)
 
 
 @app.post("/api/roster/groups/{group_id}/push")
@@ -2991,24 +3020,27 @@ async def api_roster_push(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    monday = _roster_base(payload.get("base"))
-    draft, work = _roster_draft_and_work(payload, monday)
-    with roster.runtime(user["id"], group_id):
-        cfg = xl.load_cfg()
-        items, _notes = xl.push_items(cfg, draft["cells"], work)
-        items, past_note = _drop_past_items(items)
-    if not items:
-        raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS." + (f" {past_note}" if past_note else ""))
-    plan = {"label": f"tuần {monday:%d/%m/%Y}", "by": user["acc"], "at": datetime.now().isoformat(),
-            "replace": bool(payload.get("replace")),
-            "items": [dict(it, date=it["date"].isoformat()) for it in items]}
-    (roster.data_dir(group_id) / roster.PUSH_PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
-    task = task_catalog()[roster.TASK_ID]
-    try:
-        run = run_manager.create_run(user, task, group_id, {"action": "push", "base": monday.isoformat(), "weeks": 4})
-    except ContinuousRunConflict as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return JSONResponse({"run": _run_json(run)}, status_code=202)
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        monday = _roster_base(payload.get("base"))
+        draft, work = _roster_draft_and_work(payload, monday)
+        with roster.runtime(user["id"], group_id):
+            cfg = xl.load_cfg()
+            items, _notes = xl.push_items(cfg, draft["cells"], work)
+            items, past_note = _drop_past_items(items)
+        if not items:
+            raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS." + (f" {past_note}" if past_note else ""))
+        plan = {"label": f"tuần {monday:%d/%m/%Y}", "by": user["acc"], "at": datetime.now().isoformat(),
+                "replace": bool(payload.get("replace")),
+                "items": [dict(it, date=it["date"].isoformat()) for it in items]}
+        (roster.data_dir(group_id) / roster.PUSH_PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        task = task_catalog()[roster.TASK_ID]
+        try:
+            run = run_manager.create_run(user, task, group_id, {"action": "push", "base": monday.isoformat(), "weeks": 4})
+        except ContinuousRunConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+    return await asyncio.to_thread(_work)
 
 
 @app.post("/api/roster/groups/{group_id}/ccs/{action}")
@@ -3022,18 +3054,21 @@ async def api_roster_ccs(request: Request, group_id: int, action: str):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID, edit=(action == "fetch_options"))
     payload = await _roster_payload(request)
-    monday = _roster_base(payload.get("base"))
-    try:
-        weeks = max(1, min(26, int(payload.get("weeks") or 4)))
-    except (TypeError, ValueError):
-        weeks = 4
-    extra = json.dumps(payload.get("extra") or {}, ensure_ascii=False)
-    if len(extra) > 20000:
-        raise HTTPException(status_code=400, detail="Dữ liệu kèm theo quá dài.")
-    task = task_catalog()[roster.TASK_ID]
-    run = run_manager.create_run(user, task, group_id, {"action": action, "base": monday.isoformat(), "weeks": weeks,
-                                                        "extra": extra})
-    return JSONResponse({"run": _run_json(run)}, status_code=202)
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        monday = _roster_base(payload.get("base"))
+        try:
+            weeks = max(1, min(26, int(payload.get("weeks") or 4)))
+        except (TypeError, ValueError):
+            weeks = 4
+        extra = json.dumps(payload.get("extra") or {}, ensure_ascii=False)
+        if len(extra) > 20000:
+            raise HTTPException(status_code=400, detail="Dữ liệu kèm theo quá dài.")
+        task = task_catalog()[roster.TASK_ID]
+        run = run_manager.create_run(user, task, group_id, {"action": action, "base": monday.isoformat(), "weeks": weeks,
+                                                            "extra": extra})
+        return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+    return await asyncio.to_thread(_work)
 
 
 # ---------- Xếp lịch: Thống kê số lượt mỗi NV làm từng ca (từ lịch CCS đã đọc) ----------
@@ -3163,24 +3198,27 @@ async def api_roster_holiday_use(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    block = payload.get("block")
-    if not isinstance(block, dict) or not isinstance(block.get("days"), list) or not block["days"]:
-        raise HTTPException(status_code=400, detail="Đợt lễ không hợp lệ.")
-    try:
-        dates = [datetime.strptime(str(x["date"]), "%Y-%m-%d").date() for x in block["days"]]
-    except (KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail="Ngày trong đợt lễ không hợp lệ.") from exc
-    plan = {"title": str(block.get("title") or ""), "source": str(payload.get("source") or "")[:200],
-            "days": block["days"], "mode": "assigned" if block.get("mode") == "assigned" else "count"}
-    with roster.runtime(user["id"], group_id, f"Import kế hoạch trực lễ {plan['title']}"):
-        xl.save_holiday_plan(plan)
-        added = xl.sync_holidays(dates)
-        cfg = xl.load_cfg()
-        plan = xl.load_holiday_plan()
-        view = _holiday_view(cfg, plan, xl.load_holiday_finalized(plan))
-    view["added_holidays"] = added
-    view["notes"] = [str(n) for n in block.get("notes") or []]
-    return view
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        block = payload.get("block")
+        if not isinstance(block, dict) or not isinstance(block.get("days"), list) or not block["days"]:
+            raise HTTPException(status_code=400, detail="Đợt lễ không hợp lệ.")
+        try:
+            dates = [datetime.strptime(str(x["date"]), "%Y-%m-%d").date() for x in block["days"]]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Ngày trong đợt lễ không hợp lệ.") from exc
+        plan = {"title": str(block.get("title") or ""), "source": str(payload.get("source") or "")[:200],
+                "days": block["days"], "mode": "assigned" if block.get("mode") == "assigned" else "count"}
+        with roster.runtime(user["id"], group_id, f"Import kế hoạch trực lễ {plan['title']}"):
+            xl.save_holiday_plan(plan)
+            added = xl.sync_holidays(dates)
+            cfg = xl.load_cfg()
+            plan = xl.load_holiday_plan()
+            view = _holiday_view(cfg, plan, xl.load_holiday_finalized(plan))
+        view["added_holidays"] = added
+        view["notes"] = [str(n) for n in block.get("notes") or []]
+        return view
+
+    return await asyncio.to_thread(_work)
 
 
 @app.post("/api/roster/groups/{group_id}/holiday/schedule")
@@ -3193,28 +3231,31 @@ async def api_roster_holiday_schedule(request: Request, group_id: int):
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    counts = payload.get("counts") or {}
-    with roster.runtime(user["id"], group_id, "Xếp lịch trực lễ"):
-        cfg = xl.load_cfg()
-        plan = xl.load_holiday_plan()
-        if not plan or not plan.get("days"):
-            raise HTTPException(status_code=400, detail="Chưa có kế hoạch trực lễ – import file trước.")
-        if plan.get("mode") != "assigned":
-            for x in plan["days"]:
-                for key in ("ca1", "ca2"):
-                    raw = (counts.get(x["date"]) or {}).get(key)
-                    if raw is not None:
-                        try:
-                            x[key] = max(0, min(50, int(raw)))
-                        except (TypeError, ValueError):
-                            raise HTTPException(status_code=400, detail=f"Ngày {x['date']} – {key.upper()}: '{raw}' không phải số.")
-            xl.save_holiday_plan(plan)
-        leave = {k: {a.lower() for a in v} for k, v in xl.load_leave().items()}
-        draft = xl.schedule_holiday(cfg, plan, leave, done=xl.load_done())
-        days = {x["date"] for x in plan["days"]}
-        work, warns = xl.assign_extras(cfg, None, draft["cells"], {}, days=days)
-    return {"cells": roster.cells_to_json(draft["cells"]), "work": roster.work_to_json(work),
-            "warnings": list(draft["warnings"]) + list(warns), "plan": plan}
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        counts = payload.get("counts") or {}
+        with roster.runtime(user["id"], group_id, "Xếp lịch trực lễ"):
+            cfg = xl.load_cfg()
+            plan = xl.load_holiday_plan()
+            if not plan or not plan.get("days"):
+                raise HTTPException(status_code=400, detail="Chưa có kế hoạch trực lễ – import file trước.")
+            if plan.get("mode") != "assigned":
+                for x in plan["days"]:
+                    for key in ("ca1", "ca2"):
+                        raw = (counts.get(x["date"]) or {}).get(key)
+                        if raw is not None:
+                            try:
+                                x[key] = max(0, min(50, int(raw)))
+                            except (TypeError, ValueError):
+                                raise HTTPException(status_code=400, detail=f"Ngày {x['date']} – {key.upper()}: '{raw}' không phải số.")
+                xl.save_holiday_plan(plan)
+            leave = {k: {a.lower() for a in v} for k, v in xl.load_leave().items()}
+            draft = xl.schedule_holiday(cfg, plan, leave, done=xl.load_done())
+            days = {x["date"] for x in plan["days"]}
+            work, warns = xl.assign_extras(cfg, None, draft["cells"], {}, days=days)
+        return {"cells": roster.cells_to_json(draft["cells"]), "work": roster.work_to_json(work),
+                "warnings": list(draft["warnings"]) + list(warns), "plan": plan}
+
+    return await asyncio.to_thread(_work)
 
 
 def _holiday_cells_work(payload):
@@ -3248,58 +3289,65 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
     payload = await _roster_payload(request)
-    cells, work = _holiday_cells_work(payload)
-    with roster.runtime(user["id"], group_id, "Lịch trực lễ"):
-        cfg = xl.load_cfg()
-        plan = xl.load_holiday_plan()
-        if not plan or not plan.get("days"):
-            raise HTTPException(status_code=400, detail="Chưa có kế hoạch trực lễ – import file trước.")
-        days = {x["date"] for x in plan["days"]}
-        cells = {k: v for k, v in cells.items() if k[0] in days}
-        if action == "queues":
-            queues = [str(q).strip() for q in payload.get("queues") or [] if re.fullmatch(r"\d+", str(q).strip())]
-            xl.save_holiday_queues(queues)
-            return {"queues": xl.load_holiday_queues()}
-        if action == "suggest":
-            sug, lines = xl.suggest_holiday_counts(cfg, plan)
-            return {"suggest": sug, "lines": lines, "can_apply": bool(sug) and any(sug.values()) and plan.get("mode") != "assigned"}
-        if action == "work":
-            keep = {k: {"primary": v["primary"], "extras": []} for k, v in work.items()} if payload.get("keep") else {}
-            new_work, warns = xl.assign_extras(cfg, None, cells, keep, days=days)
-            return {"work": roster.work_to_json(new_work), "warnings": warns}
-        dup = _holiday_dup(plan, cells)
-        if action == "check":
-            return {"duplicates": dup}
-        if action == "finalize":
-            if dup and not payload.get("force"):
-                raise HTTPException(status_code=409, detail={"message": "Có người làm cả 2 ca lễ cùng ngày (trùng giờ 12h-17h).", "errors": dup})
-            xl.save_done(cells, work)
-            n = sum(len(v) for (d, s), v in cells.items() if s != xl.HOL_RESERVE_ID)
-            notice = f"Đã chốt lịch trực lễ {plan.get('title', '')} ({n} lượt, kèm phân việc)."
-            duty_lines = _duty_resync_holiday(user, group_id, cfg, plan, cells, work)
-            if duty_lines:
-                notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
-            return {"notice": notice}
-        if action in {"push-preview", "push"}:
-            items, notes = xl.holiday_push_items(cfg, cells)
-            items, past_note = _drop_past_items(items)
-            notes = ([past_note] if past_note else []) + list(notes)
-        if action == "image":
-            html, width = xl.build_holiday_image_html(cfg, plan, cells, work)
-    if action == "push-preview":
-        return {"items": [{"date": it["date"].isoformat(), "day": xl.fmt_day(it["date"]), "row": it["row"], "dist": it["dist"],
-                           "accs": it["accs"], "shift": it["shift"]} for it in sorted(items, key=lambda x: (x["date"], x["row"]))],
-                "notes": notes, "conflicts": dup}
-    if action == "push":
-        if not items:
-            raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS. " + " ".join(notes[:1]))
-        plan_file = {"label": f"lịch trực lễ {plan.get('title', '')}", "by": user["acc"], "at": datetime.now().isoformat(),
-                     "replace": bool(payload.get("replace")),
-                     "items": [dict(it, date=it["date"].isoformat()) for it in items]}
-        (roster.data_dir(group_id) / roster.PUSH_PLAN_FILE).write_text(json.dumps(plan_file, ensure_ascii=False), encoding="utf-8")
-        run = run_manager.create_run(user, task_catalog()[roster.TASK_ID], group_id,
-                                     {"action": "push", "base": "", "weeks": 4, "extra": "{}"})
-        return JSONResponse({"run": _run_json(run)}, status_code=202)
+    def _work():      # việc nặng đồng bộ (khóa roster, task_xep_lich) -> luồng phụ, server không đứng
+        cells, work = _holiday_cells_work(payload)
+        with roster.runtime(user["id"], group_id, "Lịch trực lễ"):
+            cfg = xl.load_cfg()
+            plan = xl.load_holiday_plan()
+            if not plan or not plan.get("days"):
+                raise HTTPException(status_code=400, detail="Chưa có kế hoạch trực lễ – import file trước.")
+            days = {x["date"] for x in plan["days"]}
+            cells = {k: v for k, v in cells.items() if k[0] in days}
+            if action == "queues":
+                queues = [str(q).strip() for q in payload.get("queues") or [] if re.fullmatch(r"\d+", str(q).strip())]
+                xl.save_holiday_queues(queues)
+                return {"queues": xl.load_holiday_queues()}
+            if action == "suggest":
+                sug, lines = xl.suggest_holiday_counts(cfg, plan)
+                return {"suggest": sug, "lines": lines, "can_apply": bool(sug) and any(sug.values()) and plan.get("mode") != "assigned"}
+            if action == "work":
+                keep = {k: {"primary": v["primary"], "extras": []} for k, v in work.items()} if payload.get("keep") else {}
+                new_work, warns = xl.assign_extras(cfg, None, cells, keep, days=days)
+                return {"work": roster.work_to_json(new_work), "warnings": warns}
+            dup = _holiday_dup(plan, cells)
+            if action == "check":
+                return {"duplicates": dup}
+            if action == "finalize":
+                if dup and not payload.get("force"):
+                    raise HTTPException(status_code=409, detail={"message": "Có người làm cả 2 ca lễ cùng ngày (trùng giờ 12h-17h).", "errors": dup})
+                xl.save_done(cells, work)
+                n = sum(len(v) for (d, s), v in cells.items() if s != xl.HOL_RESERVE_ID)
+                notice = f"Đã chốt lịch trực lễ {plan.get('title', '')} ({n} lượt, kèm phân việc)."
+                duty_lines = _duty_resync_holiday(user, group_id, cfg, plan, cells, work)
+                if duty_lines:
+                    notice += " Tự động cấu hình trực đã cập nhật mốc: " + " · ".join(duty_lines)
+                return {"notice": notice}
+            if action in {"push-preview", "push"}:
+                items, notes = xl.holiday_push_items(cfg, cells)
+                items, past_note = _drop_past_items(items)
+                notes = ([past_note] if past_note else []) + list(notes)
+            if action == "image":
+                html, width = xl.build_holiday_image_html(cfg, plan, cells, work)
+        if action == "push-preview":
+            return {"items": [{"date": it["date"].isoformat(), "day": xl.fmt_day(it["date"]), "row": it["row"], "dist": it["dist"],
+                               "accs": it["accs"], "shift": it["shift"]} for it in sorted(items, key=lambda x: (x["date"], x["row"]))],
+                    "notes": notes, "conflicts": dup}
+        if action == "push":
+            if not items:
+                raise HTTPException(status_code=400, detail="Không có ô nào cần nhập lên CCS. " + " ".join(notes[:1]))
+            plan_file = {"label": f"lịch trực lễ {plan.get('title', '')}", "by": user["acc"], "at": datetime.now().isoformat(),
+                         "replace": bool(payload.get("replace")),
+                         "items": [dict(it, date=it["date"].isoformat()) for it in items]}
+            (roster.data_dir(group_id) / roster.PUSH_PLAN_FILE).write_text(json.dumps(plan_file, ensure_ascii=False), encoding="utf-8")
+            run = run_manager.create_run(user, task_catalog()[roster.TASK_ID], group_id,
+                                         {"action": "push", "base": "", "weeks": 4, "extra": "{}"})
+            return JSONResponse({"run": _run_json(run)}, status_code=202)
+        return ("image", html, width, plan)
+
+    res = await asyncio.to_thread(_work)
+    if not (isinstance(res, tuple) and res[:1] == ("image",)):
+        return res
+    _, html, width, plan = res
     # image
     d0 = plan["days"][0]["date"].replace("-", "")
     path = str(roster.export_dir(group_id) / f"Lich_truc_Le_{d0}_{datetime.now():%H%M%S}.png")
@@ -3332,10 +3380,13 @@ async def api_roster_holiday_stats_delete(request: Request, group_id: int, perio
     user = _require_api_user(request)
     await _require_api_csrf(request, user)
     _task_group_access(user, group_id, roster.TASK_ID)
-    with roster.runtime(user["id"], group_id, "Xóa số liệu đợt lễ"):
-        if period_id not in xl.load_holiday_stats():
-            raise HTTPException(status_code=404, detail="Không tìm thấy số liệu đợt lễ này.")
-        xl.delete_holiday_period(period_id)
+    def _work():
+        with roster.runtime(user["id"], group_id, "Xóa số liệu đợt lễ"):
+            if period_id not in xl.load_holiday_stats():
+                raise HTTPException(status_code=404, detail="Không tìm thấy số liệu đợt lễ này.")
+            xl.delete_holiday_period(period_id)
+
+    await asyncio.to_thread(_work)
     return {"notice": "Đã xóa số liệu đợt lễ."}
 
 

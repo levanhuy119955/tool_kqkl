@@ -248,12 +248,6 @@ def save_config(
         key = blocked[0]
         raise PermissionError(f"Mục “{key}” đang bị khóa ở phạm vi {locked[key]}.")
 
-    current = _entry(scope, scope_id, task_id)
-    new_data = dict(current["data"])
-    new_data.update(values)
-    for key in remove_keys:
-        new_data.pop(key, None)
-    new_locked = current["locked_keys"] if locked_keys is None else sorted(set(locked_keys))
     updated_at = utc_now()
     existing_secret_names = _secret_names(scope, scope_id)
     descriptions = [f"sửa mục {key}" for key in sorted(set(values) | remove_keys)]
@@ -269,6 +263,15 @@ def save_config(
         note = "cập nhật khóa phạm vi"
 
     with db.connect() as conn:
+        # đọc bản hiện tại + ghi trong CÙNG 1 giao dịch ghi: 2 người (hoặc lượt chạy lưu persist_keys) lưu cùng lúc
+        # không đè mất phần của nhau (trước 11/11 đọc ở kết nối khác rồi mới ghi – H4 báo cáo kiến trúc)
+        conn.execute("BEGIN IMMEDIATE")
+        current = _entry_or_empty(conn, scope, scope_id, task_id)
+        new_data = dict(current["data"])
+        new_data.update(values)
+        for key in remove_keys:
+            new_data.pop(key, None)
+        new_locked = current["locked_keys"] if locked_keys is None else sorted(set(locked_keys))
         conn.execute(
             """INSERT OR IGNORE INTO config_versions
                (scope, scope_id, task_id, version, data_json, locked_keys_json, changed_by, changed_at, note)
@@ -333,6 +336,16 @@ def save_config(
     if actor_id is not None:
         db.audit(actor_id, "config_saved", f"{scope}:{scope_id}:{task_id}", note)
     return entry
+
+
+def _entry_or_empty(conn, scope, scope_id, task_id):
+    """Như _entry nhưng trên kết nối đang có (trong giao dịch); chưa có dòng -> bản rỗng version 0"""
+    row = conn.execute(
+        "SELECT 1 FROM config_entries WHERE scope = ? AND scope_id = ? AND task_id = ?", (scope, scope_id, task_id)
+    ).fetchone()
+    if not row:
+        return {"data": {}, "locked_keys": [], "version": 0, "updated_at": ""}
+    return _entry_from_connection(conn, scope, scope_id, task_id)
 
 
 def _entry_from_connection(conn, scope, scope_id, task_id):

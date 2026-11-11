@@ -67,8 +67,8 @@ def runtime(user_id, group_id, note="Xếp lịch"):
             common_config.apply_staff(cfg)          # NV Phòng 1 + việc làm được lấy từ ⚙ Cấu hình chung → Nhân sự
         cfg["_ppc_group_data_dir"] = str(data_dir(group_id))
         before = {key: copy.deepcopy(cfg.get(key)) for key in ROSTER_KEYS + tuple(SHARED_KEYS)}
-        app_config.set_runtime_overrides(cfg, {}, str(data_dir(group_id)), str(export_dir(group_id)))
-        try:
+        # chỉ luồng đang xử lý yêu cầu này thấy cấu hình nhóm (luồng khác của server không đọc nhầm – H2, 11/11)
+        with app_config.scoped_runtime_overrides(cfg, {}, str(data_dir(group_id)), str(export_dir(group_id))):
             yield
             after = app_config.read_config()
             changed = {key: after.get(key) for key in ROSTER_KEYS if after.get(key) != before.get(key)}
@@ -79,8 +79,6 @@ def runtime(user_id, group_id, note="Xếp lịch"):
                 if after.get(key) != before.get(key):
                     config_store.save_config("group", str(group_id), owner, user_id, values={key: after.get(key)},
                                              note_prefix=note)
-        finally:
-            app_config.clear_runtime_overrides()
 
 
 # ---------- Chuyển đổi dữ liệu desktop <-> JSON ----------

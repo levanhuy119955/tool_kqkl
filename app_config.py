@@ -10,6 +10,8 @@ Quản lý cấu hình dùng chung cho giao diện và các task.
 import os
 import sys
 import json
+import contextlib
+import contextvars
 import threading
 
 try:
@@ -28,7 +30,30 @@ KEYRING_SERVICE = "PPC_OPS_TOOL"
 SECRET_KEYS = ("ccs_pass", "gemini_api_key", "openai_api_key", "mysql_pass", "cert_password")
 
 _lock = threading.RLock()
-_runtime_overrides = None
+_runtime_overrides = None          # tiến trình con chạy lượt (worker): đặt 1 lần cho cả tiến trình
+# server web (Xếp lịch chạy ngay trong server, nhiều luồng): cấu hình chỉ của luồng / yêu cầu đang xử lý – luồng khác
+# của server không thấy (trước 11/11 đặt biến toàn cục -> luồng khác đọc nhầm cấu hình nhóm khác – H2 báo cáo kiến trúc)
+_scoped_overrides = contextvars.ContextVar("ppc_scoped_overrides", default=None)
+
+
+def _ov():
+    """Cấu hình đang áp dụng: của luồng / yêu cầu này (scoped) nếu có, không thì của cả tiến trình (worker)"""
+    return _scoped_overrides.get() or _runtime_overrides
+
+
+@contextlib.contextmanager
+def scoped_runtime_overrides(config: dict, secrets: dict, data_dir: str, output_dir: str):
+    """Như set_runtime_overrides nhưng chỉ trong khối with của luồng hiện tại (dùng trong server web)"""
+    token = _scoped_overrides.set({
+        "config": dict(config or {}),
+        "secrets": dict(secrets or {}),
+        "data_dir": os.fspath(data_dir),
+        "output_dir": os.fspath(output_dir),
+    })
+    try:
+        yield
+    finally:
+        _scoped_overrides.reset(token)
 
 
 def set_runtime_overrides(config: dict, secrets: dict, data_dir: str, output_dir: str):
@@ -54,19 +79,19 @@ def update_runtime_config(patch: dict):
     if not isinstance(patch, dict):
         raise TypeError("Runtime config update must be a dictionary.")
     with _lock:
-        if _runtime_overrides is None:
+        if _ov() is None:
             raise RuntimeError("Runtime overrides are not active.")
-        _runtime_overrides["config"].update(patch)
+        _ov()["config"].update(patch)
 
 
 def is_runtime_overridden() -> bool:
-    return _runtime_overrides is not None
+    return _ov() is not None
 
 
 def get_persistent_data_dir() -> str:
     """Return the group/task data root for web workers, or the desktop data root."""
-    if _runtime_overrides is not None:
-        path = _runtime_overrides["config"].get("_ppc_group_data_dir")
+    if _ov() is not None:
+        path = _ov()["config"].get("_ppc_group_data_dir")
         if path:
             os.makedirs(path, exist_ok=True)
             return path
@@ -75,9 +100,9 @@ def get_persistent_data_dir() -> str:
 
 def runtime_persist_values(keys) -> dict:
     """Return only task-declared state keys for the parent process to persist."""
-    if _runtime_overrides is None:
+    if _ov() is None:
         return {}
-    config = _runtime_overrides["config"]
+    config = _ov()["config"]
     return {key: config[key] for key in keys if key in config and not key.startswith("_ppc_")}
 
 
@@ -88,8 +113,8 @@ def get_app_dir():
 
 
 def get_data_dir():
-    if _runtime_overrides is not None:
-        return _runtime_overrides["data_dir"]
+    if _ov() is not None:
+        return _ov()["data_dir"]
     base = os.environ.get("APPDATA") or get_app_dir()
     path = os.path.join(base, APP_NAME)
     os.makedirs(path, exist_ok=True)
@@ -150,8 +175,8 @@ def preferred_output_dir() -> str:
       - "output_dir" trong Cài đặt chung nếu người dùng đã chọn,
       - không thì Desktop thật của Windows, rồi Documents, rồi thư mục người dùng.
     """
-    if _runtime_overrides is not None:
-        return _runtime_overrides["output_dir"]
+    if _ov() is not None:
+        return _ov()["output_dir"]
     custom = read_config().get("output_dir", "")
     if isinstance(custom, str) and custom.strip():
         try:
@@ -174,8 +199,8 @@ _probe_cache = {}       # thư mục (normcase) -> (ghi được?, thời điể
 
 
 def fallback_output_dir() -> str:
-    if _runtime_overrides is not None:
-        return _runtime_overrides["output_dir"]
+    if _ov() is not None:
+        return _ov()["output_dir"]
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or get_app_dir()
     path = os.path.join(base, APP_NAME, FALLBACK_SUBDIR)
     os.makedirs(path, exist_ok=True)
@@ -184,7 +209,7 @@ def fallback_output_dir() -> str:
 
 def can_write_dir(path: str, refresh: bool = False) -> bool:
     """Thử tạo + xóa 1 file nhỏ trong thư mục. Kết quả nhớ 30 giây (không tạo file thử liên tục)"""
-    if _runtime_overrides is not None:
+    if _ov() is not None:
         return os.path.isdir(path) and os.access(path, os.W_OK)
     import time
     key = os.path.normcase(os.path.abspath(path))
@@ -212,8 +237,8 @@ def get_output_dir(refresh: bool = False) -> str:
     Thư mục lưu báo cáo / file kết quả của mọi task = preferred_output_dir(); thư mục đó KHÔNG ghi được
     (bị chặn quyền) -> thư mục dự phòng %LOCALAPPDATA%\\PPC_Tool\\Ketqua (xem output_dir_warning()).
     """
-    if _runtime_overrides is not None:
-        return _runtime_overrides["output_dir"]
+    if _ov() is not None:
+        return _ov()["output_dir"]
     pref = preferred_output_dir()
     if can_write_dir(pref, refresh):
         return pref
@@ -225,7 +250,7 @@ def get_output_dir(refresh: bool = False) -> str:
 
 def output_dir_warning(refresh: bool = False) -> str:
     """Câu cảnh báo khi đang phải lưu vào thư mục dự phòng; ghi được bình thường -> ''"""
-    if _runtime_overrides is not None:
+    if _ov() is not None:
         return ""
     pref = preferred_output_dir()
     if can_write_dir(pref, refresh):
@@ -237,7 +262,7 @@ def output_dir_warning(refresh: bool = False) -> str:
 
 def fallback_note(path: str) -> str:
     """File vừa lưu nằm trong thư mục dự phòng -> câu giải thích để ghi log; không thì ''"""
-    if _runtime_overrides is not None:
+    if _ov() is not None:
         return ""
     try:
         fb = os.path.normcase(os.path.abspath(fallback_output_dir()))
@@ -258,7 +283,7 @@ def save_output_file(save_fn, path: str, log_callback=None) -> str:
     Trả về đường dẫn đã ghi được; cả 3 lần lỗi -> raise lỗi cuối cùng.
     """
     import datetime
-    if _runtime_overrides is not None:
+    if _ov() is not None:
         save_fn(path)
         return path
     base, ext = os.path.splitext(path)
@@ -295,7 +320,7 @@ HIDDEN_WINDOW_ARGS = ["--window-size=1600,1000"]
 
 def chrome_hidden() -> bool:
     """Cài đặt chung 'Chạy Chrome ẩn' (mặc định BẬT). Task EJBCA luôn hiện Chrome (cần hộp chọn chứng thư số)."""
-    if _runtime_overrides is not None:
+    if _ov() is not None:
         return True
     return bool(read_config().get(CHROME_HIDDEN_KEY, True))
 
@@ -305,13 +330,13 @@ def chrome_profile_dir(name: str) -> str:
     normalized = str(name or "").strip().lower()
     if normalized not in {"vala", "relay", "playwright", "ccs", "google"}:
         raise ValueError(f"Tên Chrome profile không hợp lệ: {name}")
-    if _runtime_overrides is None:
+    if _ov() is None:
         profile_name = "User Data PPC Playwright" if normalized in {"playwright", "ccs"} else "User Data PPC"
         return os.path.join(
             os.path.expanduser("~"), "AppData", "Local", "Google", "Chrome", profile_name
         )
-    cfg = _runtime_overrides["config"]
-    profile_root = os.path.join(_runtime_overrides["data_dir"], "profiles")
+    cfg = _ov()["config"]
+    profile_root = os.path.join(_ov()["data_dir"], "profiles")
     run_id = str(cfg.get("_ppc_run_id", "unknown"))
     account = str(cfg.get("_ppc_user_acc", "unknown"))
     safe_account = "".join(character for character in account if character.isalnum() or character in "-_.") or "user"
@@ -378,10 +403,10 @@ def _migrate_legacy_config():
 def read_config() -> dict:
     """Đọc toàn bộ config.json (không gồm mật khẩu/key nếu đã chuyển sang keyring). Lỗi -> {}"""
     with _lock:
-        if _runtime_overrides is not None:
+        if _ov() is not None:
             return {
                 key: value
-                for key, value in _runtime_overrides["config"].items()
+                for key, value in _ov()["config"].items()
                 if not key.startswith("_ppc_")
             }
         try:
@@ -396,11 +421,11 @@ def read_config() -> dict:
 def update_config(patch: dict = None, remove_keys=()):
     """Gộp patch vào config.json và ghi nguyên khối. Lỗi ghi file sẽ raise để giao diện báo cho người dùng."""
     with _lock:
-        if _runtime_overrides is not None:
+        if _ov() is not None:
             if patch:
-                _runtime_overrides["config"].update(patch)
+                _ov()["config"].update(patch)
             for key in remove_keys:
-                _runtime_overrides["config"].pop(key, None)
+                _ov()["config"].pop(key, None)
             return
         data = read_config()
         if patch:
@@ -412,8 +437,8 @@ def update_config(patch: dict = None, remove_keys=()):
 
 # ==================== MẬT KHẨU / API KEY ====================
 def load_secret(name: str) -> str:
-    if _runtime_overrides is not None:
-        value = _runtime_overrides["secrets"].get(name, "")
+    if _ov() is not None:
+        value = _ov()["secrets"].get(name, "")
         return value if isinstance(value, str) else ""
     if _HAS_KEYRING:
         try:
@@ -430,11 +455,11 @@ def load_secret(name: str) -> str:
 def save_secret(name: str, value: str):
     """Lưu vào keyring (và xóa bản chữ thường khỏi config.json). Không có keyring -> lưu config.json."""
     value = value or ""
-    if _runtime_overrides is not None:
+    if _ov() is not None:
         if value:
-            _runtime_overrides["secrets"][name] = value
+            _ov()["secrets"][name] = value
         else:
-            _runtime_overrides["secrets"].pop(name, None)
+            _ov()["secrets"].pop(name, None)
         return
     if _HAS_KEYRING:
         try:
