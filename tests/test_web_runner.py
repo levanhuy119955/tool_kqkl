@@ -160,9 +160,9 @@ class WebRunnerIntegrationTests(unittest.TestCase):
         self.assertIn("data-config-editor", config_page.text)
         work59_config_page = self.admin.get("/tasks/chuyen_viec_59?tab=config")
         self.assertEqual(work59_config_page.status_code, 200)
-        # Work 59 không còn cấu hình riêng: acc / nguồn / đích / chu kỳ nằm ở ⚙ Cấu hình chung → Work 59
-        self.assertIn("Đang dùng cấu hình chung", work59_config_page.text)
-        self.assertIn("/common-config?group_id=", work59_config_page.text)
+        # Work 59 không có cấu hình riêng: mục dùng chung (Work 59, Nhân sự) nhúng ngay trong tab Cấu hình (từ 26/10)
+        self.assertIn("Task này không có cấu hình riêng", work59_config_page.text)
+        self.assertIn("data-common-config", work59_config_page.text)
         common_page = self.admin.get("/common-config")
         self.assertEqual(common_page.status_code, 200)
         self.assertIn("data-common-config", common_page.text)
