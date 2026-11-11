@@ -841,6 +841,7 @@ def _sync_rosters(ctx, steps, today, now=None) -> tuple:
                     today_fin = today_fin or day == today
             if to_push and real:
                 ctx.log(f"   • Ghi lên CCS {len(to_push)} ô:")
+                _ccs_roster_changed(ctx)
                 for it, st in xl.push_to_ccs(page, to_push, ctx.log, ctx.stop_event):
                     if st.startswith("LỖI") or "chưa Gửi thông báo tới Acs" in st:
                         problems.append(f"Đồng bộ lên CCS {xl.fmt_day(it['date'])} {it['row']}: {st}")
@@ -1923,6 +1924,7 @@ def _afternoon_ccs(ctx, plan, day, steps, ccs_part, w59_part, n) -> list:
                 if not _real(steps, "ccs"):
                     ctx.log("   ⇒ CHƯA GHI lên CCS (mục 2 đang Chạy thử).")
                 else:
+                    _ccs_roster_changed(ctx)
                     for it, st in xl.push_to_ccs(page, items, ctx.log, ctx.stop_event):
                         if st.startswith("LỖI") or "chưa Gửi thông báo tới Acs" in st:
                             problems.append(f"CCS ca chiều {it['row']}: {st}")
@@ -2174,9 +2176,16 @@ def w59_receivers_now(ctx, now=None):
 
 
 def _ccs_roster(ctx, day):
+    """Lịch trực CCS của ngày (bỏ người đã nghỉ việc). Trong 1 lượt chỉ đọc 1 lần / ngày (Rà soát trước 11/11 mở Chrome +
+    đăng nhập CCS 2-3 lần chỉ để đọc lại cùng lịch – Đợt 3 báo cáo kiến trúc); tool ghi lên CCS thì xóa bản nhớ."""
+    import copy
+
     import task_kiem_tra_tldu as tl
     from web.common_config import is_active
 
+    cache = ctx.__dict__.setdefault("_ccs_roster_cache", {})
+    if day in cache:
+        return copy.deepcopy(cache[day])
     rows = tl.fetch_ccs_roster(day, ctx.user_acc, ctx.user_pwd, ctx.log, ctx.stop_event)
     # Nhân sự Đã nghỉ việc / Nghỉ dài ngày (anh HuyLV 11/11): có tên trên lịch CCS (thêm tay sót) -> bỏ qua, không cấu hình gì
     people = {str(x.get("acc", "")).lower(): x for x in _staff(ctx)}
@@ -2186,7 +2195,13 @@ def _ccs_roster(ctx, day):
             r["accs"] = [a for a in r["accs"] if a not in off]
             ctx.log(f"[Lịch trực CCS] [!] Bỏ qua {', '.join(off)} ở {r['label']}: Nhân sự ghi Đã nghỉ việc / Nghỉ dài ngày "
                     "– không cấu hình SML / Work 59 cho người này (lịch CCS có thể bị thêm tay sót).")
+    cache[day] = copy.deepcopy(rows)
     return rows
+
+
+def _ccs_roster_changed(ctx):
+    """Tool vừa ghi lịch trực lên CCS -> lần đọc sau phải đọc lại từ CCS"""
+    ctx.__dict__.pop("_ccs_roster_cache", None)
 
 
 def _extended(ctx, p, steps, day, label=None) -> tuple:
