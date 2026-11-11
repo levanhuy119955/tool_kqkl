@@ -2536,7 +2536,8 @@ def _plan(ctx, p, steps, day, replan=False) -> tuple:
         for key, sess in sessions.items():
             ctx.log(f"   • {sess['start']} – {sess['label']} ({_when(sess)}):")
             if sess.get("present") is not None:
-                ctx.log("        đang trực: " + ", ".join(f"{x['acc']} ({x['role']})" for x in sess["present"]))
+                # 1 người có ở 2 ca chồng nhau (trực sớm + hành chính) -> chỉ in 1 lần
+                ctx.log("        đang trực: " + ", ".join(dict.fromkeys(f"{x['acc']} ({x['role']})" for x in sess["present"])))
             ctx.log(f"        hàng đợi: Nghe {', '.join(sess['nghe']) or 'không ai'}"
                     + (" · chỉ thêm, không gỡ ai" if sess.get("add_only") else
                        f" · gỡ Phòng 1 không Nghe: {', '.join(sess['not_nghe_p1']) or 'không ai'}")

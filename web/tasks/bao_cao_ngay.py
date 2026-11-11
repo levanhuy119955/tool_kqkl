@@ -44,6 +44,14 @@ def _run(ctx):
             ctx.log(f"[!] Không đọc được lịch đã chốt hôm nay ({str(exc).splitlines()[0][:150]}) – chia cho Acc ca ngày.")
         if receivers:
             ctx.log(f"[Bàn giao 59] Hôm nay theo lịch đã chốt: chia hồ sơ cho người đang nhận Work 59: {', '.join(receivers)}.")
+            # acc ca ngày không trực hôm nay (đã bị ngắt 0% ở mốc đầu ngày): hồ sơ đang giữ chia luôn cho người trực
+            # (anh HuyLV chốt 11/11: chia đều cho nhóm Gọi lúc 08:00; hết ca để nguyên, không chuyển nữa)
+            rec_low = {a.lower() for a in receivers}
+            idle_day = [a for a in day if a.lower() not in rec_low and a.lower() not in {n.lower() for n in night}]
+            if idle_day:
+                ctx.log(f"[Bàn giao 59] Acc ca ngày không nhận 59 hôm nay: {', '.join(idle_day)} -> chia hồ sơ đang giữ "
+                        f"cho {', '.join(receivers)}.")
+                night = night + idle_day
             day = receivers
         elif receivers is not None:
             # shortcut: lúc này lịch chưa cho ai nhận 59 -> vẫn chia cho Acc ca ngày như cũ; nếu hay gặp thì đổi sang giữ hồ sơ
