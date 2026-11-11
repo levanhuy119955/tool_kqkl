@@ -459,6 +459,7 @@ button.danger-button { border-color: #efc7c4; background: var(--danger-soft); co
 button.danger-button:hover { border-color: #d99a95; }
 .icon-button { display: inline-grid; width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-muted); }
 .icon-button:hover { border-color: var(--border); background: var(--surface-subtle); color: var(--text); }
+.task-log-tools [data-log-action][hidden] { display: none; }
 .profile-menu-item { display: flex; width: 100%; min-height: 36px; padding: 7px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; }
 .profile-menu-item:hover { background: var(--surface-subtle); }
 .profile-logout button { width: 100%; border: 0; background: transparent; text-align: left; }

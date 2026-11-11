@@ -21,6 +21,8 @@
       <p class="run-log-state-message" data-log-run-state aria-live="polite">Đang tải log…</p>
     </div>
     <div class="task-log-tools">
+      <button type="button" class="icon-button" data-log-action="pause" hidden title="Tạm dừng lượt tại điểm an toàn."><svg class="icon"><use href="#icon-pause"></use></svg></button>
+      <button type="button" class="icon-button action-stop" data-log-action="stop" hidden title="Dừng hẳn lượt này (tool dừng sau khi xong bước đang làm)."><svg class="icon"><use href="#icon-stop"></use></svg></button>
       <label class="autoscroll-toggle" title="Tự cuộn xuống cuối khi có dòng mới; bỏ chọn để đọc log cũ."><input type="checkbox" data-log-autoscroll checked> Tự cuộn</label>
       <button type="button" class="help-button" data-help-topic="log" aria-label="Hướng dẫn đọc log" title="Giải thích các màu và thao tác trong khung log">?</button>
       <button type="button" class="button-secondary" data-copy-log data-help-key="log.copy" title="Sao chép nội dung log vào bộ nhớ tạm">Sao chép log</button>

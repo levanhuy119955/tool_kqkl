@@ -786,9 +786,8 @@
     });
   });
 
-  document.querySelectorAll("[data-run-action]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const {runId, runAction} = button.dataset;
+  // keepLog: bấm từ khung Log -> tải lại trang mở lại đúng log lượt đó (?run=)
+  const postRunAction = async (button, runId, runAction, keepLog = false) => {
       if (runAction === "stop" && !window.confirm("Dừng hẳn lượt chạy này?")) return;
       if (runAction === "kill" && !window.confirm("Ngắt cứng toàn bộ tiến trình của lượt này?")) return;
       button.disabled = true;
@@ -804,12 +803,16 @@
             runAction === "kill" ? "Đã gửi yêu cầu ngắt cứng." : "Đã yêu cầu dừng lượt chạy.";
         toastAfterReload(notice);
         toast(notice);
-        window.setTimeout(() => window.location.reload(), 600);
+        const url = new URL(window.location.href);
+        if (keepLog) url.searchParams.set("run", runId);
+        window.setTimeout(() => (keepLog ? window.location.assign(url) : window.location.reload()), 600);
       } catch (error) {
         toast(error.message || "Không thể cập nhật lượt chạy.", true);
         button.disabled = false;
       }
-    });
+  };
+  document.querySelectorAll("[data-run-action]").forEach((button) => {
+    button.addEventListener("click", () => postRunAction(button, button.dataset.runId, button.dataset.runAction));
   });
 
   const logPanel = document.querySelector("[data-log-panel]");
@@ -817,6 +820,27 @@
   let selectedLogRun = null;
   let logLoaded = false;
   let logTaskId = "";          // task của lượt đang xem – log 'Tự động cấu hình trực' chia khung riêng
+  let logSupportsPause = false;  // task của lượt đang xem có điểm tạm dừng an toàn (nút ⏸ trong khung Log)
+  // Nút ⏸ / ⏹ ngay trong khung Log (đỡ phải cuộn lên danh sách lượt); hiện theo trạng thái lượt đang xem
+  const syncLogActions = (status) => {
+    const pause = logPanel?.querySelector('[data-log-action="pause"]');
+    const stop = logPanel?.querySelector('[data-log-action="stop"]');
+    if (!pause || !stop) return;
+    const paused = status === "paused";
+    pause.hidden = !(logSupportsPause && ["running", "paused"].includes(status));
+    pause.dataset.mode = paused ? "resume" : "pause";
+    pause.title = paused ? "Tiếp tục lượt đang tạm dừng." : "Tạm dừng lượt tại điểm an toàn.";
+    pause.querySelector("use").setAttribute("href", paused ? "#icon-play" : "#icon-pause");
+    stop.hidden = !["queued", "running", "paused", "waiting_input"].includes(status);
+    pause.disabled = stop.disabled = false;
+  };
+  logPanel?.querySelectorAll("[data-log-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (!selectedLogRun) return;
+      const action = button.dataset.logAction === "stop" ? "stop" : button.dataset.mode || "pause";
+      postRunAction(button, selectedLogRun, action, true);
+    });
+  });
   let dutyPlanRow = null;      // dòng đang ghi trong bảng "Việc tool sẽ làm" (mốc ⏰ hiện tại)
   let bufferedLogMessages = [];
   let runClock = null;
@@ -841,6 +865,7 @@
     pill.querySelector("[data-status-label]").textContent = label;
     pill.querySelector("[data-status-icon] .run-state-symbol").textContent = symbol;
     logPanel.dataset.status = normalized;
+    syncLogActions(status);
     mascots("running", ["queued", "running", "paused"].includes(normalized));
     const message = logPanel.querySelector("[data-log-run-state]");
     if (error) message.textContent = error;
@@ -1202,6 +1227,8 @@
     runClock = null;
     logTaskId = "";
     dutyPlanRow = null;
+    logSupportsPause = false;
+    syncLogActions("");
     logPanel.hidden = false;
     mascots("watch", logViewport());
     logPanel.querySelector("[data-log-run-id]").textContent = `#${runId}`;
@@ -1230,6 +1257,7 @@
       if (!runResponse.ok) throw new Error(runData.detail || "Không tải được lượt chạy.");
       if (String(runId) !== selectedLogRun) return;
       logTaskId = runData.run.task_id || "";
+      logSupportsPause = Boolean(runData.run.supports_pause);
       dutyPlanRow = null;
       logData.lines.forEach(appendLogLine);
       const start = runData.run.started_at || runData.run.created_at;
