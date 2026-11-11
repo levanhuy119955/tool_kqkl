@@ -1150,8 +1150,12 @@ def _send_one(page, recipient, report, log_callback, stop_event, pause_event, _f
 
     # Xác nhận đã gửi: ô nhập trống lại và tiêu đề báo cáo hiện trong khung chat
     # bỏ emoji / ký hiệu khi so: Vala hiện emoji thành ảnh nên '📊 TỔNG KẾT...' không có nguyên văn trong chữ trang (log 09/11)
-    title = re.sub(r"\s+", " ", "".join(ch for ch in lines[0] if ch.isalnum() or ch.isspace() or ch in "/:().,-–%")).strip()
-    body = re.sub(r"\s+", " ", page.locator("body").inner_text(timeout=10000))
+    # lọc ký hiệu cả 2 phía: chỉ lọc tiêu đề thì 'RÀ SOÁT 13:50 · Thứ 4' (dấu · còn trong trang) không bao giờ khớp (11/11)
+    def _clean(s):
+        return re.sub(r"\s+", " ", "".join(ch for ch in s if ch.isalnum() or ch.isspace() or ch in "/:().,-–%")).strip()
+
+    title = _clean(lines[0])
+    body = _clean(page.locator("body").inner_text(timeout=10000))
     remain = (editor.inner_text(timeout=5000) or "").strip()
     if title not in body or remain:
         raise RuntimeError("không chắc tin đã gửi (ô nhập chưa trống hoặc chưa thấy tin trong khung chat) - kiểm tra trên Vala.")
