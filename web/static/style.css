@@ -3131,16 +3131,13 @@ a.ov-pill:hover { filter: brightness(.95); text-decoration: underline; }
 .group-run-text small { color: var(--warning); }
 .group-run .task-run-actions { margin-top: 0; }
 
-/* ===== Đang chạy: cậu bé đẩy đá xây kim tự tháp (11/11) – nét hoạt hình đen trắng =====
+/* ===== Đang chạy: cậu bé đẩy đá (11/11; bỏ kim tự tháp cuối làn) – nét hoạt hình đen trắng =====
    Mỗi lượt 1 làn đường trong khoảng trống giữa tên task và 'Mở log'. Đi hết làn mất 48 giây rồi đi lại từ đầu;
    --el = số giây đã chạy (server) -> tải lại trang vẫn đứng đúng chỗ cũ. Trạng thái khác chạy = đứng lại + nói 1 câu. */
 .ov-run { grid-template-columns: 12px minmax(0, max-content) minmax(0, 1fr) auto; }
 .ov-run-toil { position: relative; height: 40px; margin: -6px 0; min-width: 0; container-type: inline-size; overflow: hidden; }
 .toil-ground { position: absolute; left: 0; right: 0; bottom: 3px; height: 2px;
   background: repeating-linear-gradient(90deg, rgba(160, 160, 160, .55) 0 7px, transparent 7px 12px); }
-.toil-pyramid { position: absolute; right: 2px; bottom: 4px; width: 32px; height: 21px; }
-.toil-pyramid .p { fill: #f4f4f4; stroke: #111; stroke-width: 1.4; stroke-linejoin: round; }
-.toil-pyramid .b { fill: none; stroke: #111; stroke-width: .8; }
 .toil-actor { position: absolute; left: 0; bottom: 2px; width: 72px; height: 36px; will-change: transform;
   animation: toil-trek 48s linear infinite; animation-delay: calc(var(--el, 0) * -1s); }
 .toil-lurch { display: block; will-change: transform; animation: toil-lurch 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
@@ -3190,7 +3187,7 @@ a.ov-pill:hover { filter: brightness(.95); text-decoration: underline; }
 @keyframes toil-trek {
   0% { transform: translateX(0); opacity: 0; }
   4%, 94% { opacity: 1; }
-  100% { transform: translateX(calc(100cqw - 110px)); opacity: 0; }
+  100% { transform: translateX(calc(100cqw - 76px)); opacity: 0; }
 }
 @keyframes toil-lurch { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(1.6px); } }
 @keyframes toil-heave { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(.4px, .7px); } }
@@ -3247,7 +3244,7 @@ a.ov-pill:hover { filter: brightness(.95); text-decoration: underline; }
 .ov-run.st-hung .toil-wind * { animation-play-state: running; animation-duration: 1.6s; }
 @keyframes toil-strain { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(.8px); } }
 
-@container (max-width: 130px) { .toil-actor, .toil-pyramid { display: none; } }
+@container (max-width: 130px) { .toil-actor { display: none; } }
 @media (max-width: 640px) { .ov-run { grid-template-columns: 12px minmax(0, 1fr) auto; } .ov-run-toil { display: none; } }
 @media (prefers-reduced-motion: reduce) { .ov-run-toil *, .toil-actor { animation: none !important; } .toil-pose:first-of-type { opacity: 1; } }
 /* chân cong: keyframes sinh tự động */
