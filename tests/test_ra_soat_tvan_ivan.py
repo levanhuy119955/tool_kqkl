@@ -110,6 +110,32 @@ def test_exclude_resubmitted_only_api3():
     assert "excludeResubmitted" not in q["cg-applications"]
 
 
+def test_api3_500970_falls_back_without_filter():
+    from datetime import date as d
+
+    from web.tasks import ra_soat_tvan_ivan as m
+    calls, logs = [], []
+
+    class _Http:
+        def post(self, url, **kw):
+            return _Resp({"IsOk": True, "Object": {"access_token": "t"}})
+
+        def get(self, url, params=None, **kw):
+            calls.append(dict(params))
+            if params.get("excludeResubmitted"):
+                return _Resp({"IsOk": False, "ErrorCode": 500970, "Object": "Lỗi truy vấn"}, 500)
+            return _Resp({"IsOk": True, "Object": {"transactions": [{"transactionType": "Gửi hồ sơ"}], "hasNextPage": False}})
+    old = m._http
+    m._http = lambda base, proxy="": _Http()
+    try:
+        failed, _ = m.tvan_check("https://x", "g", "t", d(2026, 10, 30), d(2026, 11, 1), d(2026, 10, 30), d(2026, 11, 1),
+                                 log=logs.append)
+    finally:
+        m._http = old
+    assert len(failed) == 1 and "500970" in logs[0]
+    assert calls[0].get("excludeResubmitted") == "true" and "excludeResubmitted" not in calls[1]
+
+
 def test_drop_test_mst():
     from web.tasks.ra_soat_tvan_ivan import drop_test, skip_list
     rows = [{"taxCode": "0101360697-999"}, {"taxCodeOrUnitCode": "0101360697-999 "}, {"taxCode": "0102"}]

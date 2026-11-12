@@ -105,14 +105,23 @@ def _tvan_list(http, base, tok, path, label, day_from, day_to, stop_event, extra
     return [r for r in _fetch_all(call, size, stop_event)[0] if isinstance(r, dict)]
 
 
-def tvan_check(base, guid, token, fail_from, fail_to, cg_from, cg_to, stop_event=None, proxy=""):
+def tvan_check(base, guid, token, fail_from, fail_to, cg_from, cg_to, stop_event=None, proxy="", log=None):
     """-> (giao dịch chưa nhận TB Bước 1 loại gửi hồ sơ / phụ lục, hồ sơ treo CG)"""
     base = base.rstrip("/")
     http = _http(base, proxy)
     tok = _tvan_token(http, base, guid, token)
     # chỉ API 3 có excludeResubmitted (bản 1.1): bỏ lần lỗi KH đã gửi lại và Thuế tiếp nhận
-    failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event,
-                        extra={"excludeResubmitted": "true"})
+    try:
+        failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event,
+                            extra={"excludeResubmitted": "true"})
+    except RuntimeError as exc:
+        if "500970" not in str(exc):
+            raise
+        # máy chủ TVAN lỗi truy vấn khi lọc gửi lại (12/11) -> vẫn ra báo cáo, nhưng gồm cả lần lỗi đã gửi lại
+        if log:
+            log("[TVAN] [!] API 3 lỗi 500970 khi lọc 'đã gửi lại thành công' – gọi lại KHÔNG lọc "
+                "(danh sách có thể gồm lần lỗi KH đã gửi lại OK). Báo đội TVAN.")
+        failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event)
     failed = [r for r in failed if r.get("transactionType") in TVAN_SEND_TYPES
               and not any(x in str(r.get("errorDescription") or "") for x in TVAN_SKIP_ERRORS)]
     cg = _tvan_list(http, base, tok, "cg-applications", "TVAN API 4", cg_from, cg_to, stop_event)
@@ -285,7 +294,7 @@ def _run(ctx):
     span = f"ngày {deadline:%d/%m/%Y}" if fail_from == deadline else f"{fail_from:%d/%m}–{deadline:%d/%m/%Y}"
     ctx.log(f"[TVAN] Giao dịch chưa nhận TB Bước 1 (gửi hồ sơ / phụ lục) + hồ sơ treo CG, {span}...")
     failed, cg = tvan_check(*_creds(ctx, "tvan", "TVAN"), fail_from, deadline, fail_from, deadline, ctx.stop_event,
-                            proxy=_proxy(ctx, "tvan"))
+                            proxy=_proxy(ctx, "tvan"), log=ctx.log)
     failed, cg = drop_test(failed, skip), drop_test(cg, skip)
     ctx.log(f"[TVAN] {'[!]' if failed else '[+]'} {len(failed)} giao dịch chưa nhận TB Bước 1.")
     ctx.log(f"[TVAN] {'[!]' if cg else '[+]'} {len(cg)} hồ sơ treo CG.")
