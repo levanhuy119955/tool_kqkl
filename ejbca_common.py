@@ -91,31 +91,7 @@ def web_login_context_kwargs() -> dict:
         item.public_bytes(serialization.Encoding.PEM) for item in (chain or []))
     key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                 serialization.NoEncryption())
-    kwargs = {"client_certificates": [{"origin": EJBCA_ORIGIN, "cert": cert_pem, "key": key_pem}]}
-    proxy = windows_proxy_for(EJBCA_ORIGIN)
-    if proxy:
-        kwargs["proxy"] = {"server": proxy}
-    return kwargs
-
-
-def windows_proxy_for(url):
-    """Proxy Windows (như trình duyệt) cho url, None nếu đi thẳng. Có chứng thư số, Playwright tự nối tới máy chủ từ Node:
-    chỉ theo biến môi trường, bỏ qua proxy Windows -> máy server bật VPN chặn 10.x bị ERR_CONNECTION_CLOSED dù Chrome vẫn vào được.
-    shortcut: không đọc file PAC (AutoConfigURL), cần thì thêm ô cấu hình proxy riêng."""
-    import os
-    import urllib.request
-    from urllib.parse import urlparse
-    if os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy"):
-        return None                                   # Playwright đã tự theo biến môi trường (kể cả NO_PROXY)
-    get = getattr(urllib.request, "getproxies_registry", None)            # chỉ có trên Windows
-    bypass = getattr(urllib.request, "proxy_bypass_registry", None)
-    try:
-        if not get or bypass(urlparse(url).hostname or ""):
-            return None
-        proxies = get()
-    except Exception:
-        return None
-    return proxies.get("https") or proxies.get("http") or None
+    return {"client_certificates": [{"origin": EJBCA_ORIGIN, "cert": cert_pem, "key": key_pem}]}
 
 
 def ensure_ejbca_admin(page, timeout_ms: int = 20000):
