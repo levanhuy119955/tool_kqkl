@@ -38,8 +38,10 @@ def test_publish_overwrite_and_prune(gid):
     assert not list(folder.glob("*.tmp*"))
 
 
-def test_public_page_and_image_whitelist(gid):
-    from web import server
+def test_public_page_and_image_whitelist(gid, monkeypatch):
+    from web import config_store, server
+
+    monkeypatch.setattr(config_store, "_entry", lambda *a: {"data": {}})    # lịch cũ: không đọc CSDL thật
 
     today = datetime.date.today()
     nxt = today + datetime.timedelta(days=3)
@@ -48,10 +50,12 @@ def test_public_page_and_image_whitelist(gid):
     roster.publish_images(gid, "wnext", "week", "Tuần sau", nxt.isoformat(), nxt.isoformat(),
                           [("wnext_t7cn.png", "b", 1040)], _fake_render)
     html = server.public_roster_page(gid).body.decode()
-    assert "Tuần này" in html and "Đang áp dụng" in html and "Sắp tới" in html and "wnext_t7cn.png" in html
+    # mục cũ (không parts) -> tiêu đề riêng từng ảnh theo ngày, không dùng nhãn chung
+    assert f"Thứ 7 {today:%d/%m} – Chủ nhật" in html and "Đang áp dụng" in html and "Sắp tới" in html
+    assert "wnext_t7cn.png" in html
     assert str(server.public_roster_image(gid, "wnow_t7cn.png").path).endswith("wnow_t7cn.png")
     (roster.publish_dir(gid) / "khac.png").write_bytes(b"x")
-    for bad in ("khac.png", "..\published.json", roster.PUBLISH_INDEX):
+    for bad in ("khac.png", r"..\published.json", roster.PUBLISH_INDEX):
         with pytest.raises(HTTPException):
             server.public_roster_image(gid, bad)            # chỉ trả ảnh có trong mục lục
 
