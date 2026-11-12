@@ -252,7 +252,8 @@ def publish_dir(group_id) -> Path:
 
 
 def load_published(group_id) -> dict:
-    """{key: {kind: 'week' | 'le', label, sort / end (ngày ISO đầu / cuối), at, files: [tên ảnh]}}"""
+    """{key: {kind: 'week' | 'le', label, sort / end (ngày ISO đầu / cuối), at, files: [tên ảnh],
+    parts: [{file, type: 't7cn' | 't2t6' | 'le', title, start, end, duty: {acc: [[ngày ISO, 'Thứ 7 14/11 · ca…']]}}] (từ 12/11)}}"""
     try:
         data = json.loads((publish_dir(group_id) / PUBLISH_INDEX).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
@@ -260,8 +261,9 @@ def load_published(group_id) -> dict:
         return {}
 
 
-def publish_images(group_id, key, kind, label, sort, end, images, render, keep_days=400):
+def publish_images(group_id, key, kind, label, sort, end, images, render, keep_days=400, parts=None):
     """✔ Chốt -> vẽ ảnh lịch (images: [(tên file, html, rộng)]) vào thư mục published + ghi mục lục.
+    parts: mô tả từng ảnh (loại, ngày, ai trực ca nào) cho lọc / tìm tên trên trang /lich-truc.
     Chốt lại cùng tuần -> ghi đè ảnh cũ. Bỏ mục cũ hơn keep_days (~13 tháng, như roster_done)"""
     folder = publish_dir(group_id)
     files = []
@@ -275,6 +277,8 @@ def publish_images(group_id, key, kind, label, sort, end, images, render, keep_d
         index = load_published(group_id)
         index[key] = {"kind": kind, "label": label, "sort": sort, "end": end, "files": files,
                       "at": datetime.datetime.now().strftime("%H:%M %d/%m/%Y")}
+        if parts:
+            index[key]["parts"] = [p for p in parts if p.get("file") in files]
         for old_key in [k for k, v in index.items() if str(v.get("sort", "")) < cutoff]:
             for name in index.pop(old_key).get("files") or []:
                 (folder / name).unlink(missing_ok=True)

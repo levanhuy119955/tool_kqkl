@@ -48,12 +48,29 @@ def test_public_page_and_image_whitelist(gid):
     roster.publish_images(gid, "wnext", "week", "Tuần sau", nxt.isoformat(), nxt.isoformat(),
                           [("wnext_t7cn.png", "b", 1040)], _fake_render)
     html = server.public_roster_page(gid).body.decode()
-    assert "Tuần này" in html and "đang áp dụng" in html and "sắp tới" in html and "wnext_t7cn.png" in html
+    assert "Tuần này" in html and "Đang áp dụng" in html and "Sắp tới" in html and "wnext_t7cn.png" in html
     assert str(server.public_roster_image(gid, "wnow_t7cn.png").path).endswith("wnow_t7cn.png")
     (roster.publish_dir(gid) / "khac.png").write_bytes(b"x")
     for bad in ("khac.png", "..\published.json", roster.PUBLISH_INDEX):
         with pytest.raises(HTTPException):
             server.public_roster_image(gid, bad)            # chỉ trả ảnh có trong mục lục
+
+
+def test_parts_with_names_for_search(gid):
+    from web import server
+
+    sat, sun = datetime.date(2026, 11, 14), datetime.date(2026, 11, 15)
+    cfg = {"shifts": [{"id": "t7_ca4", "name": "Ca 4 Thứ 7 (12h-20h)"}]}
+    cells = {(sat.isoformat(), "t7_ca4"): ["AnhLVb"], (sun.isoformat(), "x"): ["TaoDV"], ("2026-11-20", "t7_ca4"): ["Khac"]}
+    part = server._pub_part(cfg, cells, "w_t7cn.png", "t7cn", "T7 – CN", [sat, sun])
+    assert part["duty"] == {"AnhLVb": [["2026-11-14", "Thứ 7 14/11 · Ca 4 Thứ 7 (12h-20h)"]],
+                            "TaoDV": [["2026-11-15", "CN 15/11 · x"]]}              # ngày ngoài ảnh bị bỏ
+    roster.publish_images(gid, "w", "week", "Tuần", sat.isoformat(), sun.isoformat(),
+                          [("w_t7cn.png", "a", 1040)], _fake_render,
+                          parts=[part, {**part, "file": "w_t2t6.png"}])                 # ảnh không vẽ -> bỏ part
+    assert [p["file"] for p in roster.load_published(gid)["w"]["parts"]] == ["w_t7cn.png"]
+    html = server.public_roster_page(gid).body.decode()
+    assert '"AnhLVb"' in html and "roster-data" in html and "</script>" in html
 
 
 def test_page_404_when_nothing_published(gid):

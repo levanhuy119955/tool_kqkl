@@ -2873,14 +2873,14 @@ async def api_roster_finalize(request: Request, group_id: int):
     return await asyncio.to_thread(_work)
 
 
-def _publish_later(group_id, key, kind, label, sort, end, images):
+def _publish_later(group_id, key, kind, label, sort, end, images, parts=None):
     """Vẽ ảnh lịch đã chốt cho trang /lich-truc ở luồng riêng (Chrome mất vài giây – nút Chốt không phải chờ)"""
     import threading
     from web import roster
 
     def _go():
         try:
-            roster.publish_images(group_id, key, kind, label, sort, end, images, render=_roster_render_png)
+            roster.publish_images(group_id, key, kind, label, sort, end, images, render=_roster_render_png, parts=parts)
         except Exception:
             logging.getLogger("ppc_web").exception("Không vẽ được ảnh lịch cho trang /lich-truc (%s)", key)
 
@@ -2900,7 +2900,12 @@ def _publish_week(group_id, cfg, draft, work, monday) -> bool:
         if html_wd:
             images.append((f"{key}_t2t6.png", html_wd, 1040))
         label = (f"T7 {d['sat']:%d/%m} – CN {d['sun']:%d/%m} · T2–T6 {d['wd'][0]:%d/%m}–{d['wd'][-1]:%d/%m/%Y}")
-        return _publish_later(group_id, key, "week", label, d["sat"].isoformat(), d["wd"][-1].isoformat(), images)
+        wk_end = [d["sat"], d["sun"]]
+        parts = [_pub_part(cfg, draft["cells"], f"{key}_t7cn.png", "t7cn",
+                           f"Thứ 7 {d['sat']:%d/%m} – Chủ nhật {d['sun']:%d/%m/%Y}", wk_end),
+                 _pub_part(cfg, draft["cells"], f"{key}_t2t6.png", "t2t6",
+                           f"Ca ngày thường Thứ 2 {d['wd'][0]:%d/%m} – Thứ 6 {d['wd'][-1]:%d/%m/%Y}", d["wd"])]
+        return _publish_later(group_id, key, "week", label, d["sat"].isoformat(), d["wd"][-1].isoformat(), images, parts)
     except Exception:
         logging.getLogger("ppc_web").exception("Không dựng được ảnh lịch tuần cho trang /lich-truc")
         return False
@@ -2914,12 +2919,32 @@ def _publish_holiday(group_id, cfg, plan, cells, work) -> bool:
         html, width = xl.build_holiday_image_html(cfg, plan, cells, work)
         d0 = plan["days"][0]["date"]
         key = f"le{d0.replace('-', '')}"
-        return _publish_later(group_id, key, "le", f"Lịch trực lễ {plan.get('title', '')}".strip(), d0,
-                              max(x["date"] for x in plan["days"]),
-                              [(f"{key}.png", html, width)])
+        label = f"Lịch trực lễ {plan.get('title', '')}".strip()
+        days = sorted(datetime.fromisoformat(x["date"]).date() for x in plan["days"])
+        part = _pub_part(cfg, cells, f"{key}.png", "le", label, days)
+        return _publish_later(group_id, key, "le", label, d0, days[-1].isoformat(),
+                              [(f"{key}.png", html, width)], [part])
     except Exception:
         logging.getLogger("ppc_web").exception("Không dựng được ảnh lịch lễ cho trang /lich-truc")
         return False
+
+
+def _pub_part(cfg, cells, file, kind, title, days) -> dict:
+    """Mô tả 1 ảnh lịch cho trang /lich-truc: ngày đầu / cuối + ai trực ca nào (để NV lọc / tìm theo tên)"""
+    import task_xep_lich as xl
+
+    dow = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "CN"]
+    names = {s["id"]: s["name"] for s in cfg.get("shifts") or []}
+    names[xl.HOL_RESERVE_ID] = "Dự phòng"
+    by_day = {d.isoformat(): d for d in days}
+    duty = {}
+    for (d_iso, sid), accs in sorted(cells.items()):
+        if d_iso in by_day:
+            for acc in accs or []:
+                duty.setdefault(acc, []).append(
+                    [d_iso, f"{dow[by_day[d_iso].weekday()]} {by_day[d_iso]:%d/%m} · {names.get(sid, sid)}"])
+    return {"file": file, "type": kind, "title": title, "start": days[0].isoformat(), "end": days[-1].isoformat(),
+            "duty": duty}
 
 
 def _duty_resync(user, group_id, roster_cfg, draft, work) -> list:
@@ -4512,39 +4537,30 @@ def public_roster_home():
 
 @app.get("/lich-truc/{group_id}", response_class=HTMLResponse)
 def public_roster_page(group_id: int, k: str = ""):
-    """Mặc định: các lịch đang áp dụng / sắp tới (tuần này + tuần sau, lễ). ?k=<mã> xem 1 lịch cũ. Dưới cùng: danh sách lưu trữ"""
-    import html as h
+    """Kho ảnh lịch đã chốt (T7–CN, ca ngày thường, lễ): lọc loại / thời gian, tìm theo tên NV (lọc ở trình duyệt).
+    ?k=<mã> mở thẳng 1 lịch (link cũ)"""
+    import json
 
     from web import roster
 
     index = roster.load_published(group_id)
     if not index:
         raise HTTPException(status_code=404, detail="Chưa có lịch trực nào được chốt.")
-    entries = sorted(index.items(), key=lambda kv: (kv[1].get("sort", ""), kv[0]), reverse=True)
-    today = datetime.now().date().isoformat()
-    if k in index:
-        shown = [(k, index[k])]
-    else:
-        shown = sorted([e for e in entries if e[1].get("end", "") >= today], key=lambda kv: kv[1].get("sort", ""))[:3] \
-            or entries[:1]
-
-    def status(v):
-        if v.get("sort", "") <= today <= v.get("end", ""):
-            return " <span class='tag now'>đang áp dụng</span>"
-        return " <span class='tag next'>sắp tới</span>" if v.get("sort", "") > today else ""
-
-    body = []
-    for key, v in shown:
-        imgs = "".join(f'<a href="/lich-truc/{group_id}/anh/{h.escape(f)}" target="_blank" rel="noopener">'
-                       f'<img src="/lich-truc/{group_id}/anh/{h.escape(f)}?v={h.escape(v.get("at", ""))}" '
-                       f'alt="{h.escape(v.get("label", ""))}" loading="lazy"></a>' for f in v.get("files") or [])
-        body.append(f"<section><h2>{h.escape(v.get('label', key))}{status(v)}</h2>"
-                    f"<p class='at'>Chốt lúc {h.escape(v.get('at', ''))} · bấm ảnh để xem to / tải về</p>{imgs}</section>")
-    links = "".join(f'<li><a href="/lich-truc/{group_id}?k={h.escape(key)}">{h.escape(v.get("label", key))}</a>'
-                    f'{status(v)}</li>' for key, v in entries)
-    nav = f'<p><a href="/lich-truc/{group_id}">« Lịch đang áp dụng</a></p>' if k in index else ""
-    content = nav + "".join(body) + f"<h2>Tất cả lịch đã chốt</h2><ul class='weeks'>{links}</ul>"
-    return HTMLResponse(_public_roster_page("Lịch trực Phòng 1", content))
+    items = []
+    for key, v in index.items():
+        parts = v.get("parts") or [     # lịch chốt trước 12/11: chưa có tên NV -> chỉ lọc loại / ngày
+            {"file": f, "type": "le" if v.get("kind") == "le" else "t2t6" if f.endswith("_t2t6.png") else "t7cn",
+             "title": v.get("label", key), "start": v.get("sort", ""), "end": v.get("end", ""), "duty": {}}
+            for f in v.get("files") or []]
+        for p in parts:
+            items.append({**p, "key": key, "at": v.get("at", ""),
+                          "src": f"/lich-truc/{group_id}/anh/{p['file']}?v={v.get('at', '')}"})
+    items.sort(key=lambda x: (x["start"], x["type"]), reverse=True)
+    data = json.dumps({"items": items, "today": datetime.now().date().isoformat(), "k": k},
+                      ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(_public_roster_page(
+        "Lịch trực Phòng 1", _PUBLIC_ROSTER_BODY, f'<script id="roster-data" type="application/json">{data}</script>'
+        + _PUBLIC_ROSTER_JS))
 
 
 @app.get("/lich-truc/{group_id}/anh/{name}")
@@ -4558,22 +4574,222 @@ def public_roster_image(group_id: int, name: str):
                         headers={"Cache-Control": "public, max-age=300"})
 
 
-def _public_roster_page(title, content) -> str:
-    return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
-<style>
-:root {{ --bg:#f6f7f9; --fg:#1d2330; --muted:#667085; --card:#fff; --line:#e3e6eb; --link:#1a5fd0; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --bg:#14171c; --fg:#e7eaf0; --muted:#98a2b3; --card:#1d2128; --line:#2c323c; --link:#7fb0ff; }} }}
-body {{ margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }}
-main {{ max-width:1100px; margin:0 auto; padding:16px; }}
-h1 {{ font-size:22px; margin:4px 0 12px; }} h2 {{ font-size:17px; margin:20px 0 4px; }}
-section {{ background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:16px; }}
-img {{ display:block; max-width:100%; height:auto; margin:10px 0; border:1px solid var(--line); border-radius:6px; background:#fff; }}
-a {{ color:var(--link); }} .at {{ color:var(--muted); margin:0; font-size:13px; }}
-.tag {{ font-size:12px; padding:1px 8px; border-radius:10px; vertical-align:middle; }}
-.now {{ background:#dcfce7; color:#166534; }} .next {{ background:#dbeafe; color:#1e40af; }}
-.weeks li {{ margin:4px 0; }}
-</style></head><body><main><h1>{title}</h1>{content}</main></body></html>"""
+def _public_roster_page(title, content, script="") -> str:
+    return (f'<!doctype html><html lang="vi"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>'
+            f'<style>{_PUBLIC_ROSTER_CSS}</style></head><body><main><header class="top"><h1>{title}</h1>'
+            f'<p class="sub">Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch</p></header>'
+            f'{content}</main>{script}</body></html>')
+
+
+_PUBLIC_ROSTER_CSS = """
+:root { --bg:#f4f6f9; --fg:#1d2330; --muted:#667085; --card:#fff; --line:#e3e6eb; --accent:#0c447c; --accent-soft:#e6f1fb;
+  --link:#1a5fd0; --now-bg:#dcfce7; --now-fg:#166534; --next-bg:#dbeafe; --next-fg:#1e40af; --past-bg:#eef0f3; --past-fg:#667085;
+  --hit:#fff4cc; --shadow:0 1px 2px rgba(16,24,40,.06),0 2px 8px rgba(16,24,40,.05); }
+@media (prefers-color-scheme: dark) { :root { --bg:#14171c; --fg:#e7eaf0; --muted:#98a2b3; --card:#1d2128; --line:#2c323c;
+  --accent:#9cc3f0; --accent-soft:#1f2c3d; --link:#7fb0ff; --now-bg:#173d27; --now-fg:#86efac; --next-bg:#1b2c4d; --next-fg:#93c5fd;
+  --past-bg:#262b33; --past-fg:#98a2b3; --hit:#3d3418; --shadow:none; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }
+main { max-width:1180px; margin:0 auto; padding:16px; }
+a { color:var(--link); }
+.top h1 { font-size:24px; margin:4px 0 0; color:var(--accent); }
+.sub { margin:0 0 12px; color:var(--muted); font-size:13.5px; }
+.weeks li { margin:4px 0; }
+.bar { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 0; display:flex; flex-wrap:wrap; gap:8px 12px;
+  align-items:center; border-bottom:1px solid var(--line); }
+.search { flex:1 1 260px; display:flex; align-items:center; gap:6px; background:var(--card); border:1px solid var(--line);
+  border-radius:10px; padding:0 10px; }
+.search:focus-within { border-color:var(--accent); }
+.search input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--fg); font:inherit; padding:9px 0; }
+.search button { border:0; background:none; color:var(--muted); font-size:18px; cursor:pointer; padding:0 2px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:999px; padding:6px 13px;
+  font:inherit; font-size:14px; cursor:pointer; }
+.chip[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:var(--card); }
+select { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:10px; padding:8px 10px; font:inherit; }
+.count { color:var(--muted); font-size:13.5px; margin:10px 0 4px; }
+.mine { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px;
+  padding:10px 14px; margin:10px 0 14px; box-shadow:var(--shadow); }
+.mine h2 { font-size:16px; margin:0 0 6px; }
+.mine ul { margin:0; padding-left:18px; columns:2 280px; }
+.mine li { break-inside:avoid; margin:2px 0; }
+.mine .past { color:var(--muted); }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap:16px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:var(--shadow);
+  display:flex; flex-direction:column; }
+.card.big { grid-column:1 / -1; }
+.card header { padding:10px 14px 8px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
+.card h3 { font-size:16px; margin:0; flex:1 1 auto; }
+.meta { width:100%; color:var(--muted); font-size:12.5px; }
+.tag { font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px; white-space:nowrap; }
+.t-type { background:var(--accent-soft); color:var(--accent); }
+.t-now { background:var(--now-bg); color:var(--now-fg); } .t-next { background:var(--next-bg); color:var(--next-fg); }
+.t-past { background:var(--past-bg); color:var(--past-fg); }
+.hits { margin:0 14px 8px; padding:6px 10px; background:var(--hit); border-radius:8px; font-size:13.5px; }
+.hits b { margin-right:4px; }
+.shot { display:block; border-top:1px solid var(--line); background:#fff; cursor:zoom-in; padding:0; border-left:0; border-right:0;
+  border-bottom:0; width:100%; }
+.card:not(.big) .shot { max-height:340px; overflow:hidden; position:relative; }
+.card:not(.big) .shot::after { content:"Bấm để xem đủ"; position:absolute; left:0; right:0; bottom:0; padding:22px 0 8px;
+  background:linear-gradient(transparent, rgba(255,255,255,.95)); color:#0c447c; font-size:13px; font-weight:600; }
+.shot img { display:block; width:100%; height:auto; }
+.card footer { padding:8px 14px; display:flex; gap:14px; font-size:13.5px; border-top:1px solid var(--line); }
+.empty { text-align:center; color:var(--muted); padding:40px 10px; }
+dialog { padding:0; border:0; max-width:100vw; max-height:100vh; width:100vw; height:100vh; background:rgba(10,12,16,.92); }
+dialog::backdrop { background:rgba(10,12,16,.6); }
+.lb-top { position:sticky; top:0; display:flex; gap:12px; align-items:center; padding:10px 14px; color:#fff; background:rgba(10,12,16,.85); }
+.lb-top span { flex:1; font-weight:600; }
+.lb-top a, .lb-top button { color:#fff; background:rgba(255,255,255,.12); border:0; border-radius:8px; padding:6px 12px;
+  font:inherit; font-size:14px; cursor:pointer; text-decoration:none; }
+.lb-body { overflow:auto; height:calc(100vh - 52px); padding:12px; }
+.lb-body img { display:block; margin:0 auto; max-width:100%; height:auto; background:#fff; border-radius:6px; cursor:zoom-in; }
+.lb-body img.full { max-width:none; cursor:zoom-out; }
+@media (max-width:600px) { .top h1 { font-size:20px; } .bar { position:static; } }
+"""
+
+_PUBLIC_ROSTER_BODY = """
+<div class="bar" role="search">
+  <label class="search"><span aria-hidden="true">🔍</span>
+    <input id="q" type="search" list="names" placeholder="Tìm theo tên NV, vd TaoDV" autocomplete="off" aria-label="Tìm theo tên nhân viên">
+    <button id="q-clear" type="button" aria-label="Xóa tìm kiếm" hidden>×</button></label>
+  <datalist id="names"></datalist>
+  <div class="chips" id="types" role="group" aria-label="Loại lịch">
+    <button class="chip" type="button" data-t="">Tất cả</button>
+    <button class="chip" type="button" data-t="t7cn">Thứ 7 – CN</button>
+    <button class="chip" type="button" data-t="t2t6">Ngày thường</button>
+    <button class="chip" type="button" data-t="le">Lễ</button>
+  </div>
+  <select id="when" aria-label="Thời gian"></select>
+</div>
+<p class="count" id="count" aria-live="polite"></p>
+<section class="mine" id="mine" hidden></section>
+<div class="grid" id="grid"></div>
+<dialog id="lb" aria-label="Xem ảnh lịch"><div class="lb-top"><span id="lb-title"></span>
+  <a id="lb-dl" download>Tải ảnh</a><button type="button" id="lb-close">Đóng ✕</button></div>
+  <div class="lb-body"><img id="lb-img" alt=""></div></dialog>
+"""
+
+_PUBLIC_ROSTER_JS = """<script>
+(() => {
+  const D = JSON.parse(document.getElementById("roster-data").textContent);
+  const today = D.today, $ = (id) => document.getElementById(id);
+  const TYPE = { t7cn: "Thứ 7 – CN", t2t6: "Ngày thường", le: "Lễ" };
+  const norm = (s) => (s || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().trim();
+  const status = (x) => x.end < today ? "past" : x.start > today ? "next" : "now";
+  const STATUS = { now: "Đang áp dụng", next: "Sắp tới", past: "Đã qua" };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const ddmm = (iso) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "";
+  const month = (iso) => iso.slice(0, 7);
+
+  // tên NV cho gợi ý + tháng cho ô Thời gian
+  const allNames = [...new Set(D.items.flatMap((x) => Object.keys(x.duty || {})))].sort((a, b) => a.localeCompare(b));
+  $("names").append(...allNames.map((n) => { const o = el("option"); o.value = n; return o; }));
+  const months = [...new Set(D.items.flatMap((x) => [month(x.start), month(x.end)]))].filter(Boolean).sort().reverse();
+  const hasCurrent = D.items.some((x) => status(x) !== "past");
+  const whenOpts = [["cur", "Đang áp dụng & sắp tới"], ["all", "Tất cả thời gian"],
+    ...months.map((m) => [m, `Tháng ${Number(m.slice(5))}/${m.slice(0, 4)}`])];
+  $("when").append(...whenOpts.map(([v, t]) => { const o = el("option", "", t); o.value = v; return o; }));
+
+  // trạng thái lọc: lấy từ link (?q=&t=&m=) để gửi link cho nhau
+  const qs = new URLSearchParams(location.search);
+  const st = { q: qs.get("q") || "", t: qs.get("t") || "", m: qs.get("m") || (D.k || !hasCurrent ? "all" : "cur"), k: D.k || "" };
+  if (!whenOpts.some(([v]) => v === st.m)) st.m = "all";
+  $("q").value = st.q;
+
+  const matchName = (x, q) => Object.keys(x.duty || {}).filter((n) => norm(n).includes(q));
+  const render = () => {
+    const q = norm(st.q);
+    document.querySelectorAll("#types .chip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === st.t)));
+    $("when").value = st.m;
+    $("q-clear").hidden = !st.q;
+    const shown = D.items.filter((x) => (!st.k || x.key === st.k) && (!st.t || x.type === st.t)
+      && (st.m === "all" || (st.m === "cur" ? status(x) !== "past" : month(x.start) <= st.m && st.m <= month(x.end)))
+      && (!q || matchName(x, q).length));
+    // hiện tại & sắp tới: gần nhất trước; còn lại: mới nhất trước
+    if (st.m === "cur") shown.sort((a, b) => a.start.localeCompare(b.start) || a.type.localeCompare(b.type));
+    const grid = $("grid");
+    grid.replaceChildren();
+    const noOld = q && D.items.some((x) => !Object.keys(x.duty || {}).length);
+    $("count").textContent = (st.k ? "Đang xem 1 lịch · " : "") + `${shown.length} ảnh lịch`
+      + (noOld ? " · (lịch chốt trước 12/11/2026 chưa tìm được theo tên)" : "");
+    if (st.k) {
+      const a = el("a", "", "« Xem tất cả lịch"); a.href = location.pathname;
+      a.onclick = (e) => { e.preventDefault(); st.k = ""; sync(); };
+      $("count").append(" ", a);
+    }
+    // ô "Lịch của <tên>": mọi ca của người đó trong các lịch đang hiện
+    const mine = $("mine");
+    mine.hidden = true;
+    if (q) {
+      const rows = [];
+      shown.forEach((x) => matchName(x, q).forEach((n) => x.duty[n].forEach((s) => rows.push({ n, s, x }))));
+      const people = [...new Set(rows.map((r) => r.n))];
+      if (rows.length && people.length <= 3) {
+        rows.sort((a, b) => a.s[0].localeCompare(b.s[0]));
+        mine.replaceChildren(el("h2", "", `Lịch của ${people.join(", ")}`));
+        const ul = el("ul");
+        rows.forEach((r) => ul.append(el("li", r.s[0] < today ? "past" : "", (people.length > 1 ? r.n + ": " : "") + r.s[1])));
+        mine.append(ul);
+        mine.hidden = false;
+      }
+    }
+    if (!shown.length) {
+      grid.append(el("p", "empty", q ? `Không thấy "${st.q}" trong các lịch đang lọc – thử chọn "Tất cả thời gian".`
+        : "Không có lịch nào khớp bộ lọc."));
+      return;
+    }
+    shown.forEach((x) => {
+      const s = status(x);
+      const card = el("article", "card" + (s !== "past" || st.k ? " big" : ""));
+      const head = el("header");
+      head.append(el("span", "tag t-type", TYPE[x.type] || x.type), el("h3", "", x.title), el("span", `tag t-${s}`, STATUS[s]),
+        el("span", "meta", `${ddmm(x.start)} – ${ddmm(x.end)} · chốt lúc ${x.at}`));
+      card.append(head);
+      if (q) {
+        matchName(x, q).forEach((n) => {
+          const p = el("p", "hits"); p.append(el("b", "", n), document.createTextNode(x.duty[n].map((s) => s[1]).join(" · "))); card.append(p);
+        });
+      }
+      const shot = el("button", "shot"); shot.type = "button"; shot.setAttribute("aria-label", "Xem to: " + x.title);
+      const img = el("img"); img.src = x.src; img.alt = x.title; img.loading = "lazy";
+      shot.append(img);
+      shot.onclick = () => openLb(x);
+      const foot = el("footer");
+      const dl = el("a", "", "Tải ảnh"); dl.href = x.src; dl.download = x.file;
+      const open = el("a", "", "Mở ảnh gốc ↗"); open.href = x.src; open.target = "_blank"; open.rel = "noopener";
+      foot.append(dl, open);
+      card.append(shot, foot);
+      grid.append(card);
+    });
+  };
+  const sync = () => {
+    const p = new URLSearchParams();
+    if (st.q) p.set("q", st.q);
+    if (st.t) p.set("t", st.t);
+    if (st.m !== (hasCurrent ? "cur" : "all")) p.set("m", st.m);
+    if (st.k) p.set("k", st.k);
+    history.replaceState(null, "", location.pathname + (p.toString() ? "?" + p : ""));
+    render();
+  };
+  // lightbox: xem to, bấm ảnh để phóng 100%
+  const lb = $("lb"), lbImg = $("lb-img");
+  const openLb = (x) => {
+    lbImg.src = x.src; lbImg.alt = x.title; lbImg.classList.remove("full");
+    $("lb-title").textContent = x.title; $("lb-dl").href = x.src; $("lb-dl").download = x.file;
+    lb.showModal();
+  };
+  lbImg.onclick = () => lbImg.classList.toggle("full");
+  $("lb-close").onclick = () => lb.close();
+  lb.addEventListener("click", (e) => { if (e.target === lb || e.target.classList.contains("lb-body")) lb.close(); });
+
+  $("q").addEventListener("input", () => { st.q = $("q").value; sync(); });
+  $("q-clear").onclick = () => { st.q = ""; $("q").value = ""; $("q").focus(); sync(); };
+  $("types").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) { st.t = b.dataset.t; sync(); } });
+  $("when").onchange = () => { st.m = $("when").value; sync(); };
+  render();
+})();
+</script>"""
 
 
 @app.get("/login", response_class=HTMLResponse)
