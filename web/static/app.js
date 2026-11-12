@@ -1018,8 +1018,9 @@
     // trả Work 59 ngày thường khi KHÔNG có đoạn trả tổng đài -> dòng riêng
     if (!dutyPlanRow && /^\[Work 59\] Trả lại/.test(item)) dutyPlanRow = addDutyRestoreRow(log, "TRẢ WORK 59 NGÀY THƯỜNG", hhmm);
     if (dutyPlanRow?.dataset.kind === "restore") { addDutyRestoreItem(item); return; }
-    // chỉ việc tool LÀM: bỏ 'không đổi', 'bỏ qua', 'không mở' (thông tin, không phải thay đổi)
-    if (!dutyPlanRow || !/^•/.test(item) || /không đổi|bỏ qua|không mở/i.test(item)) return;
+    // chỉ việc tool LÀM: bỏ 'không đổi', 'bỏ qua', 'không mở' (thông tin, không phải thay đổi);
+    // xét phần ngoài ngoặc – vd. "CCS …: thêm X (ai đã có thì bỏ qua)" vẫn là việc làm
+    if (!dutyPlanRow || !/^•/.test(item) || /không đổi|bỏ qua|không mở/i.test(item.replace(/\([^)]*\)/g, ""))) return;
     const li = document.createElement("li");
     li.textContent = item.replace(/^•\s*/, "");
     const by = dutyDoneBy(item);
