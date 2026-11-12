@@ -2901,9 +2901,8 @@ def _publish_week(group_id, cfg, draft, work, monday) -> bool:
             images.append((f"{key}_t2t6.png", html_wd, 1040))
         label = (f"T7 {d['sat']:%d/%m} – CN {d['sun']:%d/%m} · T2–T6 {d['wd'][0]:%d/%m}–{d['wd'][-1]:%d/%m/%Y}")
         wk_end = [d["sat"], d["sun"]]
-        parts = [_pub_part(cfg, draft["cells"], f"{key}_t7cn.png", "t7cn",
-                           f"Thứ 7 {d['sat']:%d/%m} – Chủ nhật {d['sun']:%d/%m/%Y}", wk_end),
-                 _pub_part(cfg, draft["cells"], f"{key}_t2t6.png", "t2t6",
+        parts = [_pub_part(f"{key}_t7cn.png", "t7cn", f"Thứ 7 {d['sat']:%d/%m} – Chủ nhật {d['sun']:%d/%m/%Y}", wk_end),
+                 _pub_part(f"{key}_t2t6.png", "t2t6",
                            f"Ca ngày thường Thứ 2 {d['wd'][0]:%d/%m} – Thứ 6 {d['wd'][-1]:%d/%m/%Y}", d["wd"])]
         return _publish_later(group_id, key, "week", label, d["sat"].isoformat(), d["wd"][-1].isoformat(), images, parts)
     except Exception:
@@ -2921,7 +2920,7 @@ def _publish_holiday(group_id, cfg, plan, cells, work) -> bool:
         key = f"le{d0.replace('-', '')}"
         label = f"Lịch trực lễ {plan.get('title', '')}".strip()
         days = sorted(datetime.fromisoformat(x["date"]).date() for x in plan["days"])
-        part = _pub_part(cfg, cells, f"{key}.png", "le", label, days)
+        part = _pub_part(f"{key}.png", "le", label, days)
         return _publish_later(group_id, key, "le", label, d0, days[-1].isoformat(),
                               [(f"{key}.png", html, width)], [part])
     except Exception:
@@ -2929,31 +2928,34 @@ def _publish_holiday(group_id, cfg, plan, cells, work) -> bool:
         return False
 
 
-def _pub_part(cfg, cells, file, kind, title, days) -> dict:
-    """Mô tả 1 ảnh lịch cho trang /lich-truc: ngày đầu / cuối + ai trực ca nào (để NV lọc / tìm theo tên)"""
+def _pub_part(file, kind, title, days) -> dict:
+    """Mô tả 1 ảnh lịch cho trang /lich-truc (loại + ngày đầu / cuối để lọc). Ai trực ca nào: trang tự lấy từ Lịch đã chốt"""
+    return {"file": file, "type": kind, "title": title, "start": days[0].isoformat(), "end": days[-1].isoformat()}
+
+
+_PUB_KIND_ORDER = {"early": 0, "am": 1, "pm": 2, "ca4": 3, "evening": 4}
+
+
+def _pub_duty(cfg, done, start, end) -> dict:
+    """Ai trực ca nào trong [start, end] theo Lịch đã chốt (roster_done): {acc: [[ngày ISO, tên ca]]}, theo ngày + giờ ca.
+    Người trực sớm cũng nằm trong ca hành chính sáng cùng ngày (để đếm người) -> chỉ hiện ca trực sớm, như ảnh lịch"""
     import task_xep_lich as xl
 
-    dow = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "CN"]
-    names = {s["id"]: s["name"] for s in cfg.get("shifts") or []}
-    names[xl.HOL_RESERVE_ID] = "Dự phòng"
-    by_day = {d.isoformat(): d for d in days}
+    shifts = {s["id"]: s for s in cfg.get("shifts") or []}
     duty = {}
-    for (d_iso, sid), accs in sorted(cells.items()):
-        if d_iso in by_day:
-            for acc in accs or []:
-                duty.setdefault(acc, []).append(
-                    [d_iso, f"{dow[by_day[d_iso].weekday()]} {by_day[d_iso]:%d/%m} · {names.get(sid, sid)}"])
-    return {"file": file, "type": kind, "title": title, "start": days[0].isoformat(), "end": days[-1].isoformat(),
-            "duty": duty}
-
-
-def _pub_part_from_done(cfg, done, file, kind, title, start, end) -> dict:
-    """Lịch chốt trước 12/11 (mục lục chưa lưu tên): lấy ai trực ca nào từ Lịch đã chốt (roster_done) để vẫn tìm được"""
     d0, d1 = datetime.fromisoformat(start).date(), datetime.fromisoformat(end).date()
-    days = [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)]
-    cells = {(d.isoformat(), sid): accs for d in days for sid, accs in (done.get(d.isoformat()) or {}).items()
-             if not str(sid).startswith("_") and isinstance(accs, list)}
-    return _pub_part(cfg, cells, file, kind, title, days)
+    for i in range((d1 - d0).days + 1):
+        d_iso = (d0 + timedelta(days=i)).isoformat()
+        rec = {sid: accs for sid, accs in (done.get(d_iso) or {}).items()
+               if not str(sid).startswith("_") and isinstance(accs, list)}
+        kind = lambda sid: (shifts.get(sid) or {}).get("kind")
+        early = {a.lower() for sid, accs in rec.items() if kind(sid) == "early" for a in accs}
+        for sid in sorted(rec, key=lambda x: (_PUB_KIND_ORDER.get(kind(x), 5), x)):
+            name = "Dự phòng" if sid == xl.HOL_RESERVE_ID else (shifts.get(sid) or {}).get("name", sid)
+            for acc in rec[sid]:
+                if not (kind(sid) == "am" and acc.lower() in early):
+                    duty.setdefault(acc, []).append([d_iso, name])
+    return duty
 
 
 def _duty_resync(user, group_id, roster_cfg, draft, work) -> list:
@@ -4556,29 +4558,26 @@ def public_roster_page(group_id: int, k: str = ""):
     if not index:
         raise HTTPException(status_code=404, detail="Chưa có lịch trực nào được chốt.")
     items = []
-    old = None                          # (cfg, roster_done) – chỉ nạp khi có lịch chốt trước 12/11 (chưa lưu tên NV)
+    import task_xep_lich as xl
+
+    gdata = config_store._entry("group", str(group_id), roster.TASK_ID)["data"]
+    cfg, done = xl.clean_cfg(gdata.get(xl.CFG_KEY)), gdata.get(xl.DONE_KEY) or {}
     for key, v in index.items():
         parts = v.get("parts")
-        if not parts:
-            if old is None:
-                import task_xep_lich as xl
-
-                gdata = config_store._entry("group", str(group_id), roster.TASK_ID)["data"]
-                old = (xl.clean_cfg(gdata.get(xl.CFG_KEY)), gdata.get(xl.DONE_KEY) or {})
+        if not parts:                   # lịch chốt trước 12/11: mục lục chỉ có tên file
             parts = []
             for f in v.get("files") or []:
                 kind = "le" if v.get("kind") == "le" else "t2t6" if f.endswith("_t2t6.png") else "t7cn"
                 start = v.get("sort", "")
                 if kind == "t2t6":          # mục tuần cũ: sort = Thứ 7, end = Thứ 6 tuần sau
                     start = (datetime.fromisoformat(v.get("end", "")).date() - timedelta(days=4)).isoformat()
-                end = (datetime.fromisoformat(start).date() + timedelta(days=1)).isoformat() if kind == "t7cn" \
-                    else v.get("end", "")
+                end = (datetime.fromisoformat(start).date() + timedelta(days=1)).isoformat() if kind == "t7cn"                     else v.get("end", "")
                 s, e = datetime.fromisoformat(start), datetime.fromisoformat(end)
                 title = (f"Thứ 7 {s:%d/%m} – Chủ nhật {e:%d/%m/%Y}" if kind == "t7cn" else
                          f"Ca ngày thường Thứ 2 {s:%d/%m} – Thứ 6 {e:%d/%m/%Y}" if kind == "t2t6" else v.get("label", key))
-                parts.append(_pub_part_from_done(old[0], old[1], f, kind, title, start, end))
+                parts.append({"file": f, "type": kind, "title": title, "start": start, "end": end})
         for p in parts:
-            items.append({**p, "key": key, "at": v.get("at", ""),
+            items.append({**p, "key": key, "at": v.get("at", ""), "duty": _pub_duty(cfg, done, p["start"], p["end"]),
                           "src": f"/lich-truc/{group_id}/anh/{p['file']}?v={v.get('at', '')}"})
     items.sort(key=lambda x: (x["start"], x["type"]), reverse=True)
     data = json.dumps({"items": items, "today": datetime.now().date().isoformat(), "k": k},
@@ -4636,10 +4635,23 @@ select { border:1px solid var(--line); background:var(--card); color:var(--fg); 
 .count { color:var(--muted); font-size:13.5px; margin:10px 0 4px; }
 .mine { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px;
   padding:10px 14px; margin:10px 0 14px; box-shadow:var(--shadow); }
-.mine h2 { font-size:16px; margin:0 0 6px; }
-.mine ul { margin:0; padding-left:18px; columns:2 280px; }
-.mine li { break-inside:avoid; margin:2px 0; }
-.mine .past { color:var(--muted); }
+.mine-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin-bottom:10px; }
+.mine h2 { font-size:17px; margin:0; }
+.mine-sum { color:var(--muted); font-size:13.5px; }
+.days { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap:8px; }
+.day { display:flex; gap:12px; align-items:flex-start; padding:9px 12px; border:1px solid var(--line); border-radius:10px;
+  background:var(--bg); }
+.day.today { border-color:var(--now-fg); background:var(--now-bg); }
+.day.past { opacity:.6; }
+.dtile { flex:0 0 46px; text-align:center; border-radius:8px; background:var(--accent); color:var(--card); padding:3px 0 4px; line-height:1.15; }
+.dtile b { display:block; font-size:19px; } .dtile small { font-size:11px; }
+.day.past .dtile { background:var(--muted); }
+.dinfo { min-width:0; flex:1; }
+.dw { font-weight:600; font-size:14px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.shift { font-size:13.5px; margin-top:2px; }
+.shift .who { font-weight:600; color:var(--accent); margin-right:4px; }
+.mine details { margin-top:10px; }
+.mine summary { cursor:pointer; color:var(--link); font-size:13.5px; margin-bottom:8px; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap:16px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:var(--shadow);
   display:flex; flex-direction:column; }
@@ -4651,8 +4663,9 @@ select { border:1px solid var(--line); background:var(--card); color:var(--fg); 
 .t-type { background:var(--accent-soft); color:var(--accent); }
 .t-now { background:var(--now-bg); color:var(--now-fg); } .t-next { background:var(--next-bg); color:var(--next-fg); }
 .t-past { background:var(--past-bg); color:var(--past-fg); }
-.hits { margin:0 14px 8px; padding:6px 10px; background:var(--hit); border-radius:8px; font-size:13.5px; }
-.hits b { margin-right:4px; }
+.hits { margin:0 14px 10px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:13px; }
+.hits .who { font-weight:600; }
+.pill { background:var(--hit); border-radius:999px; padding:2px 10px; }
 .shot { display:block; border-top:1px solid var(--line); background:#fff; cursor:zoom-in; padding:0; border-left:0; border-right:0;
   border-bottom:0; width:100%; }
 .card:not(.big) .shot { max-height:340px; overflow:hidden; position:relative; }
@@ -4704,6 +4717,7 @@ _PUBLIC_ROSTER_JS = """<script>
   const norm = (s) => (s || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().trim();
   const status = (x) => x.end < today ? "past" : x.start > today ? "next" : "now";
   const STATUS = { now: "Đang áp dụng", next: "Sắp tới", past: "Đã qua" };
+  const DOW = ["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const ddmm = (iso) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "";
   const month = (iso) => iso.slice(0, 7);
@@ -4760,19 +4774,55 @@ _PUBLIC_ROSTER_JS = """<script>
       a.onclick = (e) => { e.preventDefault(); st.k = ""; sync(); };
       $("count").append(" ", a);
     }
-    // ô "Lịch của <tên>": mọi ca của người đó trong các lịch đang hiện
+    // ô "Lịch trực của <tên>": mỗi ngày 1 ô (ngày + các ca), sắp tới trước, ca đã qua gom vào mục thu gọn
     const mine = $("mine");
     mine.hidden = true;
     if (q) {
-      const rows = [];
-      shown.forEach((x) => matchName(x, q).forEach((n) => x.duty[n].forEach((s) => rows.push({ n, s, x }))));
-      const people = [...new Set(rows.map((r) => r.n))];
-      if (rows.length && people.length <= 3) {
-        rows.sort((a, b) => a.s[0].localeCompare(b.s[0]));
-        mine.replaceChildren(el("h2", "", `Lịch của ${people.join(", ")}`));
-        const ul = el("ul");
-        rows.forEach((r) => ul.append(el("li", r.s[0] < today ? "past" : "", (people.length > 1 ? r.n + ": " : "") + r.s[1])));
-        mine.append(ul);
+      const byDay = new Map(), seen = new Set();
+      shown.forEach((x) => matchName(x, q).forEach((n) => x.duty[n].forEach(([d, sh]) => {
+        if (seen.has(n + d + sh)) return;          // ngày lễ có thể nằm trong cả ảnh lễ lẫn ảnh tuần
+        seen.add(n + d + sh);
+        if (!byDay.has(d)) byDay.set(d, []);
+        byDay.get(d).push([n, sh]);
+      })));
+      const people = [...new Set([...byDay.values()].flat().map((r) => r[0]))];
+      if (byDay.size && people.length <= 3) {
+        const days = [...byDay.keys()].sort();
+        const next = days.filter((d) => d >= today), past = days.filter((d) => d < today).reverse();
+        const head = el("div", "mine-head");
+        head.append(el("h2", "", `📅 Lịch trực của ${people.join(", ")}`),
+          el("span", "mine-sum", `${next.length} ngày sắp tới · ${past.length} ngày đã qua`));
+        const dayBox = (d) => {
+          const dt = new Date(d + "T00:00:00");
+          const box = el("div", "day" + (d === today ? " today" : d < today ? " past" : ""));
+          const tile = el("div", "dtile");
+          tile.append(el("b", "", d.slice(8)), el("small", "", "Th " + Number(d.slice(5, 7))));
+          const info = el("div", "dinfo");
+          const dw = el("div", "dw", `${DOW[dt.getDay()]} · ${ddmm(d)}`);
+          if (d === today) dw.append(el("span", "tag t-now", "Hôm nay"));
+          info.append(dw);
+          byDay.get(d).forEach(([n, sh]) => {
+            const line = el("div", "shift");
+            if (people.length > 1) line.append(el("span", "who", n));
+            line.append(document.createTextNode(sh));
+            info.append(line);
+          });
+          box.append(tile, info);
+          return box;
+        };
+        const grid1 = el("div", "days");
+        grid1.append(...next.map(dayBox));
+        mine.replaceChildren(head);
+        if (next.length) mine.append(grid1);
+        else mine.append(el("p", "mine-sum", "Không có ca nào sắp tới trong các lịch đang lọc."));
+        if (past.length) {
+          const det = el("details");
+          det.append(el("summary", "", `Xem ${past.length} ngày đã qua`));
+          const grid2 = el("div", "days");
+          grid2.append(...past.map(dayBox));
+          det.append(grid2);
+          mine.append(det);
+        }
         mine.hidden = false;
       }
     }
@@ -4790,7 +4840,10 @@ _PUBLIC_ROSTER_JS = """<script>
       card.append(head);
       if (q) {
         matchName(x, q).forEach((n) => {
-          const p = el("p", "hits"); p.append(el("b", "", n), document.createTextNode(x.duty[n].map((s) => s[1]).join(" · "))); card.append(p);
+          const p = el("div", "hits");
+          p.append(el("span", "who", n + ":"), ...x.duty[n].map(([d, sh]) =>
+            el("span", "pill", `${DOW[new Date(d + "T00:00:00").getDay()]} ${d.slice(8)}/${d.slice(5, 7)} · ${sh}`)));
+          card.append(p);
         });
       }
       const shot = el("button", "shot"); shot.type = "button"; shot.setAttribute("aria-label", "Xem to: " + x.title);

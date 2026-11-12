@@ -253,7 +253,7 @@ def publish_dir(group_id) -> Path:
 
 def load_published(group_id) -> dict:
     """{key: {kind: 'week' | 'le', label, sort / end (ngày ISO đầu / cuối), at, files: [tên ảnh],
-    parts: [{file, type: 't7cn' | 't2t6' | 'le', title, start, end, duty: {acc: [[ngày ISO, 'Thứ 7 14/11 · ca…']]}}] (từ 12/11)}}"""
+    parts: [{file, type: 't7cn' | 't2t6' | 'le', title, start, end}] (từ 12/11; ai trực ca nào: trang lấy từ roster_done)}}"""
     try:
         data = json.loads((publish_dir(group_id) / PUBLISH_INDEX).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
@@ -263,7 +263,7 @@ def load_published(group_id) -> dict:
 
 def publish_images(group_id, key, kind, label, sort, end, images, render, keep_days=400, parts=None):
     """✔ Chốt -> vẽ ảnh lịch (images: [(tên file, html, rộng)]) vào thư mục published + ghi mục lục.
-    parts: mô tả từng ảnh (loại, ngày, ai trực ca nào) cho lọc / tìm tên trên trang /lich-truc.
+    parts: mô tả từng ảnh (loại, ngày đầu / cuối, tiêu đề) cho lọc trên trang /lich-truc.
     Chốt lại cùng tuần -> ghi đè ảnh cũ. Bỏ mục cũ hơn keep_days (~13 tháng, như roster_done)"""
     folder = publish_dir(group_id)
     files = []

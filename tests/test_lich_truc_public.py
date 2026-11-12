@@ -60,21 +60,29 @@ def test_public_page_and_image_whitelist(gid, monkeypatch):
             server.public_roster_image(gid, bad)            # chỉ trả ảnh có trong mục lục
 
 
-def test_parts_with_names_for_search(gid):
-    from web import server
+def test_parts_and_duty_from_roster_done(gid, monkeypatch):
+    from web import config_store, server
 
     sat, sun = datetime.date(2026, 11, 14), datetime.date(2026, 11, 15)
-    cfg = {"shifts": [{"id": "t7_ca4", "name": "Ca 4 Thứ 7 (12h-20h)"}]}
-    cells = {(sat.isoformat(), "t7_ca4"): ["AnhLVb"], (sun.isoformat(), "x"): ["TaoDV"], ("2026-11-20", "t7_ca4"): ["Khac"]}
-    part = server._pub_part(cfg, cells, "w_t7cn.png", "t7cn", "T7 – CN", [sat, sun])
-    assert part["duty"] == {"AnhLVb": [["2026-11-14", "Thứ 7 14/11 · Ca 4 Thứ 7 (12h-20h)"]],
-                            "TaoDV": [["2026-11-15", "CN 15/11 · x"]]}              # ngày ngoài ảnh bị bỏ
+    part = server._pub_part("w_t7cn.png", "t7cn", "T7 – CN", [sat, sun])
+    assert part == {"file": "w_t7cn.png", "type": "t7cn", "title": "T7 – CN", "start": "2026-11-14", "end": "2026-11-15"}
     roster.publish_images(gid, "w", "week", "Tuần", sat.isoformat(), sun.isoformat(),
                           [("w_t7cn.png", "a", 1040)], _fake_render,
                           parts=[part, {**part, "file": "w_t2t6.png"}])                 # ảnh không vẽ -> bỏ part
     assert [p["file"] for p in roster.load_published(gid)["w"]["parts"]] == ["w_t7cn.png"]
+    cfg = {"shifts": [{"id": "t7_som", "name": "Trực sớm Thứ 7 (7h30-11h30)", "kind": "early"},
+                      {"id": "t7_sang", "name": "Thứ 7 hành chính sáng (8h-12h)", "kind": "am"},
+                      {"id": "t7_ca4", "name": "Ca 4 Thứ 7 (12h-20h)", "kind": "ca4"}]}
+    done = {"2026-11-14": {"t7_sang": ["AnhBTVd", "TaoDV"], "t7_som": ["AnhBTVd"], "t7_ca4": ["AnhLVb"], "_at": "x"},
+            "2026-11-20": {"t7_ca4": ["Khac"]}}
+    duty = server._pub_duty(cfg, done, "2026-11-14", "2026-11-15")
+    assert duty == {"AnhBTVd": [["2026-11-14", "Trực sớm Thứ 7 (7h30-11h30)"]],     # trực sớm: không hiện thêm ca sáng
+                    "TaoDV": [["2026-11-14", "Thứ 7 hành chính sáng (8h-12h)"]],
+                    "AnhLVb": [["2026-11-14", "Ca 4 Thứ 7 (12h-20h)"]]}               # ngày ngoài ảnh (20/11) bị bỏ
+    monkeypatch.setattr(config_store, "_entry", lambda *a: {"data": {"roster_done": done}})
+    monkeypatch.setattr(server, "_pub_duty", lambda c, d, s_, e: duty if d is done else {})
     html = server.public_roster_page(gid).body.decode()
-    assert '"AnhLVb"' in html and "roster-data" in html and "</script>" in html
+    assert '"AnhBTVd"' in html and "roster-data" in html and "</script>" in html
 
 
 def test_old_entry_names_from_roster_done(gid, monkeypatch):
