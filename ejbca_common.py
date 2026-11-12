@@ -6,6 +6,22 @@ import threading
 EJBCA_BASE = "https://10.3.10.137:8443/ejbca/adminweb"
 EJBCA_ORIGIN = "https://10.3.10.137:8443"
 EXPIRE_WITHIN_DAYS = 30
+
+
+def _no_proxy_for_ejbca():
+    """Đăng nhập .p12: Playwright tự nối tới EJBCA và theo biến môi trường https_proxy (máy server: proxybsh -> Squid không
+    tới được 10.x -> ERR_CONNECTION_CLOSED; Chrome đi thẳng). Thêm host EJBCA vào NO_PROXY, phải chạy TRƯỚC sync_playwright()
+    (driver Playwright nhận biến môi trường lúc khởi động) -> gọi ngay khi import module."""
+    import os
+    from urllib.parse import urlparse
+    host = urlparse(EJBCA_ORIGIN).hostname
+    for key in ("NO_PROXY", "no_proxy"):
+        items = [x.strip() for x in os.environ.get(key, "").split(",") if x.strip()]
+        if host not in items:
+            os.environ[key] = ",".join(items + [host])
+
+
+_no_proxy_for_ejbca()
 MAX_PAGES = 100                 # chặn vòng lặp vô hạn khi bấm "Next" qua các trang kết quả
 
 # Cửa sổ được phép nhận phím Enter tự động (hộp thoại chọn chứng thư hiện bên trong Chrome)
