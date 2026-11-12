@@ -100,6 +100,9 @@ def _open_profile(page, base_url: str, customer_id: str, incident_id: str):
         pass  # chỉ để mở khung chi tiết như luồng cũ; không mở được vẫn đọc được danh sách thư
 
 
+NEW_MAIL_WAIT_MS = 3000   # chờ danh sách thư khi đọc lại ngay trước Ghi lại (bình thường rỗng -> tốn đủ thời gian này)
+
+
 def _unprocessed_mail_ids(page, wait_ms: int = 8000) -> list[str]:
     """Mail_Id của các thư chưa xử lý trên hồ sơ (theo thứ tự trên trang). Danh sách nạp chậm nên chờ tối đa
     wait_ms; hết thời gian mà không có ô nào thì trả về rỗng."""
@@ -599,6 +602,15 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
             _open_profile(page, base_url, customer_id, incident_id)  # trang có thể đã nạp lại sau thư rác
 
         lap("cập nhật thư")
+        # 12/11: thư MỚI đến trong lúc xử lý (sau bước kiểm tra trước) -> không có trong kế hoạch, Ghi lại sẽ đóng/chuyển hồ sơ
+        # mà sót thư đó (log 608: thư 72421491). Đọc lại danh sách ngay trước Ghi lại; còn thư thì KHÔNG Ghi lại.
+        step = "đọc lại danh sách thư trước Ghi lại"
+        new_mails = _unprocessed_mail_ids(page, wait_ms=NEW_MAIL_WAIT_MS)
+        if new_mails:
+            reason = (f"thư mới đến trong lúc xử lý ({', '.join(new_mails)}) — chưa Ghi lại, "
+                      f"lượt sau xử lý lại cả hồ sơ")
+            print(f"  [CẬP NHẬT THƯ - CHỜ] {reason}")
+            return res("CAP_NHAT_THU_LOI", reason)
         step = "điền NKXL + chọn trạng thái + Ghi lại"
         entries_before = len(_log_entries(page))
         # mã nhãn ĐẦU NKXL (anh HuyLV 05/11): CCS chỉ thêm mã ở cuối, NKXL dài bị cắt mất cuối thì vẫn biết tool chọn nhãn nào

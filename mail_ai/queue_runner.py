@@ -200,6 +200,7 @@ def mark_not_mine(incident_id: str):
 
 # ---- (bản web) ĐÓNG TRÙNG: hồ sơ nhiều thư, mỗi thư 1 ICD. Thư đã xử lý chung ở ICD-A -> ICD của thư đó đóng bằng KXL ----
 DUP_CLOSE_CODE = "KXL"
+DUP_WAIT_MAX = 5          # số lượt chờ thư mới của hồ sơ được xử lý trước khi báo NV đóng tay (~3 phút / lượt)
 HANDLED_PATH = BASE_DIR / "handled_mails.json"      # {"mails": {mail_id: {icd, at}}, "dups": {icd_B: {icd, at}}}
 
 
@@ -243,7 +244,16 @@ def close_duplicate(page, customer_id, dup_iid, main_iid, username, log_rows, it
             return "DRY_RUN_WOULD_DONG_TRUNG"
         left = _cnt._unprocessed_mail_ids(page, wait_ms=2000)
         if left:
-            raise RuntimeError(f"ICD {dup_iid} còn thư chưa xử lý ({', '.join(left)})")
+            # KH gửi thêm thư mới (có ICD riêng trong hàng đợi): CCS chỉ cho đóng khi hồ sơ hết thư chưa xử lý.
+            # Chờ luồng chính xử lý thư đó rồi lượt sau đóng trùng; chờ quá DUP_WAIT_MAX lượt mới báo NV.
+            n = bump_retry(f"dupwait:{dup_iid}")
+            if n <= DUP_WAIT_MAX:
+                msg = (f"ICD {dup_iid} chờ đóng trùng: hồ sơ còn thư chưa xử lý ({', '.join(left)}), "
+                       f"đóng ở lượt sau ({n}/{DUP_WAIT_MAX})")
+                print(f"  [ĐÓNG TRÙNG - CHỜ] {msg}")
+                log_rows.append({**row, "applied": "DONG_TRUNG_CHO", "reasoning": msg})
+                return "DONG_TRUNG_CHO"
+            raise RuntimeError(f"ICD {dup_iid} còn thư chưa xử lý ({', '.join(left)}) sau {n - 1} lượt chờ")
         radio = page.locator(_cnt.STATUS_RADIO_SELECTOR.format(status_id))
         if status_id is None or radio.count() == 0:
             raise RuntimeError(f"không thấy ô trạng thái {DUP_CLOSE_CODE} ({status_id})")
@@ -272,6 +282,7 @@ def close_duplicate(page, customer_id, dup_iid, main_iid, username, log_rows, it
         if err_text:
             raise RuntimeError("CCS từ chối: " + err_text)
         _remember("dups", dup_iid, main_iid)
+        clear_retry(f"dupwait:{dup_iid}")
         msg = f"Đã đóng trùng ICD {dup_iid} bằng {DUP_CLOSE_CODE} (thư đã xử lý chung ở ICD {main_iid})"
         print(f"  [ĐÃ ĐÓNG TRÙNG] {msg}")
         log_rows.append({**row, "applied": "DONG_TRUNG_OK", "reasoning": msg})

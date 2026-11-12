@@ -109,6 +109,8 @@ def outcome(rows, dry) -> tuple:
         return "done", f"AI xử lý xong: đóng trùng ICD {', '.join(dup_ok)} bằng KXL (thư đã xử lý chung ở ICD khác)", label
     if not cat and dup_bad and "HANDOFF_OK" not in by:
         return "error", f"LỖI: {dup_bad[0].get('reasoning', '')[:220]}", label
+    if not cat and "DONG_TRUNG_CHO" in by:
+        return "skip", by["DONG_TRUNG_CHO"].get("reasoning", "")[:220], label
     if "HANDOFF_OK" in by:
         text = by["HANDOFF_OK"].get("reasoning", "")
         return "nv", f"Chuyển NV {_handoff_target(text)}: {_handoff_reason(text)}", label
