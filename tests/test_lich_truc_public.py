@@ -73,6 +73,26 @@ def test_parts_with_names_for_search(gid):
     assert '"AnhLVb"' in html and "roster-data" in html and "</script>" in html
 
 
+def test_old_entry_names_from_roster_done(gid, monkeypatch):
+    """Lịch chốt trước 12/11 (mục lục không có parts) -> tên NV lấy từ roster_done để vẫn tìm được"""
+    import json
+
+    from web import config_store, server
+
+    done = {"2026-11-14": {"t7_ca4": ["TaoDV"], "_at": "x", "_work": {}}, "2026-11-17": {"t26_som": ["AnhLVb"]},
+            "2026-11-21": {"t7_ca4": ["Khac"]}}
+    monkeypatch.setattr(config_store, "_entry", lambda *a: {"data": {"roster_done": done}})
+    roster.publish_images(gid, "w20261109", "week", "Tuần cũ", "2026-11-14", "2026-11-20",
+                          [("w20261109_t7cn.png", "a", 1040), ("w20261109_t2t6.png", "b", 1040)], _fake_render)
+    html = server.public_roster_page(gid).body.decode()
+    data = json.loads(html.split('type="application/json">')[1].split("</script>")[0].replace("<\\/", "</"))
+    by_file = {x["file"]: x for x in data["items"]}
+    assert list(by_file["w20261109_t7cn.png"]["duty"]) == ["TaoDV"]
+    assert (by_file["w20261109_t7cn.png"]["start"], by_file["w20261109_t7cn.png"]["end"]) == ("2026-11-14", "2026-11-15")
+    assert list(by_file["w20261109_t2t6.png"]["duty"]) == ["AnhLVb"]
+    assert by_file["w20261109_t2t6.png"]["start"] == "2026-11-16"
+
+
 def test_page_404_when_nothing_published(gid):
     from web import server
 

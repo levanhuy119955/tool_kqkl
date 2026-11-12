@@ -2947,6 +2947,15 @@ def _pub_part(cfg, cells, file, kind, title, days) -> dict:
             "duty": duty}
 
 
+def _pub_part_from_done(cfg, done, file, kind, title, start, end) -> dict:
+    """Lịch chốt trước 12/11 (mục lục chưa lưu tên): lấy ai trực ca nào từ Lịch đã chốt (roster_done) để vẫn tìm được"""
+    d0, d1 = datetime.fromisoformat(start).date(), datetime.fromisoformat(end).date()
+    days = [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)]
+    cells = {(d.isoformat(), sid): accs for d in days for sid, accs in (done.get(d.isoformat()) or {}).items()
+             if not str(sid).startswith("_") and isinstance(accs, list)}
+    return _pub_part(cfg, cells, file, kind, title, days)
+
+
 def _duty_resync(user, group_id, roster_cfg, draft, work) -> list:
     """(Trong roster.runtime) ✔ Chốt lịch -> tính lại ngay mốc buổi Thứ 7 / CN của Tự động cấu hình trực
     (hôm nay chỉ mốc chưa tới giờ; ngày đã qua bỏ qua). Lỗi không làm hỏng việc chốt lịch"""
@@ -4547,11 +4556,27 @@ def public_roster_page(group_id: int, k: str = ""):
     if not index:
         raise HTTPException(status_code=404, detail="Chưa có lịch trực nào được chốt.")
     items = []
+    old = None                          # (cfg, roster_done) – chỉ nạp khi có lịch chốt trước 12/11 (chưa lưu tên NV)
     for key, v in index.items():
-        parts = v.get("parts") or [     # lịch chốt trước 12/11: chưa có tên NV -> chỉ lọc loại / ngày
-            {"file": f, "type": "le" if v.get("kind") == "le" else "t2t6" if f.endswith("_t2t6.png") else "t7cn",
-             "title": v.get("label", key), "start": v.get("sort", ""), "end": v.get("end", ""), "duty": {}}
-            for f in v.get("files") or []]
+        parts = v.get("parts")
+        if not parts:
+            if old is None:
+                import task_xep_lich as xl
+
+                gdata = config_store._entry("group", str(group_id), roster.TASK_ID)["data"]
+                old = (xl.clean_cfg(gdata.get(xl.CFG_KEY)), gdata.get(xl.DONE_KEY) or {})
+            parts = []
+            for f in v.get("files") or []:
+                kind = "le" if v.get("kind") == "le" else "t2t6" if f.endswith("_t2t6.png") else "t7cn"
+                start = v.get("sort", "")
+                if kind == "t2t6":          # mục tuần cũ: sort = Thứ 7, end = Thứ 6 tuần sau
+                    start = (datetime.fromisoformat(v.get("end", "")).date() - timedelta(days=4)).isoformat()
+                end = (datetime.fromisoformat(start).date() + timedelta(days=1)).isoformat() if kind == "t7cn" \
+                    else v.get("end", "")
+                s, e = datetime.fromisoformat(start), datetime.fromisoformat(end)
+                title = (f"Thứ 7 {s:%d/%m} – Chủ nhật {e:%d/%m/%Y}" if kind == "t7cn" else
+                         f"Ca ngày thường Thứ 2 {s:%d/%m} – Thứ 6 {e:%d/%m/%Y}" if kind == "t2t6" else v.get("label", key))
+                parts.append(_pub_part_from_done(old[0], old[1], f, kind, title, start, end))
         for p in parts:
             items.append({**p, "key": key, "at": v.get("at", ""),
                           "src": f"/lich-truc/{group_id}/anh/{p['file']}?v={v.get('at', '')}"})
@@ -4661,6 +4686,7 @@ _PUBLIC_ROSTER_BODY = """
     <button class="chip" type="button" data-t="le">Lễ</button>
   </div>
   <select id="when" aria-label="Thời gian"></select>
+  <select id="week" aria-label="Tuần"></select>
 </div>
 <p class="count" id="count" aria-live="polite"></p>
 <section class="mine" id="mine" hidden></section>
@@ -4690,11 +4716,27 @@ _PUBLIC_ROSTER_JS = """<script>
   const whenOpts = [["cur", "Đang áp dụng & sắp tới"], ["all", "Tất cả thời gian"],
     ...months.map((m) => [m, `Tháng ${Number(m.slice(5))}/${m.slice(0, 4)}`])];
   $("when").append(...whenOpts.map(([v, t]) => { const o = el("option", "", t); o.value = v; return o; }));
+  // tuần (Thứ 2 – CN) có lịch: 1 lịch thuộc mọi tuần mà khoảng ngày của nó chạm vào
+  const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return isoDay(d); };
+  const mondayOf = (iso) => addDays(iso, -((new Date(iso + "T00:00:00").getDay() + 6) % 7));
+  const weekNo = (mon) => { const th = new Date(addDays(mon, 3) + "T00:00:00"), j1 = new Date(th.getFullYear(), 0, 1);
+    return 1 + Math.floor((th - j1) / 864e5 / 7); };
+  const weeks = new Set();
+  D.items.forEach((x) => { for (let m = mondayOf(x.start); m <= x.end; m = addDays(m, 7)) weeks.add(m); });
+  const weekOpts = [["", "Mọi tuần"], ...[...weeks].sort().reverse().map((m) => {
+    const sun = addDays(m, 6);
+    return [m, `Tuần ${weekNo(m)} · ${m.slice(8)}/${m.slice(5, 7)} – ${sun.slice(8)}/${sun.slice(5, 7)}/${sun.slice(0, 4)}`
+      + (m <= today && today <= sun ? " (tuần này)" : "")];
+  })];
+  $("week").append(...weekOpts.map(([v, t]) => { const o = el("option", "", t); o.value = v; return o; }));
 
   // trạng thái lọc: lấy từ link (?q=&t=&m=) để gửi link cho nhau
   const qs = new URLSearchParams(location.search);
-  const st = { q: qs.get("q") || "", t: qs.get("t") || "", m: qs.get("m") || (D.k || !hasCurrent ? "all" : "cur"), k: D.k || "" };
+  const st = { q: qs.get("q") || "", t: qs.get("t") || "", m: qs.get("m") || (D.k || !hasCurrent ? "all" : "cur"), k: D.k || "",
+    w: qs.get("w") || "" };
   if (!whenOpts.some(([v]) => v === st.m)) st.m = "all";
+  if (!weeks.has(st.w)) st.w = "";
   $("q").value = st.q;
 
   const matchName = (x, q) => Object.keys(x.duty || {}).filter((n) => norm(n).includes(q));
@@ -4702,17 +4744,17 @@ _PUBLIC_ROSTER_JS = """<script>
     const q = norm(st.q);
     document.querySelectorAll("#types .chip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === st.t)));
     $("when").value = st.m;
+    $("week").value = st.w;
     $("q-clear").hidden = !st.q;
     const shown = D.items.filter((x) => (!st.k || x.key === st.k) && (!st.t || x.type === st.t)
+      && (!st.w || (x.start <= addDays(st.w, 6) && st.w <= x.end))
       && (st.m === "all" || (st.m === "cur" ? status(x) !== "past" : month(x.start) <= st.m && st.m <= month(x.end)))
       && (!q || matchName(x, q).length));
     // hiện tại & sắp tới: gần nhất trước; còn lại: mới nhất trước
     if (st.m === "cur") shown.sort((a, b) => a.start.localeCompare(b.start) || a.type.localeCompare(b.type));
     const grid = $("grid");
     grid.replaceChildren();
-    const noOld = q && D.items.some((x) => !Object.keys(x.duty || {}).length);
-    $("count").textContent = (st.k ? "Đang xem 1 lịch · " : "") + `${shown.length} ảnh lịch`
-      + (noOld ? " · (lịch chốt trước 12/11/2026 chưa tìm được theo tên)" : "");
+    $("count").textContent = (st.k ? "Đang xem 1 lịch · " : "") + `${shown.length} ảnh lịch`;
     if (st.k) {
       const a = el("a", "", "« Xem tất cả lịch"); a.href = location.pathname;
       a.onclick = (e) => { e.preventDefault(); st.k = ""; sync(); };
@@ -4769,6 +4811,7 @@ _PUBLIC_ROSTER_JS = """<script>
     if (st.t) p.set("t", st.t);
     if (st.m !== (hasCurrent ? "cur" : "all")) p.set("m", st.m);
     if (st.k) p.set("k", st.k);
+    if (st.w) p.set("w", st.w);
     history.replaceState(null, "", location.pathname + (p.toString() ? "?" + p : ""));
     render();
   };
@@ -4787,6 +4830,8 @@ _PUBLIC_ROSTER_JS = """<script>
   $("q-clear").onclick = () => { st.q = ""; $("q").value = ""; $("q").focus(); sync(); };
   $("types").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) { st.t = b.dataset.t; sync(); } });
   $("when").onchange = () => { st.m = $("when").value; sync(); };
+  // chọn 1 tuần cụ thể -> bỏ giới hạn 'đang áp dụng' / tháng (kẻo tuần cũ ra trống)
+  $("week").onchange = () => { st.w = $("week").value; if (st.w) st.m = "all"; sync(); };
   render();
 })();
 </script>"""
