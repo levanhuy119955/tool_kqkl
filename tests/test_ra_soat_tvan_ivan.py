@@ -76,6 +76,40 @@ def test_group_by_mst_and_one_line_error():
     assert g[0]["Loại"] == "Gửi hồ sơ, Gửi phụ lục"
 
 
+def test_group_by_mst_v11_fields():
+    from web.tasks.ra_soat_tvan_ivan import group_by_mst
+    rows = [{"taxCode": "A", "applicationName": "TK GTGT", "declarationPeriod": "10/2026", "declarationType": "Chính thức"},
+            {"taxCode": "A", "applicationName": "TK GTGT", "declarationPeriod": "10/2026", "declarationType": "Bổ sung"},
+            {"taxCode": "B", "applicationName": "", "declarationPeriod": "", "declarationType": ""}]
+    a, b = group_by_mst(rows)
+    assert (a["Tên tờ khai"], a["Kỳ kê khai"], a["Chính thức / Bổ sung"]) == ("TK GTGT", "10/2026", "Chính thức, Bổ sung")
+    assert b["Tên tờ khai"] == b["Kỳ kê khai"] == ""
+
+
+def test_exclude_resubmitted_only_api3():
+    from datetime import date as d
+
+    from web.tasks import ra_soat_tvan_ivan as m
+    calls = []
+
+    class _Http:
+        def post(self, url, **kw):
+            return _Resp({"IsOk": True, "Object": {"access_token": "t"}})
+
+        def get(self, url, params=None, **kw):
+            calls.append((url.rsplit("/", 1)[-1], params))
+            return _Resp({"IsOk": True, "Object": {"transactions": [], "hasNextPage": False}})
+    old = m._http
+    m._http = lambda base, proxy="": _Http()
+    try:
+        m.tvan_check("https://x", "g", "t", d(2026, 10, 19), d(2026, 10, 21), d(2026, 10, 19), d(2026, 10, 21))
+    finally:
+        m._http = old
+    q = dict(calls)
+    assert q["failed-transactions"]["excludeResubmitted"] == "true"
+    assert "excludeResubmitted" not in q["cg-applications"]
+
+
 def test_drop_test_mst():
     from web.tasks.ra_soat_tvan_ivan import drop_test, skip_list
     rows = [{"taxCode": "0101360697-999"}, {"taxCodeOrUnitCode": "0101360697-999 "}, {"taxCode": "0102"}]

@@ -2,8 +2,8 @@
 được thông báo trả về) để chủ động hỗ trợ trước khi bị phạt. Gọi API Thống kê giao dịch (tài liệu API_ThongKeGiaoDich_*.md)
 -> đoạn 'Kết quả thực hiện' để copy, Excel danh sách khi có phát sinh, gửi Vala (tùy chọn).
 
-- TVAN API 3 (chưa nhận TB Bước 1): N ngày sát hạn (mặc định 19–21), chỉ 'Gửi hồ sơ' / 'Gửi phụ lục'. API 3 tính từng
-  lần gửi (lần lỗi đã gửi lại thành công vẫn có) -> chỉ rà sát hạn, khi KH không còn kịp tự gửi lại.
+- TVAN API 3 (không nhận được TB/kết quả): N ngày sát hạn (mặc định 19–21), chỉ 'Gửi hồ sơ' / 'Gửi phụ lục'. Bản 1.1:
+  excludeResubmitted=true -> bỏ lần lỗi KH đã gửi lại cùng tờ khai/kỳ/loại và Thuế tiếp nhận (xét tới lúc gọi API).
 - TVAN API 4 (hồ sơ CG = chưa hoàn tất gửi, theo trạng thái hiện tại): cùng khoảng ngày với API 3.
 - IVAN API 4 (giao dịch treo, chưa có mã GD) lọc trạng thái hiện tại CXL (3,4) + ERR (8), N ngày cuối tháng.
 - TVAN bỏ giao dịch tài khoản nội bộ Bkav (excludeInternal); cả 2 bỏ MST test ở tab Cấu hình.
@@ -94,12 +94,12 @@ def _tvan_token(http, base, guid, token):
     return tok
 
 
-def _tvan_list(http, base, tok, path, label, day_from, day_to, stop_event):
+def _tvan_list(http, base, tok, path, label, day_from, day_to, stop_event, extra=None):
     size = 500                                           # TVAN khuyên 100–500 (tối đa 1000)
 
     def call(page):
         q = {"fromDate": day_from.isoformat(), "toDate": day_to.isoformat(), "excludeInternal": "true",
-             "pageNumber": page, "pageSize": size}
+             "pageNumber": page, "pageSize": size, **(extra or {})}
         return _obj(http.get(f"{base}/api/v1/statistics/{path}", params=q,
                                  headers={"Authorization": f"Bearer {tok}"}, timeout=90), label)
     return [r for r in _fetch_all(call, size, stop_event)[0] if isinstance(r, dict)]
@@ -110,7 +110,9 @@ def tvan_check(base, guid, token, fail_from, fail_to, cg_from, cg_to, stop_event
     base = base.rstrip("/")
     http = _http(base, proxy)
     tok = _tvan_token(http, base, guid, token)
-    failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event)
+    # chỉ API 3 có excludeResubmitted (bản 1.1): bỏ lần lỗi KH đã gửi lại và Thuế tiếp nhận
+    failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event,
+                        extra={"excludeResubmitted": "true"})
     failed = [r for r in failed if r.get("transactionType") in TVAN_SEND_TYPES
               and not any(x in str(r.get("errorDescription") or "") for x in TVAN_SKIP_ERRORS)]
     cg = _tvan_list(http, base, tok, "cg-applications", "TVAN API 4", cg_from, cg_to, stop_event)
@@ -174,8 +176,13 @@ def group_by_mst(rows):
     out = []
     for mst, items in groups.items():
         items = sorted(items, key=lambda x: str(x.get("transactionTime") or ""))
+
+        def uniq(key):                                   # bản 1.1: applicationName / declarationPeriod / declarationType
+            return ", ".join(dict.fromkeys(str(x.get(key) or "").strip() for x in items if x.get(key)))
         out.append({"MST": mst, "Số lần gửi lỗi": len(items),
                     "Loại": ", ".join(sorted({str(x.get("transactionType") or "") for x in items})),
+                    "Tên tờ khai": uniq("applicationName"), "Kỳ kê khai": uniq("declarationPeriod"),
+                    "Chính thức / Bổ sung": uniq("declarationType"),
                     "Lần đầu": _time(items[0].get("transactionTime")), "Lần cuối": _time(items[-1].get("transactionTime")),
                     "Lỗi lần cuối": _err(items[-1])})
     return sorted(out, key=lambda g: (-g["Số lần gửi lỗi"], g["Lần cuối"]))
@@ -337,7 +344,7 @@ TASK = TaskSpec(
         Param("tvan_day", "TVAN: ngày hạn cuối kỳ kê khai", "date", "last_21",
               "Mặc định ngày 21 gần nhất đã qua."),
         Param("tvan_days", "TVAN: rà thêm bao nhiêu ngày trước hạn", "number", 2,
-              "Áp dụng cho cả 'chưa nhận TB Bước 1' và 'hồ sơ treo CG'. 0 = chỉ ngày hạn; 2 = 19–21. API Bước 1 tính từng lần gửi, lần lỗi đã gửi lại thành công vẫn có -> chỉ rà sát hạn.",
+              "Áp dụng cho cả 'chưa nhận TB Bước 1' và 'hồ sơ treo CG'. 0 = chỉ ngày hạn; 2 = 19–21. Lần lỗi KH đã gửi lại và Thuế tiếp nhận được tự bỏ (xét tới lúc chạy).",
               minimum=0, maximum=30),
         Param("ivan_to", "IVAN: ngày cuối tháng", "date", "prev_month_end", "Mặc định ngày cuối tháng trước."),
         Param("ivan_days", "IVAN: số ngày cuối tháng", "number", 2,
