@@ -488,8 +488,12 @@
       + "AI chọn nhãn ngoài nhóm → chuyển NV. Yêu cầu phụ khác (vd hỏi thêm gia hạn) vẫn được tạo ICD phụ.",
     status: "Đã duyệt: AI chỉ chọn trong nhóm nhãn.\nMới: tiêu đề vừa lấy từ CCS, chưa duyệt → AI tự chọn nhãn theo nội dung "
       + "(chỉ được báo tình huống / sản phẩm), không khóa nhóm.",
-    templates: "Các thư mẫu trên CCS dùng tiêu đề này và các Work chứa chúng.\n"
-      + "Ví dụ: '01_RMS_Báo giá MM CKS DN_Bản ĐK' – Work 64, 131",
+    templates: "Trên CCS nhiều thư mẫu (khác tên, khác nội dung) có thể dùng CHUNG 1 tiêu đề. Bấm để xem các thư mẫu đó: "
+      + "tên mẫu, Id trên CCS (Quản lý thư → Thư mẫu) và Work chứa mẫu.\n"
+      + "Dùng để hiểu tiêu đề này được NV gửi trong tình huống nào -> chọn nhóm nhãn cho đúng. Chỉ để xem, tool không dùng "
+      + "tên mẫu để xử lý mail (khách trả lời chỉ còn tiêu đề).\n"
+      + "Ví dụ tiêu đề 'Báo giá và hướng dẫn hoàn thiện thủ tục đăng ký dịch vụ chứng thực chữ ký số công cộng Bkav CA' "
+      + "có 16 mẫu: 01_USB_Báo giá MM CKS DN, 02_USB_Báo giá MM CKS CNDN, HSM_Báo giá MM HSM ký HĐĐT… -> đều là mua mới CKS.",
   };
 
   const thuMauEditor = (value, onChange, options = {}) => {
@@ -579,8 +583,9 @@
         const subj = el("div", "mai-subject");
         subj.append(el("span", "", r.subject), el("span", "mai-muted", ` ${r.situation || ""}${r.product ? " · " + r.product : ""}`));
         const det = el("details", "mai-templates");
-        const sum = el("summary", "mai-muted", `${(r.templates || []).length} thư mẫu`);
+        const sum = el("summary", "mai-muted", `Xem ${(r.templates || []).length} thư mẫu CCS dùng tiêu đề này `);
         sum.title = THU_MAU_TIPS.templates;
+        sum.append(tipIcon(THU_MAU_TIPS.templates));
         det.append(sum, ...(r.templates || []).map((t) => el("div", "mai-muted", `${t.name} (Id ${t.id}) – Work ${(t.works || []).join(", ")}`)));
         subj.append(det);
         const status = el("select");
