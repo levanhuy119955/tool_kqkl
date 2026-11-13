@@ -3702,6 +3702,34 @@ def api_gan_thu_summary(request: Request, group_id: int, date_from: str = "", da
 
 
 # ==================== Xử lý mail tự động – tab 📊 Tổng kết (đọc nhật ký từng hồ sơ mail_ai_log.jsonl) ====================
+@app.post("/api/mail-ai/groups/{group_id}/thu-mau/fetch")
+async def api_mail_ai_thu_mau_fetch(request: Request, group_id: int):
+    """Nút 'Lấy thư mẫu từ CCS': lượt phụ của task Mail AI (chỉ đọc, tài khoản CCS người bấm), chạy được cả khi task
+    đang chạy liên tục. Kết quả: thu_mau_ccs.json -> GET .../thu-mau/report"""
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _task_group_access(user, group_id, "xu_ly_mail_ai", edit=True)
+    task = task_catalog()["xu_ly_mail_ai"]
+    try:
+        run = await asyncio.to_thread(run_manager.create_run, user, task, group_id, {"action": "lay_thu_mau", "_side": True})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse({"run": _run_json(run)}, status_code=202)
+
+
+@app.get("/api/mail-ai/groups/{group_id}/thu-mau/report")
+def api_mail_ai_thu_mau_report(request: Request, group_id: int):
+    user = _require_api_user(request)
+    _task_group_access(user, group_id, "xu_ly_mail_ai")
+    from web.tasks.xu_ly_mail_ai import THU_MAU_FILE
+
+    path = settings.DATA_ROOT / "groups" / str(int(group_id)) / "xu_ly_mail_ai" / THU_MAU_FILE
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 @app.get("/api/mail-ai/groups/{group_id}/summary")
 def api_mail_ai_summary(request: Request, group_id: int, date_from: str = "", date_to: str = "", kind: str = "",
                         hide_dry: bool = False):

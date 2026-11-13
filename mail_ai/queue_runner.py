@@ -1372,9 +1372,15 @@ def run_pass(page, log_rows: list, username: str, password: str):
         _cnt.lap("đọc thư")
         print(f"  Tiêu đề: {mail['subject']}")
         subject_rule = subject_rules.match(mail["subject"])
-        if subject_rule:
-            print(f"  Mẫu thư Bkav: {subject_rule['dept'] or '?'} ('{subject_rule['pattern']}') – nhãn được chọn: "
-                  f"{', '.join(subject_rule['labels']) or 'chưa xác định'}")
+        if subject_rule and subject_rule.get("_new"):
+            print(f"  Thư mẫu Bkav (MỚI – chưa duyệt): {subject_rule['dept']} – AI tự chọn nhãn, không khóa nhóm.")
+            print("  💡 Gợi ý: duyệt nhãn cho tiêu đề này ở tab Cấu hình → Thư mẫu & nhãn để khóa nhóm.")
+        elif subject_rule:
+            print(f"  {'Thư mẫu' if subject_rules.NEW_MODE else 'Mẫu thư'} Bkav: {subject_rule['dept'] or '?'} "
+                  f"('{subject_rule['pattern']}') – nhãn được chọn: {', '.join(subject_rule['labels']) or 'chưa xác định'}")
+        elif subject_rules.NEW_MODE and subject_rules.thu_mau.looks_bkav(mail["subject"]):
+            print("  💡 Gợi ý: tiêu đề có dạng thư Bkav nhưng chưa có trong bảng Thư mẫu – bấm 'Lấy thư mẫu từ CCS' "
+                  "hoặc thêm Work chứa thư mẫu này (tab Cấu hình → Thư mẫu & nhãn).")
 
         # Khóa gồm cả mail_id: KH trả lời thêm trong cùng Incident → mail mới → phân loại lại.
         cache_key = f"{incident_id}:{mail_id}"
@@ -1442,6 +1448,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
             if conf < threshold_for(req["category"]):
                 print(f"  [BỎ QUA - CONFIDENCE THẤP] {req['category']} "
                       f"(conf={conf} < {threshold_for(req['category'])}) — để NV tự xử lý.")
+                print("  💡 Gợi ý: AI ngập ngừng – nếu ca kiểu này hay gặp, xem lại mô tả nhãn trong 'Nhãn phân loại' "
+                      "hoặc ngưỡng riêng của nhãn (tab Cấu hình).")
                 log_rows.append({**item, **mail, **req, "applied": "SKIPPED_LOW_CONFIDENCE"})
                 return False
             return True
@@ -1510,6 +1518,9 @@ def run_pass(page, log_rows: list, username: str, password: str):
             why = (f"AI chọn {', '.join(off_group)} ngoài nhóm nhãn của thư trả lời bộ phận "
                    f"{subject_rule['dept'] or subject_rule['pattern']} ({', '.join(subject_rule['labels'])})")
             print(f"  [NGOÀI NHÓM MẪU THƯ] {why} — để NV xử lý.")
+            print(f"  💡 Gợi ý: nếu AI đúng, thêm {', '.join(off_group)} vào nhóm nhãn của "
+                  + (f"tiêu đề '{subject_rule['pattern']}' (tab Cấu hình → Thư mẫu & nhãn)." if subject_rules.NEW_MODE
+                     else f"mẫu '{subject_rule['pattern']}' (tab Cấu hình → Mẫu tiêu đề thư Bkav)."))
             log_rows.append({**item, **mail, **primary_req, "applied": "SKIPPED_OUT_OF_GROUP", "reasoning": why})
             try_handoff(why, primary_req)
             return
@@ -1712,6 +1723,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
 
             if status_id is None:
                 print(f"  [CẢNH BÁO] Nhãn {req['category']} không có incident_status_id map sẵn — bỏ qua.")
+                print(f"  💡 Gợi ý: điền 'Mã trạng thái xử lý' cho nhãn {req['category']} (tab Cấu hình → Nhãn phân loại).")
                 log_rows.append({**item, "incident_id_target": target_incident_id, **mail, **req,
                                   "applied": "SKIPPED_NO_MAPPING"})
                 if target_incident_id == incident_id:  # hồ sơ gốc: nhãn chưa có mã → chuyển NV (nếu đã cấu hình)

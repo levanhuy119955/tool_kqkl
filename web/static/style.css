@@ -2869,7 +2869,13 @@ details.nav-category .nav-task.is-active, .nav-task.is-active {
 .mai-rule.mai-rule-head { border-top: 0; background: var(--surface-subtle); color: var(--text-muted); font-size: 12px; font-weight: 600; }
 .mai-rule input { width: 100%; min-width: 0; }
 .mai-rule .mai-chips .mai-badge { align-self: center; }
-@media (max-width: 760px) { .mai-rule { grid-template-columns: 1fr; } .mai-rule.mai-rule-head { display: none; } }
+.mai-thu-mau .mai-rule { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) minmax(120px, 0.8fr) auto; }
+.mai-rule.is-new { background: var(--warning-soft, var(--surface-subtle)); }
+.mai-subject { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.mai-templates summary { cursor: pointer; }
+.mai-tip { cursor: help; color: var(--accent); font-weight: 600; }
+.mai-report .mai-card .mai-rule { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto; border-top: 1px solid var(--border); }
+@media (max-width: 760px) { .mai-rule, .mai-thu-mau .mai-rule, .mai-report .mai-card .mai-rule { grid-template-columns: 1fr; } .mai-rule.mai-rule-head { display: none; } }
 /* ===== Tổng quan: Cần xử lý ngay · Kết quả hôm nay · Lịch sắp chạy ===== */
 .attention-section { border-color: var(--danger); }
 .attention-list { display: grid; gap: 8px; }

@@ -216,3 +216,97 @@ Chỉ chạy khi hồ sơ đang chứa mail không có ICD nào đạt 12.1.
 ### 12.5 Còn chờ
 - Danh sách Work cho từng nhãn: KHÔNG cần NV điền file. Giữ cấu hình hiện có; anh HuyLV tự rà lại và bổ sung Work trên tab Cấu hình.
 - Chưa kiểm tra popup "Tạo ICD" có dùng được khi mở hồ sơ khác (hồ sơ không chứa mail) hay không.
+
+## 13. Nhận diện nhãn theo Thư mẫu CCS (trao đổi với anh HuyLV 13/11/2026 – CHƯA code, chờ duyệt)
+
+### 13.1 Vì sao làm lại
+- Hồ sơ 173732739: tiêu đề khớp mẫu ngắn "…Báo giá và hướng dẫn hoàn thiện thủ tục đăng ký dịch vụ" (nhóm Kinh doanh - thanh toán, không có MuaCKS). Thực tế cả 19 thư mẫu mang tiêu đề này đều là báo giá **mua mới CKS/HSM/RMS** → AI chọn đúng MuaCKS nhưng bị chuyển NV oan.
+- Bảng "Mẫu tiêu đề thư Bkav" (29/10) lập từ log, so **một đoạn chữ con**: mẫu ngắn ăn trùm mẫu cụ thể, và 71/139 tiêu đề thư mẫu không khớp mẫu nào.
+- CCS có sẵn nguồn chuẩn: **Quản lý thư → Thư mẫu** (`Managements/Mail/SampleMail.aspx?TypeSample=1&F=43`), lọc theo Work. Đọc thử 13/11: 70 Work, 325 thư mẫu, 147 tiêu đề (file `Desktop\thu_mau_ccs_1311.json`).
+
+### 13.2 Phát hiện từ dữ liệu
+- Một thư mẫu gắn vào **nhiều Work** (vd mẫu "01_USB_Báo giá MM CKS DN" ở 7 Work, cả MM lẫn GH, Công nợ) → Work của thư mẫu KHÔNG quyết định nhãn.
+- **Tiêu đề** đủ phân biệt mua mới / gia hạn / cấp lại / kỹ thuật / thanh toán… (trừ 2 tiêu đề báo giá eChungtu, eContract dùng chung cho MM và GH).
+- Một tiêu đề vẫn có **nhiều nhãn** (khách trả lời thư báo giá có thể đồng ý mua, hỏi thanh toán, hoặc cảm ơn) → giữ cấu trúc "nhóm nhãn" như hiện nay.
+- Thư kỹ thuật dùng tiêu đề chung ("Thư hỗ trợ kỹ thuật từ Trung tâm Khách hàng Bkav" – 35 mẫu). Nhóm nhãn kỹ thuật: HTKT (CKS/BHXH/IVAN/TVAN → Work 59), eHDKT (hóa đơn điện tử → Work 418), HTKT_SuaMau (sửa mẫu hóa đơn → Work 337), DXLAC, KXL. AI đọc nội dung để chọn sản phẩm.
+
+### 13.3 Cấu hình: gộp còn **1 mục "Thư mẫu & nhãn"** (thay hẳn "Mẫu tiêu đề thư Bkav")
+Yêu cầu của anh: đơn giản, dễ dùng, ít ô cấu hình, mỗi chỗ có tooltip ⓘ giải thích kèm ví dụ.
+
+Một màn hình duy nhất, từ trên xuống:
+1. **Dòng "Work lấy thư mẫu"** – ô gõ số Work, cách nhau dấu phẩy (mặc định 70 Work đã đọc 13/11). Bên cạnh là nút **[Lấy thư mẫu từ CCS]**.
+2. **Bảng tiêu đề thư mẫu** – mỗi dòng 1 tiêu đề: tiêu đề · nhóm nhãn (chọn nhiều) · trạng thái (Đã duyệt / Mới) · nút ▸ xem các mẫu và Work. Ô tìm kiếm trên bảng.
+
+Bỏ so với bản hiện tại: ô "bộ phận gửi" (thay bằng tình huống tool tự suy, chỉ để hiển thị), các mẫu cũ dạng đoạn chữ con (147 tiêu đề mới đã phủ hết 20 mẫu cũ), bảng ánh xạ tình huống → nhãn (nằm trong code, chỉ dùng để gợi ý; anh vẫn duyệt từng gợi ý).
+Dữ liệu đọc từ CCS lưu file `thu_mau_ccs.json` trong thư mục dữ liệu task (không phải ô cấu hình).
+
+### 13.4 So khớp khi xử lý mail
+1. Bỏ tiền tố trả lời/chuyển tiếp lặp lại (Re:, RE:, Fwd:, FW:, TL:, Trả lời:…), bỏ dấu, chữ thường, gộp khoảng trắng, bỏ dấu chấm cuối.
+2. **Khớp nguyên văn** với tiêu đề trong bảng:
+   - Dòng **Đã duyệt**: AI chỉ chọn yêu cầu chính trong nhóm nhãn; chọn ngoài nhóm → chuyển NV (như hiện nay).
+   - Dòng **Mới**: chỉ báo cho AI biết tình huống + sản phẩm, KHÔNG khóa nhóm.
+3. Không khớp → AI tự chọn như thư khách tự gửi.
+
+### 13.5 Nút "Lấy thư mẫu từ CCS" (chạy tay)
+- Tool dùng tài khoản CCS của task, đọc lần lượt từng Work trong dòng "Work lấy thư mẫu" (chỉ đọc, ~1–2 phút cho 70 Work).
+- Nếu task đang chạy liên tục: làm ở khoảng nghỉ giữa 2 lần quét hàng đợi (dùng chung trình duyệt đã đăng nhập, tránh 2 phiên cùng tài khoản đá nhau). Kiểm tra lại khi code.
+- Kết quả hiện ngay dưới nút, dạng **bảng ngắn**, chia 3 mức:
+
+| Thay đổi | Xử lý |
+|---|---|
+| Mẫu mới, tiêu đề **đã có** trong bảng | Tự thêm vào danh sách mẫu, nhãn giữ nguyên. Chỉ báo "+3 mẫu vào tiêu đề có sẵn". |
+| Tiêu đề mới, tool nhận ra tình huống + sản phẩm | Dòng mới kèm nhãn gợi ý + nút **[Cập nhật]**; có nút **[Cập nhật tất cả]** |
+| Tiêu đề mới tool không nhận ra / tình huống chưa có nhãn | Dòng mới, nhãn để trống, anh chọn nhãn → **[Lưu]** |
+| Mẫu không còn trên CCS | Báo "đã gỡ trên CCS", không tự xóa dòng |
+| Work đọc ra 0 mẫu / lỗi | Báo kèm gợi ý: kiểm tra số Work hoặc bỏ khỏi danh sách |
+
+- Gợi ý dùng **quy tắc từ khóa** trên tiêu đề + tên mẫu (không gọi AI): "Báo giá… đăng ký / MM" → mua mới, "gia hạn / thời hạn sử dụng / GH" → gia hạn, "cấp lại" → cấp lại, "Thư hỗ trợ kỹ thuật" → kỹ thuật, "chuyển khoản / thanh toán" → công nợ…; sản phẩm theo "eHoadon / IVAN / TVAN / RemoteSigning…".
+- Không có gì mới → 1 dòng: "Không có thư mẫu mới – vẫn N mẫu / M tiêu đề như lần lấy trước (thời điểm)". Tab Nhật ký chỉ ghi 1 câu tóm tắt.
+
+### 13.5b Tooltip ⓘ (nội dung dự kiến)
+| Chỗ | Tooltip |
+|---|---|
+| Work lấy thư mẫu | "Các Work trên CCS (Quản lý thư → Thư mẫu) mà tool đọc để lấy tiêu đề thư Bkav gửi khách. Thêm Work: gõ thêm số rồi bấm Lấy thư mẫu. Ví dụ: 64, 131, 59, 418, 337" |
+| Nút Lấy thư mẫu | "Đọc lại thư mẫu trên CCS (chỉ đọc, không sửa gì). Mẫu mới thuộc tiêu đề đã có → tự thêm. Tiêu đề mới → hiện để anh duyệt nhãn. Mất khoảng 1–2 phút." |
+| Cột Tiêu đề | "Tiêu đề thư Bkav gửi khách. Khách trả lời → thư có 'Re: <tiêu đề>' → tool nhận ra khách đang trả lời thư nào. Ví dụ: 'Re: Trung tâm CSKH Bkav CA: Báo giá và hướng dẫn hoàn thiện thủ tục đăng ký dịch vụ chứng thực chữ ký số từ xa Bkav RemoteSigning'" |
+| Cột Nhóm nhãn | "Các nhãn AI được chọn khi khách trả lời thư này. Chọn đủ các khả năng khách hay trả lời. Ví dụ thư báo giá mua CKS: MuaCKS (khách đồng ý mua), CongNoCA (hỏi chuyển khoản), KXL (cảm ơn). AI chọn nhãn ngoài nhóm → chuyển NV." |
+| Trạng thái | "Đã duyệt: AI bị giới hạn trong nhóm nhãn. Mới: tiêu đề vừa lấy từ CCS, chưa duyệt – AI tự chọn nhãn, chỉ được báo tình huống/sản phẩm." |
+| Nút ▸ mẫu | "Các thư mẫu CCS dùng tiêu đề này và Work chứa chúng. Ví dụ: '01_RMS_Báo giá MM CKS DN_Bản ĐK' – Work 64, 131" |
+
+### 13.6 Dữ liệu ban đầu (nạp khi code xong)
+- 147 tiêu đề đọc 13/11, nhóm nhãn theo `Desktop\phan_loai_tieu_de_thu_mau_1311.csv`, trạng thái Đã duyệt, trừ các chỉnh của NV dưới đây.
+- NV chọn (file `tinh_huong_chua_co_nhan_1311.csv`, 13/11):
+  - 7 tiêu đề **Chuyển nhượng** + 12 tiêu đề **Dừng / thu hồi / tạm ngừng / hoàn trả thiết bị / hủy HĐ** → **HOPDONG** (Work 129, nhãn đã có).
+  - 6 tiêu đề **Hồ sơ** (gửi / bổ sung / ký hồ sơ điện tử, thông tin tài khoản và địa chỉ chuyển phát) → NV ghi "CongNo" Work 237. **Không thêm nhãn mới** (anh HuyLV 13/11: bộ nhãn hiện tại đủ, 1 nhãn dùng cho nhiều tình huống) → dùng nhãn công nợ có sẵn (chờ anh chốt CongNoCA Work 236 hay sửa Work).
+  - 29 tiêu đề còn lại (khác, AIBooks, eContract, Bkav Pro, mua mới TVAN, thanh toán chung): giữ nhóm nhãn tool gợi ý.
+  - Mỗi nhóm luôn có KXL (khách cảm ơn / đã xong).
+- **Giữ nguyên bộ nhãn hiện có**, không thêm nhãn. Trường hợp tool không chắc (AI conf thấp, ngoài nhóm, không có nhãn phù hợp) → chuyển NV theo luồng hiện tại.
+
+### 13.7 Gợi ý trong log xử lý mail (`💡 Gợi ý:`)
+| Tình huống | Gợi ý |
+|---|---|
+| Yêu cầu chính ngoài nhóm của tiêu đề đã duyệt | "Nếu AI đúng: thêm <nhãn> vào nhóm của tiêu đề '…' (Cấu hình → Tiêu đề thư mẫu)" |
+| Tiêu đề có dạng thư Bkav ("Trung tâm … Bkav", "Thư hỗ trợ …") nhưng không có trong bảng | "Tiêu đề chưa có trong bảng thư mẫu: bấm Lấy thư mẫu, hoặc thêm Work chứa mẫu này" |
+| Tiêu đề chưa duyệt | "Tiêu đề '…' chưa duyệt nhãn – AI đã tự chọn; duyệt để khóa nhóm" |
+| AI chưa chắc / không có nhãn phù hợp | "Có thể thiếu nhãn cho tình huống '…' – cân nhắc thêm nhãn" |
+| Nhãn chưa có Work / chuyển Work lỗi | "Nhãn X chưa có Work / Work sai – kiểm tra mục Nhãn" |
+- Tab Tổng kết đếm gợi ý lặp lại (vd "12 ca ngoài nhóm cùng tiêu đề '…'") để biết sửa chỗ nào trước.
+
+### 13.8 Không làm (lần này)
+- Tự lấy thư mẫu định kỳ (anh chọn chạy tay).
+- Dùng AI để gợi ý nhãn cho tiêu đề mới.
+- So nội dung thư Bkav được trích trong thư khách với nội dung từng mẫu (để biết chính xác mẫu nào) – để sau, nếu tiêu đề chung vẫn gây sai nhiều.
+
+### 13.9 Còn chờ trước khi code
+- 6 tiêu đề Hồ sơ: dùng CongNoCA (Work 236) hay Work 237 – anh chốt.
+- Anh duyệt mục 13.3–13.7.
+
+### 13.10 Đã code (13/11/2026 – chưa commit, chưa chạy trên CCS thật)
+- **Nút bật qua lại** (anh chốt): ô "Cách nhận diện tiêu đề thư Bkav" = **Cũ** (mặc định, y như trước) / **Mới**. Hai bảng giữ nguyên, đổi lúc nào cũng được; lượt đang chạy áp dụng khi chạy lại lượt.
+- Các mục cấu hình khác của task giữ nguyên.
+- `mail_ai/thu_mau.py` (khớp tiêu đề, gợi ý nhãn, so thay đổi) + `mail_ai/thu_mau.default.json` (70 Work, 140 tiêu đề sau khi gộp hoa/thường – dấu chấm).
+- `subject_rules.py`: MAILAI_SUBJECT_MODE=new -> dùng bảng thư mẫu; tiêu đề "Mới" không khóa nhóm.
+- Lấy thư mẫu = lượt phụ của task (`_side`, tài khoản CCS người bấm, chạy được khi task đang chạy liên tục): API `POST /api/mail-ai/groups/{g}/thu-mau/fetch`, kết quả `thu_mau_ccs.json` -> `GET …/thu-mau/report`.
+- Log 💡 Gợi ý: ngoài nhóm, tiêu đề Bkav chưa có trong bảng, tiêu đề Mới, AI ngập ngừng, nhãn thiếu mã trạng thái.
+- Đổi chế độ -> dấu vân tay prompt đổi -> các mail chưa xử lý được AI phân loại lại 1 lần.
+- Test: `tests/test_thu_mau_1311.py`.

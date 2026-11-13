@@ -283,13 +283,15 @@ class RunManager:
                 raise ValueError("Không tìm thấy mật khẩu CCS đã xác minh. Hãy đăng nhập lại.")
             user_pwd = security.decrypt_secret(credential["pwd_enc"])
         with db.connect() as conn:
-            if task.one_at_a_time:
+            # lượt phụ ("_side": vd Lấy thư mẫu của Mail AI – chỉ đọc, tài khoản người bấm) không tính là lượt của hàng đợi
+            if task.one_at_a_time and not params.get("_side"):
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
                     """SELECT r.id, r.user_id, r.started_at, r.created_at, u.acc
                        FROM runs r JOIN users u ON u.id = r.user_id
                        WHERE r.task_id = ? AND r.group_id IS ? AND r.status IN
                        ('queued', 'running', 'paused', 'stopping')
+                       AND r.params_json NOT LIKE '%"_side": true%'
                        ORDER BY r.created_at LIMIT 1""",
                     (task.id, group_id),
                 ).fetchone()

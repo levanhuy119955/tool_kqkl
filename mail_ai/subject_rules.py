@@ -13,12 +13,24 @@ Bảng mặc định lập từ log bản desktop 15/9 – 29/10/2026 (1.510 h�
 (bản web ghi ra subject_rules.json trong thư mục dữ liệu).
 """
 import json
+import os
 from pathlib import Path
 
 from ._paths import DATA_DIR
 from .link_rules import fold
+from . import thu_mau
 
 RULES_PATH = DATA_DIR / "subject_rules.json"
+THU_MAU_PATH = DATA_DIR / "thu_mau.json"
+# Cách nhận diện tiêu đề (tab Cấu hình, bật qua lại): "new" = bảng Thư mẫu CCS (thu_mau.py), khác = mẫu tiêu đề cũ ở dưới
+NEW_MODE = os.environ.get("MAILAI_SUBJECT_MODE", "") == "new"
+
+
+def _thu_mau_table() -> dict:
+    try:
+        return json.loads(THU_MAU_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 # Bảng mặc định: subject_rules.default.json (web đọc file này làm giá trị mặc định ở tab Cấu hình – không import gói
 # trước khi đặt MAILAI_DATA_DIR). 5 mẫu cuối nhãn rỗng = chưa xác định, bổ sung sau.
@@ -48,10 +60,22 @@ def load_rules() -> list:
 
 def rules_text() -> str:
     """cho dấu vân tay prompt: đổi bảng mẫu -> phân loại lại các mail chưa xử lý"""
+    if NEW_MODE:
+        rows = [{k: r.get(k) for k in ("subject", "labels", "status", "situation", "product")}
+                for r in _thu_mau_table().get("rows", [])]
+        return json.dumps(["new", rows], ensure_ascii=False, sort_keys=True)
     return json.dumps(load_rules(), ensure_ascii=False, sort_keys=True)
 
 
 def match(subject: str, rules: list | None = None) -> dict | None:
+    """-> {"pattern", "dept", "labels", ...} hoặc None. Cách mới: labels rỗng khi tiêu đề chưa duyệt (không khóa nhóm)."""
+    if NEW_MODE and rules is None:
+        row = thu_mau.match(subject, _thu_mau_table())
+        if not row:
+            return None
+        locked = row.get("status") == thu_mau.DUYET
+        return {"pattern": row["subject"], "dept": thu_mau.describe(row),
+                "labels": list(row.get("labels") or []) if locked else [], "_row": row, "_new": not locked}
     s = fold(subject)
     hits = [r for r in (load_rules() if rules is None else rules) if fold(r["pattern"]) in s]
     return max(hits, key=lambda r: len(fold(r["pattern"]))) if hits else None
@@ -61,6 +85,8 @@ def hint(rule: dict | None) -> str:
     """dòng ngữ cảnh gửi kèm cho AI"""
     if not rule:
         return ""
+    if rule.get("_row"):
+        return thu_mau.hint(rule["_row"])
     text = (f"NGỮ CẢNH: tiêu đề khớp mẫu thư do bộ phận \"{rule['dept'] or 'Bkav'}\" của Bkav gửi cho khách "
             f"(mẫu \"{rule['pattern']}\") – đây là khách TRẢ LỜI thư đó.")
     if rule["labels"]:

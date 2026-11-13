@@ -20,6 +20,10 @@ MODE_DRY = "Chạy thử (chỉ đọc + phân loại, ghi 'sẽ làm gì')"
 LINK_OTHER_OFF, LINK_OTHER_LOG, LINK_OTHER_ON = "Tắt", "Chỉ ghi log (chạy thử)", "Bật"
 MODE_REAL = "Chạy thật (đóng hồ sơ / tạo ICD / chuyển NV trên CCS)"
 JOURNAL_FILE = "mail_ai_log.jsonl"
+THU_MAU_FILE = "thu_mau_ccs.json"          # kết quả lượt "Lấy thư mẫu từ CCS" (tab Cấu hình đọc để duyệt)
+SUBJECT_OLD = "Cũ – Mẫu tiêu đề thư Bkav (đoạn chữ trong tiêu đề)"
+SUBJECT_NEW = "Mới – Thư mẫu CCS (khớp nguyên tiêu đề)"
+SAMPLE_MAIL_URL = "/Managements/Mail/SampleMail.aspx?TypeSample=1&F=43"
 # kết quả 1 hồ sơ (tab 📊 Tổng kết): khóa -> nhãn
 KINDS = {"done": "AI xử lý xong", "nv": "Chuyển NV", "wait": "Để NV (chưa chuyển)", "error": "Lỗi",
          "dry": "Chạy thử", "skip": "Bỏ qua"}
@@ -180,7 +184,8 @@ def _prepare_data_dir(ctx) -> Path:
 
     data = Path(get_persistent_data_dir())
     data.mkdir(parents=True, exist_ok=True)
-    for key, name in (("mai_categories", "categories"), ("mai_link_rules", "link_rules"), ("mai_subject_rules", "subject_rules")):
+    for key, name in (("mai_categories", "categories"), ("mai_link_rules", "link_rules"), ("mai_subject_rules", "subject_rules"),
+                      ("mai_thu_mau", "thu_mau")):
         value = ctx.cfg.get(key)
         if isinstance(value, (dict, list)) and value:
             target = data / f"{name}.json"
@@ -197,6 +202,8 @@ def _run(ctx):
     check_pause_and_stop(ctx.stop_event, ctx.pause_event)
     # cfg của lượt chạy chỉ có mục đã LƯU -> mục chưa lưu lấy giá trị mặc định đang hiện ở tab Cấu hình
     ctx.cfg = {**{f.key: f.default for f in TASK.config_schema if f.type != "secret"}, **(ctx.cfg or {})}
+    if ctx.params.get("action") == "lay_thu_mau":
+        return _fetch_thu_mau(ctx)
     dry = bool(ctx.params.get("dry_run")) or ctx.cfg.get("mai_mode", MODE_DRY) != MODE_REAL
     once = bool(ctx.params.get("once"))
     only = re.sub(r"\D", "", str(ctx.params.get("only_incident") or ""))
@@ -213,6 +220,7 @@ def _run(ctx):
     # Lõi desktop đọc cấu hình từ biến môi trường lúc import (mỗi lượt web là 1 tiến trình riêng -> đặt ở đây là đủ)
     os.environ.update({
         "MAILAI_DATA_DIR": str(data_dir),
+        "MAILAI_SUBJECT_MODE": "new" if ctx.cfg.get("mai_subject_mode") == SUBJECT_NEW else "old",
         "RPA_DRY_RUN": "1" if dry else "0",
         "RPA_CONFIDENCE_THRESHOLD": f"{threshold:.4f}",
         "RPA_ONLY_INCIDENT": only,
@@ -314,6 +322,82 @@ def _run(ctx):
     return RunResult(summary=summary, problems=totals["error"])
 
 
+_READ_ROWS_JS = r"""() => [...document.querySelectorAll('tr')]
+  .filter(r => r.cells.length >= 5 && /^\d+$/.test((r.cells[1].textContent || '').trim()))
+  .map(r => ({id: r.cells[1].textContent.trim(), name: r.cells[2].textContent.replace(/\s+/g, ' ').trim(),
+              subject: r.cells[3].textContent.replace(/\s+/g, ' ').trim()}))"""
+
+
+def _fetch_thu_mau(ctx):
+    """Nút 'Lấy thư mẫu từ CCS' (tab Cấu hình): đọc trang Quản lý thư -> Thư mẫu theo từng Work (CHỈ ĐỌC) bằng tài khoản
+    CCS của NGƯỜI BẤM (không đụng phiên của tài khoản AI đang chạy liên tục), so với bảng đang lưu -> thu_mau_ccs.json."""
+    from playwright.sync_api import sync_playwright
+
+    import task_xep_lich as xl
+    from app_config import get_persistent_data_dir
+    from mail_ai import thu_mau
+    from web.runner.bridge import check_pause_and_stop
+
+    table = ctx.cfg.get("mai_thu_mau") if isinstance(ctx.cfg.get("mai_thu_mau"), dict) else {}
+    works = [str(w).strip() for w in table.get("works", []) if str(w).strip().isdigit()]
+    if not works:
+        raise ValueError("Chưa có Work nào trong dòng 'Work lấy thư mẫu' (tab Cấu hình → Thư mẫu & nhãn).")
+    ctx.log(f"===== LẤY THƯ MẪU TỪ CCS ({len(works)} Work) – tài khoản {ctx.user_acc}, chỉ đọc =====")
+    templates, read = {}, {}
+    with sync_playwright() as p:
+        browser, page = xl.open_ccs_session(p, ctx.user_acc, ctx.user_pwd, ctx.log, ctx.stop_event, menu_name="Thư mẫu")
+        try:
+            host = re.match(r"https?://[^/]+", page.url).group(0)
+            page.goto(host + SAMPLE_MAIL_URL, wait_until="domcontentloaded", timeout=60000)
+            page.locator("#ddlFindWork").wait_for(state="attached", timeout=30000)
+            options = set(page.eval_on_selector_all("#ddlFindWork option", "os => os.map(o => o.value)"))
+            for i, work in enumerate(works, 1):
+                check_pause_and_stop(ctx.stop_event, ctx.pause_event)
+                if work not in options:
+                    read[work] = "không có Work này trong danh sách Work của trang Thư mẫu"
+                    continue
+                try:
+                    with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
+                        page.evaluate("w => { document.getElementById('ddlFindWork').value = w; "
+                                      "document.getElementById('btnFind').click(); }", work)
+                    page.locator("#ddlFindWork").wait_for(state="attached", timeout=30000)
+                    if page.eval_on_selector("#ddlFindWork", "s => s.value") != work:
+                        raise RuntimeError("trang không chuyển sang Work này")
+                    rows = page.evaluate(_READ_ROWS_JS)
+                except Exception as exc:  # noqa: BLE001 – 1 Work lỗi thì ghi lại, đọc tiếp Work khác
+                    read[work] = f"lỗi đọc: {str(exc).splitlines()[0][:120]}"
+                    continue
+                read[work] = len(rows)
+                for r in rows:
+                    t = templates.setdefault(r["id"], {**r, "works": []})
+                    t["works"].append(work)
+                if i % 10 == 0:
+                    ctx.log(f"  … đã đọc {i}/{len(works)} Work")
+        finally:
+            browser.close()
+    report = thu_mau.compare(table, list(templates.values()), read)
+    report.update({"at": datetime.datetime.now().isoformat(timespec="seconds"), "by": ctx.user_acc, "run": ctx.run_id})
+    data = Path(get_persistent_data_dir())
+    data.mkdir(parents=True, exist_ok=True)
+    (data / THU_MAU_FILE).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    ctx.log(f"Đọc {len(works)} Work · {report['templates']} thư mẫu · {report['subjects']} tiêu đề.")
+    news = report["new"]
+    if not (report["added"] or news or report["removed"]):
+        summary = f"Không có thư mẫu mới – vẫn {report['templates']} mẫu / {report['subjects']} tiêu đề như bảng đang lưu."
+    else:
+        summary = " · ".join(x for x in (
+            f"{sum(len(a['templates']) for a in report['added'])} mẫu mới thuộc tiêu đề đã có" if report["added"] else "",
+            f"{len(news)} tiêu đề mới ({sum(n['confidence'] == 'cao' for n in news)} có gợi ý nhãn tin cậy cao)" if news else "",
+            f"{len(report['removed'])} mẫu không còn trên CCS" if report["removed"] else "") if x)
+        for n in news:
+            ctx.log(f"  🆕 {n['subject']} → tool hiểu là {n['situation']} · {n['product'] or '?'} – gợi ý {', '.join(n['labels'])}")
+    ctx.log(summary)
+    for prob in report["problems"]:
+        ctx.log(f"  ⚠ Work {prob['work']}: {prob['detail']}. 💡 Gợi ý: kiểm tra lại số Work, hoặc bỏ Work này khỏi danh sách.")
+    ctx.log("👉 Mở tab Cấu hình → Thư mẫu & nhãn để xem bảng kết quả, bấm Cập nhật rồi Lưu.")
+    return RunResult(summary=summary, problems=len(report["problems"]))
+
+
 def _notify(ctx, title, body):
     try:
         from web import notifications
@@ -400,6 +484,16 @@ TASK = TaskSpec(
                     "Các trường hợp không nối vào ICD cũ, áp dụng cho mọi nhãn. Bật / tắt và từ khóa của từng nhãn nằm trong "
                     "thẻ nhãn ở trên. Lấy từ bản desktop.",
                     category="Nhãn & ICD liên kết"),
+        ConfigField("mai_subject_mode", "Cách nhận diện tiêu đề thư Bkav", "select", SUBJECT_OLD,
+                    "Khách trả lời thư Bkav -> tool nhận ra thư mẫu nào để giới hạn nhóm nhãn AI được chọn. "
+                    "Cũ = bảng 'Mẫu tiêu đề thư Bkav' (tìm đoạn chữ trong tiêu đề, như trước 13/11). "
+                    "Mới = bảng 'Thư mẫu & nhãn' lấy từ CCS (khớp nguyên tiêu đề). Đổi qua lại bất cứ lúc nào, "
+                    "2 bảng giữ nguyên; lượt đang chạy áp dụng khi chạy lại lượt.",
+                    options=(SUBJECT_OLD, SUBJECT_NEW), category="Mẫu tiêu đề thư"),
+        ConfigField("mai_thu_mau", "Thư mẫu & nhãn (cách Mới)", "json", _default_json("thu_mau") or {},
+                    "Dùng khi chọn cách nhận diện Mới. Bảng tiêu đề thư mẫu CCS -> nhóm nhãn; nút 'Lấy thư mẫu từ CCS' "
+                    "đọc lại thư mẫu theo các Work trong danh sách. Lập ban đầu từ CCS ngày 13/11/2026.",
+                    category="Mẫu tiêu đề thư"),
         ConfigField("mai_subject_rules", "Mẫu tiêu đề thư Bkav", "json", _default_json("subject_rules") or [],
                     "KH trả lời thư Bkav -> tiêu đề mang mẫu của bộ phận gửi. Khớp mẫu: AI chỉ chọn trong nhóm nhãn của "
                     "mẫu (dựa vào nội dung để chọn sản phẩm); AI chọn ngoài nhóm -> chuyển NV. Nhóm nhãn để trống = chưa "

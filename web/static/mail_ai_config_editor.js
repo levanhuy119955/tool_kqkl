@@ -432,9 +432,244 @@
     return root;
   };
 
+  // ---------------- Thư mẫu & nhãn (cách nhận diện Mới – khớp như mail_ai/thu_mau.py) ----------------
+  const normSubject = (text) => fold(text)
+    .replace(/^\s*((re|fw|fwd|tl|tr|aw|sv|tra loi|chuyen tiep)\s*(\[\d+\])?\s*:\s*)+/, "").replace(/^[\s.:-]+|[\s.:-]+$/g, "");
+  const tipIcon = (text) => { const node = el("span", "mai-tip", "ⓘ"); node.title = text; return node; };
+  const THU_MAU_TIPS = {
+    works: "Các Work trên CCS (Quản lý thư → Thư mẫu) mà tool đọc để lấy tiêu đề thư Bkav gửi khách.\n"
+      + "Thêm Work: gõ số rồi Enter, sau đó bấm 'Lấy thư mẫu từ CCS'.\nVí dụ: 64, 131, 59, 418, 337",
+    fetch: "Đọc lại thư mẫu trên CCS bằng tài khoản CCS của anh (CHỈ ĐỌC, không sửa gì), khoảng 1–2 phút.\n"
+      + "• Mẫu mới thuộc tiêu đề đã có → tự thêm vào bảng.\n• Tiêu đề mới → hiện bên dưới kèm nhãn gợi ý để anh bấm Cập nhật.\n"
+      + "Xong nhớ bấm Lưu cấu hình.",
+    subject: "Tiêu đề thư Bkav gửi khách. Khách trả lời → thư có 'Re: <tiêu đề>' → tool biết khách đang trả lời thư nào.\n"
+      + "Tool so NGUYÊN tiêu đề (bỏ Re:/Fwd:, không phân biệt dấu, hoa thường).\n"
+      + "Ví dụ: 'Re: Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá và hướng dẫn hoàn thiện thủ tục đăng ký dịch vụ chứng thực chữ ký số từ xa Bkav RemoteSigning'",
+    labels: "Các nhãn AI được chọn cho YÊU CẦU CHÍNH khi khách trả lời thư này. Chọn đủ các khả năng khách hay trả lời.\n"
+      + "Ví dụ thư báo giá mua CKS: MuaCKS (khách đồng ý mua), CongNoCA (hỏi chuyển khoản), KXL (cảm ơn).\n"
+      + "AI chọn nhãn ngoài nhóm → chuyển NV. Yêu cầu phụ khác (vd hỏi thêm gia hạn) vẫn được tạo ICD phụ.",
+    status: "Đã duyệt: AI chỉ chọn trong nhóm nhãn.\nMới: tiêu đề vừa lấy từ CCS, chưa duyệt → AI tự chọn nhãn theo nội dung "
+      + "(chỉ được báo tình huống / sản phẩm), không khóa nhóm.",
+    templates: "Các thư mẫu trên CCS dùng tiêu đề này và các Work chứa chúng.\n"
+      + "Ví dụ: '01_RMS_Báo giá MM CKS DN_Bản ĐK' – Work 64, 131",
+  };
+
+  const thuMauEditor = (value, onChange, options = {}) => {
+    const data = clone(value && typeof value === "object" && !Array.isArray(value) ? value : {});
+    data.works = Array.isArray(data.works) ? data.works.map(String) : [];
+    data.rows = Array.isArray(data.rows) ? data.rows : [];
+    const emit = () => onChange(clone(data));
+    const root = el("fieldset", "mai-editor");
+    root.disabled = Boolean(options.disabled);
+    const listId = `mai-label-codes-${Math.random().toString(36).slice(2, 8)}`;
+    const datalist = el("datalist");
+    datalist.id = listId;
+    const fillCodes = () => datalist.replaceChildren(...currentCategories.filter((c) => c.code).map((c) => new Option(c.name || "", c.code)));
+    fillCodes();
+    const known = () => currentCategories.map((c) => c.code);
+    const groupId = () => document.querySelector("[data-config-group]")?.value || "";
+    const findRow = (subject) => data.rows.find((r) => normSubject(r.subject) === normSubject(subject));
+
+    root.append(datalist, el("p", "mai-note", "Chỉ dùng khi ô 'Cách nhận diện tiêu đề thư Bkav' chọn Mới. Khách trả lời thư "
+      + "Bkav → tool tìm đúng tiêu đề trong bảng → AI chỉ chọn yêu cầu chính trong nhóm nhãn của tiêu đề đó. Không thấy tiêu đề "
+      + "→ AI tự chọn như thư khách tự gửi. Di chuột vào ⓘ để xem giải thích và ví dụ."));
+
+    // 1) Work lấy thư mẫu + nút Lấy
+    const fetchBar = el("div", "mai-toolbar");
+    const fetchBtn = button("📥 Lấy thư mẫu từ CCS", "button-secondary small-button", THU_MAU_TIPS.fetch, () => startFetch());
+    const fetchState = el("span", "mai-count");
+    const worksWrap = el("details", "mai-field");     // 70 Work chiếm chỗ -> gập, bấm mới mở
+    const worksLabel = el("summary", "mai-field-label", `Work lấy thư mẫu (${data.works.length} Work) – bấm để xem / thêm `);
+    worksLabel.append(tipIcon(THU_MAU_TIPS.works));
+    worksWrap.append(worksLabel, chips(data.works, (list) => {
+      data.works = list;
+      worksLabel.firstChild.textContent = `Work lấy thư mẫu (${list.length} Work) – bấm để xem / thêm `;
+      emit();
+    }, {digits: true, placeholder: "số Work, Enter"}));
+    fetchBar.append(fetchBtn, tipIcon(THU_MAU_TIPS.fetch), fetchState);
+    const report = el("div", "mai-report");
+    root.append(worksWrap, fetchBar, report);
+
+    // 2) Thử 1 tiêu đề
+    const tryInput = el("input");
+    tryInput.type = "search";
+    tryInput.placeholder = "Dán 1 tiêu đề thư để thử, vd: Re: Thư hỗ trợ kỹ thuật từ Trung tâm Khách hàng Bkav";
+    const tryOut = el("p", "mai-note");
+    const runTry = () => {
+      if (!tryInput.value.trim()) { tryOut.textContent = ""; return; }
+      const row = findRow(tryInput.value);
+      tryOut.textContent = !row ? "→ Không có trong bảng: AI tự chọn nhãn như thư khách tự gửi."
+        : row.status === "moi" ? `→ Khớp tiêu đề MỚI (chưa duyệt): ${row.situation || "?"} · ${row.product || "?"} – AI tự chọn nhãn.`
+          : `→ Khớp: ${row.situation || "?"} · ${row.product || "?"} – AI chỉ chọn trong: ${(row.labels || []).join(", ") || "(trống)"}`;
+    };
+    tryInput.addEventListener("input", runTry);
+    root.append(field("Thử tiêu đề", tryInput), tryOut);
+
+    // 3) Bảng tiêu đề
+    const bar = el("div", "mai-toolbar");
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = "Tìm tiêu đề / nhãn / tên mẫu…";
+    const onlyNew = el("input");
+    onlyNew.type = "checkbox";
+    const onlyNewLabel = el("label", "mai-muted");
+    onlyNewLabel.append(onlyNew, " chỉ hiện tiêu đề Mới");
+    const count = el("span", "mai-count");
+    bar.append(search, onlyNewLabel, count);
+    const table = el("div", "mai-rules mai-thu-mau");
+    root.append(bar, table);
+
+    const head = () => {
+      const row = el("div", "mai-rule mai-rule-head");
+      [["Tiêu đề thư mẫu", THU_MAU_TIPS.subject], ["Nhóm nhãn", THU_MAU_TIPS.labels], ["Trạng thái", THU_MAU_TIPS.status],
+        ["", ""]].forEach(([text, tip]) => { const cell = el("span", "", text); if (tip) cell.append(" ", tipIcon(tip)); row.append(cell); });
+      return row;
+    };
+    const render = () => {
+      const q = fold(search.value);
+      table.replaceChildren(head());
+      let shown = 0;
+      data.rows.forEach((r) => {
+        if (onlyNew.checked && r.status !== "moi") return;
+        const hay = fold([r.subject, (r.labels || []).join(" "), r.situation, r.product,
+          ...(r.templates || []).map((t) => t.name)].join(" "));
+        if (q && !hay.includes(q)) return;
+        shown += 1;
+        const row = el("div", `mai-rule${r.status === "moi" ? " is-new" : ""}`);
+        const subj = el("div", "mai-subject");
+        subj.append(el("span", "", r.subject), el("span", "mai-muted", ` ${r.situation || ""}${r.product ? " · " + r.product : ""}`));
+        const det = el("details", "mai-templates");
+        const sum = el("summary", "mai-muted", `${(r.templates || []).length} thư mẫu`);
+        sum.title = THU_MAU_TIPS.templates;
+        det.append(sum, ...(r.templates || []).map((t) => el("div", "mai-muted", `${t.name} (Id ${t.id}) – Work ${(t.works || []).join(", ")}`)));
+        subj.append(det);
+        const status = el("select");
+        [["duyet", "Đã duyệt"], ["moi", "Mới – chưa duyệt"]].forEach(([v, t]) => status.append(new Option(t, v, false, r.status === v)));
+        status.title = THU_MAU_TIPS.status;
+        status.addEventListener("change", () => { r.status = status.value; emit(); render(); runTry(); });
+        row.append(subj,
+          chips(r.labels || [], (list) => { r.labels = list; emit(); runTry(); }, {placeholder: "mã nhãn, Enter", datalist: listId, known}),
+          status,
+          button("Xóa", "button-secondary small-button danger-button", "Xóa tiêu đề này khỏi bảng", () => {
+            data.rows.splice(data.rows.indexOf(r), 1); emit(); render(); runTry();
+          }));
+        table.append(row);
+      });
+      const fresh = data.rows.filter((r) => r.status === "moi").length;
+      count.textContent = `${data.rows.length} tiêu đề` + (fresh ? ` · ${fresh} Mới chưa duyệt` : "") + (shown !== data.rows.length ? ` · đang hiện ${shown}` : "");
+    };
+    search.addEventListener("input", render);
+    onlyNew.addEventListener("change", render);
+
+    // 4) Kết quả lần lấy thư mẫu
+    const addRow = (n, approve) => {
+      if (findRow(n.subject)) return;
+      data.rows.unshift({subject: n.subject, labels: approve ? [...n.labels] : [], status: approve ? "duyet" : "moi",
+        situation: n.situation, product: n.product, templates: n.templates.map((t) => ({id: t.id, name: t.name, works: t.works}))});
+    };
+    const showReport = (rep) => {
+      report.replaceChildren();
+      if (!rep || !rep.at) return;
+      const fresh = rep.at > (data.fetched_at || "");
+      if (fresh) {
+        rep._auto = 0;
+        rep._changed = true;
+        (rep.added || []).forEach((a) => {
+          const row = findRow(a.subject);
+          if (!row) return;
+          row.templates = row.templates || [];
+          a.templates.forEach((t) => { if (!row.templates.some((x) => String(x.id) === String(t.id))) { row.templates.push({id: t.id, name: t.name, works: t.works}); rep._auto += 1; } });
+        });
+        (rep.new || []).forEach((n) => addRow(n, false));        // tiêu đề mới vào bảng ở trạng thái Mới (AI không bị khóa nhóm)
+        data.fetched_at = rep.at;
+        emit();
+        render();
+      }
+      const box = el("div", "mai-card");
+      const when = rep.at.replace("T", " ").slice(0, 16);
+      const news = rep.new || [];
+      const nothing = !(rep.added || []).length && !news.length && !(rep.removed || []).length;
+      box.append(el("strong", "", `Lấy thư mẫu lúc ${when} (${rep.by || "?"}) · ${rep.templates} mẫu · ${rep.subjects} tiêu đề`));
+      if (nothing) box.append(el("p", "mai-note", "✅ Không có thư mẫu mới – bảng đang đủ."));
+      if (rep._auto) box.append(el("p", "mai-note", `✅ Đã tự thêm ${rep._auto} mẫu mới vào tiêu đề có sẵn (nhãn giữ nguyên).`));
+      if (news.length) {
+        box.append(el("p", "mai-note", `🆕 ${news.length} tiêu đề mới – đã thêm vào bảng ở trạng thái Mới (AI chưa bị khóa nhóm). `
+          + "Bấm Cập nhật để dùng nhãn gợi ý và chuyển sang Đã duyệt; gợi ý tin cậy thấp thì sửa nhãn trong bảng rồi chọn Đã duyệt."));
+        const high = news.filter((n) => n.confidence === "cao");
+        if (high.length > 1) {
+          box.append(button(`Cập nhật tất cả ${high.length} gợi ý tin cậy cao`, "button-secondary small-button", "", () => {
+            high.forEach((n) => { const r = findRow(n.subject); if (r) { r.labels = [...n.labels]; r.status = "duyet"; } });
+            emit(); render(); showReport(rep);
+          }));
+        }
+        news.forEach((n) => {
+          const line = el("div", "mai-rule");
+          const r = findRow(n.subject);
+          const done = r && r.status === "duyet";
+          if (!done && r) rep._changed = true;
+          line.append(el("span", "", `${n.subject} – ${n.templates.map((t) => t.name).join("; ")} (Work ${[...new Set(n.templates.flatMap((t) => t.works))].join(", ")})`),
+            el("span", "mai-muted", `Tool hiểu là: ${n.situation} · ${n.product || "?"} → gợi ý ${n.labels.join(", ")}`
+              + (n.confidence === "cao" ? "" : " (tin cậy thấp – nên tự chọn nhãn)")),
+            done ? el("span", "mai-badge is-close", "đã duyệt")
+              : button("Cập nhật", "button-secondary small-button", "Dùng nhãn gợi ý + chuyển sang Đã duyệt", () => {
+                const row = findRow(n.subject);
+                if (row) { row.labels = [...n.labels]; row.status = "duyet"; } else addRow(n, true);
+                emit(); render(); showReport(rep);
+              }));
+          box.append(line);
+        });
+      }
+      if ((rep.removed || []).length) {
+        box.append(el("p", "mai-warn", `${rep.removed.length} mẫu không còn trên CCS (không tự xóa khỏi bảng): `
+          + rep.removed.map((x) => `${x.name} (Id ${x.id})`).join("; ")));
+      }
+      (rep.problems || []).forEach((p) => box.append(el("p", "mai-warn",
+        `⚠ Work ${p.work}: ${p.detail}. 💡 Gợi ý: kiểm tra lại số Work, hoặc bỏ Work này khỏi danh sách.`)));
+      if (rep._changed) box.append(el("p", "mai-warn", "Bảng đã thay đổi – nhớ bấm Lưu cấu hình."));
+      report.append(box);
+    };
+    const loadReport = async () => {
+      if (!groupId()) return null;
+      try {
+        const response = await fetch(`/api/mail-ai/groups/${encodeURIComponent(groupId())}/thu-mau/report`);
+        return response.ok ? await response.json() : null;
+      } catch { return null; }
+    };
+    const startFetch = async () => {
+      if (!groupId()) { fetchState.textContent = "Chọn nhóm trước."; return; }
+      fetchBtn.disabled = true;
+      fetchState.textContent = "Đang tạo lượt lấy thư mẫu…";
+      try {
+        const response = await fetch(`/api/mail-ai/groups/${encodeURIComponent(groupId())}/thu-mau/fetch`,
+          {method: "POST", headers: {"X-CSRF-Token": document.body.dataset.csrf || ""}});
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.detail || `Lỗi ${response.status}`);
+        const runId = body.run?.id;
+        fetchState.textContent = `Đang đọc CCS (lượt #${runId}, ~1–2 phút) – xem tiến độ ở tab Lượt chạy…`;
+        for (let i = 0; i < 60; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          const rep = await loadReport();
+          if (rep && String(rep.run) === String(runId)) { fetchState.textContent = ""; showReport(rep); return; }
+        }
+        fetchState.textContent = `Chưa thấy kết quả lượt #${runId} – mở log lượt đó xem lỗi.`;
+      } catch (error) {
+        fetchState.textContent = `Không lấy được: ${error.message}`;
+      } finally {
+        fetchBtn.disabled = false;
+      }
+    };
+
+    document.addEventListener("mai-categories-changed", () => { if (root.isConnected) { fillCodes(); render(); } });
+    render();
+    loadReport().then((rep) => { if (rep) showReport(rep); });
+    widen(root);
+    return root;
+  };
+
   window.ppcConfigEditors = Object.assign(window.ppcConfigEditors || {}, {
     mai_categories: categoriesEditor,
     mai_link_rules: linkRulesEditor,
     mai_subject_rules: subjectRulesEditor,
+    mai_thu_mau: thuMauEditor,
   });
 })();

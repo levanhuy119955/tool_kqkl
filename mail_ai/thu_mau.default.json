@@ -1,0 +1,4803 @@
+{
+ "works": [
+  "59",
+  "60",
+  "64",
+  "75",
+  "114",
+  "119",
+  "126",
+  "131",
+  "133",
+  "139",
+  "150",
+  "151",
+  "152",
+  "171",
+  "296",
+  "297",
+  "298",
+  "301",
+  "311",
+  "312",
+  "314",
+  "318",
+  "320",
+  "337",
+  "350",
+  "358",
+  "418",
+  "423",
+  "439",
+  "440",
+  "449",
+  "470",
+  "471",
+  "472",
+  "474",
+  "475",
+  "503",
+  "554",
+  "556",
+  "560",
+  "573",
+  "574",
+  "585",
+  "586",
+  "587",
+  "589",
+  "590",
+  "593",
+  "601",
+  "605",
+  "606",
+  "610",
+  "611",
+  "612",
+  "613",
+  "614",
+  "615",
+  "616",
+  "624",
+  "625",
+  "626",
+  "627",
+  "628",
+  "629",
+  "631",
+  "632",
+  "644",
+  "656",
+  "666",
+  "692"
+ ],
+ "rows": [
+  {
+   "subject": "Báo giá dịch vụ chứng thực chữ ký số công cộng Bkav CA, dịch vụ hóa đơn điện tử Bkav eHoadon, dịch vụ bảo hiểm xã hội điện tử Bkav IVAN, dịch vụ Quản lý hóa đơn điện tử Bkav eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaIvan",
+    "Mua_eQLHD",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "IVAN, eQLHĐ, eHĐ, CKS",
+   "templates": [
+    {
+     "id": "16650",
+     "name": "01_Báo giá MM CKS + IVAN + eHD_DN + eQLHĐ_DN_Cơ bản",
+     "works": [
+      "64"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "BKAV PHẢN HỒI VỀ VIỆC CẬP NHẬT CHỨNG THỨ SỐ MỚI 2024",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "12052",
+     "name": "Thông báo về việc Gia hạn dịch vụ cấp bù CTS_2024",
+     "works": [
+      "337",
+      "423"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Bkav SME - Hỗ trợ trục trặc máy tính và Hỗ trợ sử dụng các loại phần mềm",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "",
+   "templates": [
+    {
+     "id": "1189",
+     "name": "Bkav SME - Hỗ trợ trục trặc máy tính và Hỗ trợ sử dụng các loại phần mềm",
+     "works": [
+      "503"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Hướng cập nhật thông tin Chữ ký số lên hệ thống Khai thuế qua mạng, Khai Hải quan, Khai Bảo hiểm xã hội và Hóa đơn điện tử",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "IVAN, eHĐ, CKS",
+   "templates": [
+    {
+     "id": "1107",
+     "name": "HD KH cập nhật thông tin Chữ ký số lên các hệ thống",
+     "works": [
+      "59",
+      "133",
+      "439"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Hướng dẫn sử dụng eTax mobile để xác thực người đại diện pháp luật khi đăng ký sử dụng hóa đơn điện tử",
+   "labels": [
+    "KXL",
+    "eHDKT"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "16687",
+     "name": "Hướng dẫn sử dụng eTax mobile để xác thực người đại diện pháp luật khi đăng ký sử dụng hóa đơn điện tử",
+     "works": [
+      "59",
+      "337",
+      "418",
+      "439",
+      "440"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Hướng dẫn thêm thành viên và phân quyền tài khoản Định danh điện tử",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "",
+   "templates": [
+    {
+     "id": "16684",
+     "name": "Hướng dẫn thêm thành viên và phân quyền tài khoản Định danh điện tử",
+     "works": [
+      "59",
+      "418",
+      "439"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo hạn dùng của CKS",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1021",
+     "name": "Thông báo cho KH về hạn sử dụng (HSD) của CKS mà KH đang dùng của Bkav",
+     "works": [
+      "59"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo hạn sử dụng dịch vụ chứng thực chữ ký số công cộng Bkav CA, dịch vụ hóa đơn điện tử Bkav eHoadon, dịch vụ bảo hiểm xã hội điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL",
+    "MuaIvan",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "IVAN, eHĐ, CKS",
+   "templates": [
+    {
+     "id": "1244",
+     "name": "02_Báo giá GH CKS + IVAN + eHD_DN_Cơ bản",
+     "works": [
+      "318"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo ký hồ sơ điện tử đăng ký sử dụng Dịch vụ Hóa đơn điện tử Bkav eHoadon",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1080",
+     "name": "Thông báo ký hồ sơ điện tử cung cấp dịch vụ Bkav eHoadon",
+     "works": [
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo tài khoản Hóa đơn Điện tử trên hệ thống Bkav eHoadon",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1255",
+     "name": "Thông báo tài khoản Hóa đơn Điện tử trên hệ thống Bkav eHoadon_TT78",
+     "works": [
+      "314"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo tài khoản Phần mềm kế toán trên hệ thống Bkav Aibooks",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MM_AIB"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "AIBooks",
+   "templates": [
+    {
+     "id": "1333",
+     "name": "Thông báo tài khoản Phần mềm kế toán trên hệ thống Bkav Aibooks",
+     "works": [
+      "573"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo tài khoản Quản lý Hóa đơn trên hệ thống Bkav eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eQLHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eQLHĐ",
+   "templates": [
+    {
+     "id": "1376",
+     "name": "Thông báo tài khoản Quản lý Hóa đơn trên hệ thống Bkav eQLHĐ",
+     "works": [
+      "589",
+      "616"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo tài khoản Remote Signing trên hệ thống Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS RMS",
+   "templates": [
+    {
+     "id": "1351",
+     "name": "Cung cấp CKS RMS cho đối tác Pitagon",
+     "works": [
+      "64"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo từ Bkav nopbaohiem.vn",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "",
+   "templates": [
+    {
+     "id": "784",
+     "name": "Thông báo từ Bkav nopbaohiem.vn",
+     "works": [
+      "298"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thông báo về việc Chữ ký số hết hạn",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1130",
+     "name": "Đại lý_Thông báo về việc Chữ ký số hết hạn",
+     "works": [
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Chăm sóc khách hàng Bkav CA",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "695",
+     "name": "1108. [HD.Capnhat.CKS.TVAN]) Hướng dẫn cập nhật Chữ ký số và thay đổi thông tin trên hệ thống Bkav TVAN",
+     "works": [
+      "133"
+     ]
+    },
+    {
+     "id": "699",
+     "name": "1112. [HD.Capnhat.CKS.HQ]) Hướng dẫn cập nhật Chữ ký số và thay đổi thông tin trên hệ thống Hải quan điện tử",
+     "works": [
+      "133"
+     ]
+    },
+    {
+     "id": "703",
+     "name": "1116. [KLL.HD:Giahan.CKS.Haiquan]) Không liên lạc được - Hướng dẫn gia hạn Chữ ký số Bkav CA trên hệ thống Hải quan điện tử",
+     "works": [
+      "133"
+     ]
+    },
+    {
+     "id": "740",
+     "name": "1119. [HD.Capnhat.CKS.Dichvu] Hướng dẫn cập nhật Chữ ký số và thay đổi thông tin trên các hệ thống dịch vụ",
+     "works": [
+      "133"
+     ]
+    },
+    {
+     "id": "1117",
+     "name": "1117 - Hướng dẫn KH Cập nhật gia hạn Chữ ký số lên VSD (GHB)",
+     "works": [
+      "133"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm chăm sóc khách hàng Bkav IVAN",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "849",
+     "name": "1126. [KLL.HD. Kê.Khai.BHXH.IVAN2.0]",
+     "works": [
+      "133"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Chăm sóc khách hàng BkavCA",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1119",
+     "name": "1105. [HD:Giahan.CKS.eHoadon] - Hướng dẫn gia hạn Chữ ký số trên hệ thống Bkav eHoadon",
+     "works": [
+      "133"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Khách hàng Bkav.",
+   "labels": [
+    "HTKT",
+    "HTKT_SuaMau",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS RMS, IVAN, TVAN, eQLHĐ, eCT, eHĐ",
+   "templates": [
+    {
+     "id": "1124",
+     "name": "Thông báo cấp bù Chứng thư số BkavCA",
+     "works": [
+      "59",
+      "60",
+      "64",
+      "133",
+      "171",
+      "418",
+      "439"
+     ]
+    },
+    {
+     "id": "1234",
+     "name": "Hướng dẫn ĐL/MG/CTV chuyển đổi sử dụng Hoá đơn điện tử theo Thông tư 78 trên hệ thống Bkav eHoadon",
+     "works": [
+      "131",
+      "350"
+     ]
+    },
+    {
+     "id": "981",
+     "name": "Cung cấp tài liệu mô tả và samplecode để chuyển dữ liệu xuất hóa đơn lên Bkav eHoadon",
+     "works": [
+      "314",
+      "350",
+      "358",
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "218",
+     "name": "1701. [HD:Reset.PIN] - Hướng dẫn Reset PIN.",
+     "works": [
+      "59",
+      "133",
+      "439"
+     ]
+    },
+    {
+     "id": "295",
+     "name": "1202. [HD:Cài.đặt.PMQLCKS] - Hướng dẫn cài đặt phần mềm quản lý Chữ ký số BkavCA Token Manager",
+     "works": [
+      "59",
+      "133",
+      "439"
+     ]
+    },
+    {
+     "id": "296",
+     "name": "1104. [HD:Giahan.CKS.ETAX] - Hướng dẫn gia hạn Chữ ký số trên ETAX",
+     "works": [
+      "59",
+      "133",
+      "439"
+     ]
+    },
+    {
+     "id": "391",
+     "name": "1103. [HD:Giahan.CKS.TVAN] - Hướng dẫn gia hạn Chữ ký số Bkav CA trên Bkav TVAN",
+     "works": [
+      "59",
+      "133",
+      "439"
+     ]
+    },
+    {
+     "id": "626",
+     "name": "3101. [Xác.Nhận.Thông.Tin] Cập nhật thông tin khách hàng",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "644",
+     "name": "1105. [HD:Giahan.CKS.Haiquan] - Hướng dẫn gia hạn Chữ ký số trên hệ thống Hải quan",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "645",
+     "name": "1106. [HD:Giahan.CKS.Nganhang] - Hướng dẫn gia hạn Chữ ký số trên hệ thống ngân hàng ACB",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "646",
+     "name": "1107. [HD.Giahan.CKS.Chungkhoan] - Hướng dẫn gia hạn Chữ ký số trên hệ thống lưu ý chứng khoán VSD",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "649",
+     "name": "3103. [HT.Miss.Call.Gọi.Không.LL.Được] - HT KH khi nhận được cuộc gọi nhỡ nhưng gọi lại không được",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "1108",
+     "name": "Mail hỏi thăm chăm sóc KH về việc cập nhật GH bù",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "1116",
+     "name": "Hướng dẫn cập nhật GH trên USB Token",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "1519",
+     "name": "Hướng dẫn cập nhật GHB CKS VSD",
+     "works": [
+      "133"
+     ]
+    },
+    {
+     "id": "308",
+     "name": "[HT:TTeHD.Call.Không.Được] - Hỏi thăm tình hình sử dụng dịch vụ Bkav",
+     "works": [
+      "337",
+      "418",
+      "423",
+      "440",
+      "556"
+     ]
+    },
+    {
+     "id": "1188",
+     "name": "Cung cấp Giấy chứng nhận CKS Bkav HSM",
+     "works": [
+      "337",
+      "418",
+      "423",
+      "440",
+      "556"
+     ]
+    },
+    {
+     "id": "1388",
+     "name": "[HT:TTeQLHĐ.Call.Không.Được] - Hỏi thăm tình hình sử dụng dịch vụ Bkav eQLHĐ",
+     "works": [
+      "423"
+     ]
+    },
+    {
+     "id": "1412",
+     "name": "Cấp tài khoản Demo phần mềm quản lý hoá đơn đầu vào Bkav eQLHĐ",
+     "works": [
+      "418",
+      "423",
+      "440"
+     ]
+    },
+    {
+     "id": "1420",
+     "name": "Đơn đề nghị cập nhật thông tin sử dụng Bkav eQLHĐ",
+     "works": [
+      "418",
+      "423",
+      "440"
+     ]
+    },
+    {
+     "id": "1465",
+     "name": "Hướng dẫn Tạo và Phát hành Chứng từ điện tử trực tuyến trên hệ thống Bkav eChungtu",
+     "works": [
+      "337",
+      "418",
+      "423",
+      "440",
+      "556"
+     ]
+    },
+    {
+     "id": "16624",
+     "name": "Hướng dẫn sử dụng Nền tảng Quản lý hóa đơn đầu vào Bkav eQLHĐ",
+     "works": [
+      "418",
+      "423",
+      "440"
+     ]
+    },
+    {
+     "id": "919",
+     "name": "1131. [KLL.LAN3.CKS] Hỏi thăm tình hình sử dụng Chữ ký số của Bkav",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1050",
+     "name": "Hướng dẫn cập nhật thông tin Chứng thư số mới trong USB Token Chữ ký số BkavCA",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1228",
+     "name": "Hướng dẫn chuyển đổi sử dụng Hoá đơn điện tử theo Thông tư 78 trên hệ thống Bkav eHoadon",
+     "works": [
+      "59",
+      "337",
+      "439",
+      "440"
+     ]
+    },
+    {
+     "id": "1231",
+     "name": "HD cài BSP bản mới",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1236",
+     "name": "[HD:Cai dat BSP] - Hướng dẫn cài đặt BkavCA Signer Plugin",
+     "works": [
+      "59",
+      "418",
+      "439"
+     ]
+    },
+    {
+     "id": "1335",
+     "name": "Hướng dẫn cài đặt và sử dụng Bkav RMS",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1357",
+     "name": "Đơn đề nghị thay đổi thông tin sử dụng CKS",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1358",
+     "name": "Đơn đề nghị thay đổi thông tin sử dụng Bkav IVAN",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1359",
+     "name": "Đơn đề nghị cấp lại mật khẩu Bkav TVAN",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1399",
+     "name": "Phản hồi vấn đề của Quý Khách hàng",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1446",
+     "name": "Hướng dẫn liên thông và nộp báo cáo tình hình sử dụng lao động",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "16644",
+     "name": "Cấp lại thông tin tài khoản quản trị HQ",
+     "works": [
+      "59",
+      "418",
+      "439"
+     ]
+    },
+    {
+     "id": "16678",
+     "name": "Đăng ký ngừng giao dịch điện tử trong lĩnh vực bảo hiểm xã hội",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "16682",
+     "name": "Hướng dẫn định danh tổ chức, thêm thành viên và phân quyền tài khoản trên VNeID",
+     "works": [
+      "59",
+      "418",
+      "439"
+     ]
+    },
+    {
+     "id": "16688",
+     "name": "Hỏi thăm thông tin KH khi nhận email trống",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "16715",
+     "name": "Hướng dẫn nộp tờ khai trên hệ thống Dịch vụ công",
+     "works": [
+      "59",
+      "418",
+      "439",
+      "440"
+     ]
+    },
+    {
+     "id": "16716",
+     "name": "Hỏi thăm thông tin truy cập, nộp tờ khai trên DVC bị chậm, treo",
+     "works": [
+      "59",
+      "418",
+      "439",
+      "440"
+     ]
+    },
+    {
+     "id": "1008",
+     "name": "Hướng dẫn khởi tạo và phát hành Hóa đơn Điện tử",
+     "works": [
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "1070",
+     "name": "Cấp tài khoản Demo Hóa đơn Điện tử trên hệ thống Bkav eHoadon",
+     "works": [
+      "337",
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "1074",
+     "name": "Cung cấp thông tin Partner trên hệ thống Bkav eHoadon",
+     "works": [
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "1142",
+     "name": "Hướng dẫn tạo tài khoản phân quyền trên hệ thống Bkav eHoadon",
+     "works": [
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "1167",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Bkav eHoadon",
+     "works": [
+      "337",
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "1169",
+     "name": "Báo giá thiết kế mẫu Hóa đơn điện tử Bkav",
+     "works": [
+      "337",
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "1348",
+     "name": "Cấp tài khoản Demo Chứng từ Điện tử trên hệ thống Bkav eChungtu",
+     "works": [
+      "337",
+      "418",
+      "440",
+      "556"
+     ]
+    },
+    {
+     "id": "1353",
+     "name": "Đơn đề nghị cập nhật thông tin sử dụng Bkav eChungtu",
+     "works": [
+      "337",
+      "418",
+      "440",
+      "556"
+     ]
+    },
+    {
+     "id": "1354",
+     "name": "Đơn đề nghị cập nhật thông tin sử dụng Bkav eHoadon",
+     "works": [
+      "337",
+      "418",
+      "440",
+      "556"
+     ]
+    },
+    {
+     "id": "1356",
+     "name": "Mẫu chứng từ điện tử Bkav eChungtu",
+     "works": [
+      "337",
+      "418",
+      "440",
+      "556"
+     ]
+    },
+    {
+     "id": "16704",
+     "name": "Cung cấp thông tin Partner trên hệ thống Bkav eQLHĐ",
+     "works": [
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "16705",
+     "name": "Cung cấp tài liệu mô tả và samplecode để chuyển dữ liệu hóa đơn từ Bkav eQLHĐ",
+     "works": [
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "16708",
+     "name": "Về việc ghi nhận tồn hóa đơn máy tính tiền",
+     "works": [
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "16725",
+     "name": "Thông báo cập nhật chứng chỉ SSL trên website Bkav eHoadon",
+     "works": [
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "16727",
+     "name": "Về việc: Áp dụng mức thuế suất mới đối với xăng , dầu, nhiên liệu bay.",
+     "works": [
+      "59",
+      "337",
+      "418",
+      "440"
+     ]
+    },
+    {
+     "id": "1256",
+     "name": "Mẫu hoá đơn điện tử Bkav eHoadon",
+     "works": [
+      "337",
+      "418",
+      "556"
+     ]
+    },
+    {
+     "id": "1387",
+     "name": "[HT:TTeCT.Call.Không.Được] - Hỏi thăm tình hình sử dụng dịch vụ Bkav eChungtu",
+     "works": [
+      "556"
+     ]
+    },
+    {
+     "id": "768",
+     "name": "1705. [HD.Reset.MatKhau.TVAN]) Hướng dẫn reset mật khẩu TVAN",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "923",
+     "name": "1134. [HDKK.TVAN3.0]) Hướng dẫn kê khai Bkav TVAN 3.0",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "1066",
+     "name": "Hướng dẫn hoàn thiện hồ sơ đăng ký sử dụng các dịch vụ của Bkav bằng việc Ký số Hồ sơ Điện tử",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "1118",
+     "name": "HD KH ký lỗi liên quan đến gia hạn bù",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "1155",
+     "name": "KLL_Thông báo tờ khai gửi lên thuế bị lỗi cấu trúc XSD",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "1233",
+     "name": "[TT78.eHD.Call.Không.Được] - Liên hệ hỗ trợ chuyển đổi tt78 nhưng không liên lạc được.",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "965",
+     "name": "Hướng dẫn hoàn tất thủ tục đăng ký sử dụng mẫu Hóa đơn điện tử với Cơ quan Thuế",
+     "works": [
+      "418"
+     ]
+    },
+    {
+     "id": "1263",
+     "name": "Cập nhật thông tin khách hàng",
+     "works": [
+      "418"
+     ]
+    },
+    {
+     "id": "16757",
+     "name": "Phản hồi về việc sử dụng chữ ký số HSM và USB Token",
+     "works": [
+      "418"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm khách hàng Bkav CA",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1125",
+     "name": "Thông báo cấp bù Chứng thư số BkavCA_KLL",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "1527",
+     "name": "Thống báo GHB CKS VSD KLL",
+     "works": [
+      "59",
+      "133"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm khách hàng Bkav eContract",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "eContract",
+   "templates": [
+    {
+     "id": "1160",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Bkav eContract",
+     "works": [
+      "59",
+      "439"
+     ]
+    },
+    {
+     "id": "1292",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Hợp đồng điện tử Bkav eContract",
+     "works": [
+      "59",
+      "439"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm khách hàng Bkav IVAN",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "848",
+     "name": "1125. [HDKK.BHXH.HN.IVAN2.0]",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "877",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Bkav IVAN 2.0",
+     "works": [
+      "59"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm khách hàng Bkav TVAN",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "TVAN",
+   "templates": [
+    {
+     "id": "1051",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Nộp tờ khai Bkav TVAN",
+     "works": [
+      "59"
+     ]
+    },
+    {
+     "id": "1171",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Nộp thuế điện tử Bkav TVAN",
+     "works": [
+      "59"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Kỹ thuật Bkav AIBooks",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "AIBooks",
+   "templates": [
+    {
+     "id": "16726",
+     "name": "Bkav AIBooks - Trợ lý Kế toán, Bán hàng và Kê khai thuế thông minh Cho Hộ kinh doanh",
+     "works": [
+      "418",
+      "440"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Kỹ thuật Bkav eChungtu",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "1293",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Bkav eChungtu",
+     "works": [
+      "418",
+      "440",
+      "556"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Kỹ thuật Bkav eQLHĐ",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "eQLHĐ",
+   "templates": [
+    {
+     "id": "1378",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Bkav eQLHĐ",
+     "works": [
+      "418",
+      "423",
+      "440"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav CA: Cung cấp thông tin dịch vụ hỗ trợ khách hàng",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "643",
+     "name": "Mail từ chối sử dụng dịch vụ",
+     "works": [
+      "60",
+      "64",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn chuyển khoản phí sử dụng dịch vụ Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "IVAN, CKS",
+   "templates": [
+    {
+     "id": "1493",
+     "name": "IVAN_Cung cấp thông tin chuyển khoản_KH lẻ",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "298",
+      "301",
+      "606"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn chuyển khoản phí sử dụng dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "306",
+     "name": "CKS_Cung cấp thông tin chuyển phát và chuyển khoản",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "586",
+      "625"
+     ]
+    },
+    {
+     "id": "1491",
+     "name": "CKS_Cung cấp thông tin chuyển phát và chuyển khoản_KH lẻ",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "586",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav eChungtu: Về việc Chuyển nhượng eChungtu",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Chuyển nhượng",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "16748",
+     "name": "Chuyển nhượng eChungtu",
+     "works": [
+      "171",
+      "554"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav eContract: Về việc Chuyển nhượng eContract",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Chuyển nhượng",
+   "product": "eContract",
+   "templates": [
+    {
+     "id": "16750",
+     "name": "Chuyển nhượng eContract",
+     "works": [
+      "470",
+      "474"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav eHoadon: Hướng dẫn chuyển khoản phí sử dụng dịch vụ Bkav eHD",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1102",
+     "name": "Cung cấp thông tin chuyển khoản eHoadon",
+     "works": [
+      "314",
+      "318",
+      "350",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav eQLHĐ: Về việc Chuyển nhượng eQLHĐ",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Chuyển nhượng",
+   "product": "eQLHĐ",
+   "templates": [
+    {
+     "id": "16751",
+     "name": "Chuyển nhượng eQLHĐ",
+     "works": [
+      "589",
+      "590",
+      "613"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng CA",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "",
+   "templates": [
+    {
+     "id": "642",
+     "name": "Thư hỏi thăm thông tin Khách hàng",
+     "works": [
+      "126"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng CA: Về việc Chuyển nhượng Chữ ký số",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Chuyển nhượng",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "516",
+     "name": "Chuyển nhượng CKS",
+     "works": [
+      "60",
+      "119",
+      "126",
+      "131",
+      "171",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng CA: Về việc Chuyển nhượng Chữ ký số CN",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Chuyển nhượng",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "16753",
+     "name": "Chuyển nhượng CKS CN",
+     "works": [
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng CA: Về việc Chuyển nhượng Chữ ký số CNDN",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Chuyển nhượng",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "16752",
+     "name": "Chuyển nhượng CKS CNDN",
+     "works": [
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng CA: Về việc Chuyển nhượng IVAN",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Chuyển nhượng",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "16747",
+     "name": "Chuyển nhượng IVAN",
+     "works": [
+      "171",
+      "298",
+      "301",
+      "628"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư hỗ trợ từ Trung tâm Khách hàng Bkav",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "",
+   "templates": [
+    {
+     "id": "16686",
+     "name": "Hỏi thăm KH khi có cuộc gọi nhỡ",
+     "works": [
+      "418",
+      "440"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư từ Trung tâm chăm sóc khách hàng Bkav IVAN",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "786",
+     "name": "Mail gửi KH từ chối mua Bkav IVAN",
+     "works": [
+      "298"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Thư từ Trung tâm chăm sóc khách hàng Bkav TVAN",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "TVAN",
+   "templates": [
+    {
+     "id": "787",
+     "name": "Mail gửi KH từ chối gia hạn TVAN",
+     "works": [
+      "150",
+      "312"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Bản scan giấy Đề nghị thanh toán /Hóa đơn đỏ/Báo giá",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1096",
+     "name": "Mail gửi cho KH yêu cầu gửi bản scan giấy Đề nghị thanh toán (ĐNTT)/Hóa đơn/Báo giá",
+     "works": [
+      "152",
+      "560"
+     ]
+    },
+    {
+     "id": "1095",
+     "name": "Mail gửi cho KH yêu cầu gửi bản scan giấy Đề nghị thanh toán (ĐNTT)/Hóa đơn/Báo giá",
+     "works": [
+      "297"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá đăng ký dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1261",
+     "name": "02_HSM_ Báo giá MM HSM eHoadon_ĐK",
+     "works": [
+      "64",
+      "131",
+      "314",
+      "358",
+      "586"
+     ]
+    },
+    {
+     "id": "1271",
+     "name": "01_USB_Báo giá MM CKS HKD_ĐK",
+     "works": [
+      "64",
+      "131",
+      "358"
+     ]
+    },
+    {
+     "id": "1373",
+     "name": "01_USB_Báo giá MM CKS HKD_ĐK_Số đẹp",
+     "works": [
+      "64"
+     ]
+    },
+    {
+     "id": "1385",
+     "name": "02_HSM_Báo giá MM CKS HKD_ĐK_Số đẹp",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "625"
+     ]
+    },
+    {
+     "id": "16717",
+     "name": "02_HSM_ Báo giá MM HSM IVAN HKD_ĐK",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131"
+     ]
+    },
+    {
+     "id": "16740",
+     "name": "01_USB_Báo giá MM CKS HKD NC IVAN_ĐK",
+     "works": [
+      "64",
+      "131",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá dịch vụ chứng thực chữ ký số công cộng Bkav CA, dịch vụ hóa đơn điện tử Bkav eHoadon",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eHĐ, CKS",
+   "templates": [
+    {
+     "id": "1260",
+     "name": "02_Báo giá MM eHoadon và CKS_HKD",
+     "works": [
+      "64",
+      "131",
+      "314",
+      "358",
+      "601"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá dịch vụ chứng thực chữ ký số công cộng Bkav CA, dịch vụ hóa đơn điện tử Bkav eHoadon, dịch vụ bảo hiểm xã hội điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaIvan",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "IVAN, eHĐ, CKS",
+   "templates": [
+    {
+     "id": "1245",
+     "name": "01_Báo giá MM CKS + IVAN + eHD_DN_Cơ bản",
+     "works": [
+      "64",
+      "131",
+      "314",
+      "358",
+      "601"
+     ]
+    },
+    {
+     "id": "16658",
+     "name": "01_Báo giá MM CKS + IVAN + eHD_DN_Nâng cao",
+     "works": [
+      "131",
+      "171",
+      "318"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá dịch vụ chứng thực chữ ký số công cộng,dịch vụ hóa đơn điện tử và ưu đãi lớn dành cho Đại lý",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eHĐ, CKS",
+   "templates": [
+    {
+     "id": "719",
+     "name": "Báo giá và chính sách ưu đãi đặc biệt cho đại lý",
+     "works": [
+      "131",
+      "171",
+      "314"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá phần mềm kế toán Bkav AIBooks dành cho HKD, CNKD",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MM_AIB",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "AIBooks, CKS",
+   "templates": [
+    {
+     "id": "16713",
+     "name": "Báo giá AIBooks dành cho HKD, CNKD",
+     "works": [
+      "573",
+      "574",
+      "692"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá phần mềm kế toán Bkav AIBooks dành cho Tổ chức, Doanh nghiệp",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MM_AIB",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "AIBooks, CKS",
+   "templates": [
+    {
+     "id": "16714",
+     "name": "Báo giá AIBooks dành cho Tổ chức, DN",
+     "works": [
+      "573",
+      "574",
+      "692"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá và hướng dẫn hoàn thiện thủ tục đăng ký dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1183",
+     "name": "01_USB_Báo giá MM CKS DN_Bản ĐK",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "586",
+      "625"
+     ]
+    },
+    {
+     "id": "1193",
+     "name": "02_USB_Báo giá MM CKS CNDN_ĐK",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "586",
+      "625"
+     ]
+    },
+    {
+     "id": "1195",
+     "name": "HSM_ Báo giá MM HSM ký HĐĐT DN_ĐK",
+     "works": [
+      "60",
+      "64",
+      "131",
+      "171",
+      "314",
+      "358",
+      "586",
+      "625"
+     ]
+    },
+    {
+     "id": "1213",
+     "name": "USB_Báo giá MM CKS CN_ĐK",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "586",
+      "625"
+     ]
+    },
+    {
+     "id": "1325",
+     "name": "HSM_ Báo giá MM HSM ký eChungtu DN_ĐK",
+     "works": [
+      "64",
+      "131"
+     ]
+    },
+    {
+     "id": "1355",
+     "name": "01_USB_Báo giá MM CKS DN_Bản ĐK_Số đẹp",
+     "works": [
+      "64",
+      "131",
+      "586"
+     ]
+    },
+    {
+     "id": "1363",
+     "name": "01_USB_Báo giá MM CKS CNDN_Bản ĐK_Số đẹp",
+     "works": [
+      "64",
+      "131"
+     ]
+    },
+    {
+     "id": "1364",
+     "name": "01_USB_Báo giá MM CKS CN_ĐK_Số đẹp",
+     "works": [
+      "64",
+      "131"
+     ]
+    },
+    {
+     "id": "1365",
+     "name": "HSM_ Báo giá MM HSM ký HĐĐT DN_ĐK_Số đẹp",
+     "works": [
+      "64"
+     ]
+    },
+    {
+     "id": "1408",
+     "name": "Báo giá MM CKS USB_Gộp thường + Số đẹp",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "625"
+     ]
+    },
+    {
+     "id": "1413",
+     "name": "HSM_ Báo giá MM HSM ký Ivan DN_ĐK",
+     "works": [
+      "64"
+     ]
+    },
+    {
+     "id": "1417",
+     "name": "02_HSM_Báo giá MM CKS CNDN_ĐK",
+     "works": [
+      "64",
+      "131"
+     ]
+    },
+    {
+     "id": "1425",
+     "name": "HSM_ Báo giá MM HSM ký eContract DN_ĐK",
+     "works": [
+      "64",
+      "131",
+      "171",
+      "314",
+      "318",
+      "560"
+     ]
+    },
+    {
+     "id": "1447",
+     "name": "HSM_ Báo giá MM HSM ký eContract CN_ĐK",
+     "works": [
+      "64",
+      "131"
+     ]
+    },
+    {
+     "id": "16732",
+     "name": "Báo giá Combo MM CKS DN_eHoadon",
+     "works": [
+      "64"
+     ]
+    },
+    {
+     "id": "16733",
+     "name": "Báo giá Combo MM CKS DN_IVAN",
+     "works": [
+      "64"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá và hướng dẫn hoàn thiện thủ tục đăng ký dịch vụ chứng thực chữ ký số từ xa Bkav RemoteSigning",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS RMS",
+   "templates": [
+    {
+     "id": "1427",
+     "name": "01_RMS_Báo giá MM CKS DN_Bản ĐK",
+     "works": [
+      "64",
+      "131"
+     ]
+    },
+    {
+     "id": "1428",
+     "name": "02_RMS_Báo giá MM CKS CNDN_Bản ĐK",
+     "works": [
+      "64",
+      "131"
+     ]
+    },
+    {
+     "id": "1442",
+     "name": "03_RMS_Báo giá MM CKS CN_Bản ĐK",
+     "works": [
+      "64",
+      "131"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Báo giá và hướng dẫn hoàn thiện thủ tục gia hạn dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1502",
+     "name": "02_HSM_ Báo giá HSM lưu đối tác DN_ ĐK",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171"
+     ]
+    },
+    {
+     "id": "1343",
+     "name": "HSM_ Báo giá GH HSM ký eHoadon DN_ ĐK",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1366",
+     "name": "HSM_ Báo giá GH HSM ký HĐĐT DN_ ĐK_Số đẹp",
+     "works": [
+      "60",
+      "625"
+     ]
+    },
+    {
+     "id": "16707",
+     "name": "HSM_ Báo giá GH HSM ký IVAN_ ĐK",
+     "works": [
+      "60",
+      "119",
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Cung cấp địa chỉ gửi hồ sơ chữ ký số về Bkav",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Hồ sơ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "299",
+     "name": "CKS_Cung cấp địa chỉ gửi hồ sơ về Bkav",
+     "works": [
+      "60",
+      "64",
+      "75",
+      "119",
+      "131",
+      "151",
+      "171",
+      "296",
+      "297",
+      "320",
+      "573",
+      "585",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Đề nghị thanh toán /Hóa đơn đỏ/Báo giá",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1411",
+     "name": "Mail gửi cho KH yêu cầu gửi bản scan giấy Đề nghị thanh toán (ĐNTT)/Hóa đơn/Báo giá",
+     "works": [
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hợp đồng hợp tác Bkav CA/ IVAN/ eHoadon/ eChungtu/ eContract/ eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaIvan",
+    "Mua_eCT",
+    "Mua_eQLHD",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "IVAN, eQLHĐ, eCT, eContract, eHĐ, CKS",
+   "templates": [
+    {
+     "id": "1053",
+     "name": "Hợp đồng CTV 6 SP CKS - IVAN - eHD - eChungtu - eContract - eQLHĐ",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "358",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn hoàn thiện Hồ sơ và cập nhật hạn sử dụng dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1528",
+     "name": "Hướng dẫn ký số Hồ sơ Điện tử eContract",
+     "works": [
+      "60"
+     ]
+    },
+    {
+     "id": "1001",
+     "name": "Đồng ý GH/GH+CL CKS- (Chưa đủ hồ sơ cấp mới ban đầu) - VNPT",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn hoàn thiện hồ sơ và thanh toán dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1321",
+     "name": "CKS DN: Hướng dẫn thanh toán+ hoàn thiện hồ sơ",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1322",
+     "name": "CKS Cá nhân: Hướng dẫn thanh toán+ hoàn thiện hồ sơ",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1323",
+     "name": "CKS CNDN: Hướng dẫn thanh toán+ hoàn thiện hồ sơ",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn thanh toán dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1490",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản CKS_KH lẻ",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "131",
+      "171",
+      "586",
+      "625"
+     ]
+    },
+    {
+     "id": "1199",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản CKS",
+     "works": [
+      "131",
+      "171",
+      "586"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn thanh toán phí sử dụng dịch vụ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "658",
+     "name": "Mail gửi cho KH yêu cầu gửi bản scan giấy Đề nghị thanh toán (ĐNTT)/Hóa đơn/Báo giá",
+     "works": [
+      "75",
+      "152",
+      "296",
+      "585",
+      "593"
+     ]
+    },
+    {
+     "id": "16657",
+     "name": "Mail gửi cho KH yêu cầu gửi bản scan giấy Đề nghị thanh toán (ĐNTT)/Hóa đơn/Báo giá",
+     "works": [
+      "593"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn thanh toán phí sử dụng dịch vụ BHXH điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "IVAN, CKS",
+   "templates": [
+    {
+     "id": "1496",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản Ivan_KH lẻ",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn thanh toán phí sử dụng Dịch vụ Hóa đơn điện tử Bkav eHoadon",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eHĐ, CKS",
+   "templates": [
+    {
+     "id": "1495",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản eHD_KH lẻ",
+     "works": [
+      "314",
+      "318",
+      "350",
+      "358"
+     ]
+    },
+    {
+     "id": "1200",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản eHD",
+     "works": [
+      "318",
+      "350",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn thanh toán phí sử dụng Dịch vụ Hợp đồng điện tử Bkav eContract",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eContract, CKS",
+   "templates": [
+    {
+     "id": "1313",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản Bkav eContract",
+     "works": [
+      "470",
+      "471",
+      "472",
+      "474",
+      "475"
+     ]
+    },
+    {
+     "id": "1501",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản Bkav eContract_KH lẻ",
+     "works": [
+      "470",
+      "471",
+      "472",
+      "474",
+      "475"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Hướng dẫn thanh toán phí sử dụng Dịch vụ Quản lý hóa đơn Bkav eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "Mua_eQLHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eQLHĐ, CKS",
+   "templates": [
+    {
+     "id": "1390",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản eQLHĐ",
+     "works": [
+      "589",
+      "616"
+     ]
+    },
+    {
+     "id": "1499",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản eQLHĐ_KH lẻ",
+     "works": [
+      "589",
+      "590",
+      "593",
+      "616"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông báo bổ sung hồ sơ cung cấp dịch vụ Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Hồ sơ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1185",
+     "name": "Thông báo bổ sung hồ sơ cung cấp dịch vụ Bkav CA_ ĐK kiêm thỏa thuận",
+     "works": [
+      "60",
+      "119",
+      "151",
+      "152",
+      "171",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông báo thời hạn sử dụng và báo giá chữ ký số Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "498",
+     "name": "CKK_Thường_cân nhắc (giá mới)",
+     "works": [
+      "114"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông báo thời hạn sử dụng và báo giá dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "369",
+     "name": "KLL_Báo giá gia hạn CKS - USB_DN",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "665",
+     "name": "Thư gửi tự động khi KH từ chối không gia hạn",
+     "works": [
+      "60",
+      "119",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông báo thời hạn sử dụng và báo giá gia hạn dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1182",
+     "name": "01_USB_Báo giá GH CKS DN_ĐK",
+     "works": [
+      "60",
+      "75",
+      "119",
+      "131",
+      "171",
+      "587",
+      "625"
+     ]
+    },
+    {
+     "id": "1194",
+     "name": "02_USB_Báo giá GH CKS CNDN_ĐK",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1212",
+     "name": "USB_Báo giá GH CKS CN_ĐK",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1311",
+     "name": "01_HSM_Báo giá GH CKS HKD_ĐK",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1312",
+     "name": "01_USB_Báo giá GH CKS HKD_ĐK",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1367",
+     "name": "02_USB_Báo giá GH CKS DN_ĐK_Số đẹp",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1368",
+     "name": "02_USB_Báo giá GH CKS CNDN_ĐK_Số đẹp",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1369",
+     "name": "02_USB_Báo giá GH CKS CN_ĐK_Số đẹp",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1370",
+     "name": "02_USB_Báo giá GH CKS HKD_ĐK_Số đẹp",
+     "works": [
+      "60",
+      "625"
+     ]
+    },
+    {
+     "id": "1386",
+     "name": "01_HSM_Báo giá GH CKS HKD_ĐK_Số đẹp",
+     "works": [
+      "60",
+      "119",
+      "625"
+     ]
+    },
+    {
+     "id": "1401",
+     "name": "01_HSM_Báo giá GH CKS CN ký eContract_ĐK",
+     "works": [
+      "60",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "1452",
+     "name": "01_USB_Báo giá GH CKS DN_Test",
+     "works": [
+      "60"
+     ]
+    },
+    {
+     "id": "985",
+     "name": "01_USB_Báo giá GH CKS DN_ĐK + HĐg",
+     "works": [
+      "151",
+      "152"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông báo thời hạn sử dụng và báo giá gia hạn dịch vụ chứng thực chữ ký số từ xa Bkav RemoteSigning",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS RMS",
+   "templates": [
+    {
+     "id": "16731",
+     "name": "02_RMS_Báo giá GH CKS CN_Bản ĐK",
+     "works": [
+      "60",
+      "119",
+      "131",
+      "171"
+     ]
+    },
+    {
+     "id": "16635",
+     "name": "02_RMS_Báo giá GH CKS CNDN_Bản ĐK",
+     "works": [
+      "60",
+      "119",
+      "171"
+     ]
+    },
+    {
+     "id": "16744",
+     "name": "02_RMS_Báo giá GH CKS DN_Bản ĐK",
+     "works": [
+      "60",
+      "119",
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông báo về khoản tiền thanh toán thừa và hướng xử lý",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "16702",
+     "name": "Thông báo về khoản tiền thanh toán thừa và hướng xử lý",
+     "works": [
+      "64",
+      "75",
+      "119",
+      "131",
+      "152",
+      "171",
+      "297",
+      "298",
+      "301",
+      "318",
+      "320",
+      "358",
+      "475",
+      "554",
+      "560",
+      "593",
+      "601",
+      "606",
+      "611",
+      "612"
+     ]
+    },
+    {
+     "id": "16703",
+     "name": "Thông báo về khoản tiền thanh toán thừa và hướng xử lý_Không liên lạc được với KH",
+     "works": [
+      "60",
+      "75",
+      "152",
+      "171",
+      "297",
+      "320",
+      "475",
+      "560",
+      "593",
+      "601"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông báo về việc hoàn trả thiết bị chữ ký số Bkav CA",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "433",
+     "name": "Mail thông báo KH gửi trả thiết bị khi không liên hệ được",
+     "works": [
+      "114"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông tin hồ sơ đăng ký Chữ ký số Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "659",
+     "name": "Mail gửi cho KH yêu cầu gửi bản scan Hồ sơ đăng ký/Biên bản bàn giao/Bản cam kết hoàn trả thiết bị",
+     "works": [
+      "114"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thông tin tài khoản và địa chỉ chuyển phát",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Hồ sơ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "432",
+     "name": "Mail cung cấp thông tin địa chỉ chuyển phát",
+     "works": [
+      "114"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav CA: Thư hỗ trợ kỹ thuật từ Trung tâm Chăm sóc Khách hàng Bkav",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1009",
+     "name": "Xin thông tin khách hàng_CKS",
+     "works": [
+      "60",
+      "64",
+      "131",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eChungtu: Báo giá Dịch vụ Chứng từ điện tử Bkav eChungtu",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eCT"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới + Gia hạn",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "1372",
+     "name": "Báo giá GH eChungtu",
+     "works": [
+      "554",
+      "611"
+     ]
+    },
+    {
+     "id": "1291",
+     "name": "Báo giá MM eChungtu",
+     "works": [
+      "560"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eChungtu: Hướng dẫn thanh toán phí sử dụng Dịch vụ Chứng từ điện tử Bkav eChungtu",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eCT"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "1298",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản eChungtu",
+     "works": [
+      "554",
+      "611"
+     ]
+    },
+    {
+     "id": "1498",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản eCT_KH lẻ",
+     "works": [
+      "554",
+      "560",
+      "611"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eChungtu: Thư hỗ trợ kỹ thuật từ Trung tâm Chăm sóc Khách hàng Bkav",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "1340",
+     "name": "Xin thông tin khách hàng_eChungtu",
+     "works": [
+      "554",
+      "611"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eContract: Báo giá Dịch vụ Hợp đồng điện tử Bkav eContract",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới + Gia hạn",
+   "product": "eContract",
+   "templates": [
+    {
+     "id": "1165",
+     "name": "Báo giá MM eContract",
+     "works": [
+      "75",
+      "152",
+      "297",
+      "320",
+      "470",
+      "471",
+      "472",
+      "475"
+     ]
+    },
+    {
+     "id": "1383",
+     "name": "KM 50%_Báo giá MM eContract",
+     "works": [
+      "470",
+      "471"
+     ]
+    },
+    {
+     "id": "16741",
+     "name": "Báo giá MM eContract NC HSM",
+     "works": [
+      "470",
+      "471",
+      "472"
+     ]
+    },
+    {
+     "id": "1426",
+     "name": "Báo giá GH eContract",
+     "works": [
+      "474",
+      "632"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eHoadon: Báo giá Dịch vụ Hoá đơn điện tử Bkav eHoadon",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1392",
+     "name": "03_Báo giá MM eHoadon_Giá mới",
+     "works": [
+      "131",
+      "314",
+      "358",
+      "627"
+     ]
+    },
+    {
+     "id": "1259",
+     "name": "03_Báo giá MM eHoadon_HKD",
+     "works": [
+      "314",
+      "350",
+      "358",
+      "601"
+     ]
+    },
+    {
+     "id": "1371",
+     "name": "02_Báo giá MM eHoadon DN_HSM_Combo",
+     "works": [
+      "314",
+      "318"
+     ]
+    },
+    {
+     "id": "16628",
+     "name": "Báo giá mua mới eHoadon_Nâng cao",
+     "works": [
+      "314",
+      "320",
+      "358"
+     ]
+    },
+    {
+     "id": "16629",
+     "name": "Báo giá mua mới eHoadon_HKD_Nâng cao 2SP",
+     "works": [
+      "314"
+     ]
+    },
+    {
+     "id": "16738",
+     "name": "Báo giá mua mới eHoadon NC eQLHĐ + CKS HSM",
+     "works": [
+      "314"
+     ]
+    },
+    {
+     "id": "16745",
+     "name": "Báo giá mua mới eHoadon_HKD_Nâng cao 3 SP",
+     "works": [
+      "314",
+      "318"
+     ]
+    },
+    {
+     "id": "16671",
+     "name": "Báo giá mua mới eHoadon_Nâng cao",
+     "works": [
+      "626"
+     ]
+    },
+    {
+     "id": "16672",
+     "name": "Báo giá mua mới eHoadon_HKD_Nâng cao",
+     "works": [
+      "626"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eHoadon: Cung cấp mẫu hóa đơn điện tử Bkav eHoadon",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "992",
+     "name": "Cung cấp mẫu hóa đơn điện tử Bkav eHoadon",
+     "works": [
+      "314",
+      "350",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eHoadon: Hướng dẫn chuyển khoản phí sử dụng dịch vụ Bkav eHoadon",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1494",
+     "name": "Cung cấp thông tin chuyển khoản eHoadon_KH lẻ",
+     "works": [
+      "314",
+      "318",
+      "350",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eHoadon: Thông báo dừng sử dụng Dịch vụ Hóa đơn điện tử Bkav eHoadon do DN giải thể/ tạm dừng",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "16749",
+     "name": "Thông báo dừng sử dụng Dịch vụ Hóa đơn điện tử Bkav eHoadon do DN giải thể/ tạm dừng",
+     "works": [
+      "171",
+      "318",
+      "601"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eHoadon: Thông báo về việc sắp hết số lượng Hoá đơn và báo giá gia hạn Bkav eHoadon",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1242",
+     "name": "01_Báo giá GH eHoadon_Cơ bản",
+     "works": [
+      "318",
+      "320",
+      "350",
+      "601"
+     ]
+    },
+    {
+     "id": "1269",
+     "name": "01_Báo giá GH eHoadon_HKD",
+     "works": [
+      "318",
+      "601"
+     ]
+    },
+    {
+     "id": "1301",
+     "name": "Y_Báo giá GH eHoadon thử nghiệm",
+     "works": [
+      "318"
+     ]
+    },
+    {
+     "id": "1393",
+     "name": "03_Báo giá GH eHoadon_Giá mới",
+     "works": [
+      "318"
+     ]
+    },
+    {
+     "id": "16625",
+     "name": "Báo giá GH eHoadon_Giá nâng cao",
+     "works": [
+      "318",
+      "601"
+     ]
+    },
+    {
+     "id": "16627",
+     "name": "Báo giá GH eHoadon_HKD_Nâng cao",
+     "works": [
+      "318",
+      "601"
+     ]
+    },
+    {
+     "id": "16669",
+     "name": "Báo giá GH eHoadon_Giá nâng cao + Tặng PMKT AIBooks",
+     "works": [
+      "318",
+      "627"
+     ]
+    },
+    {
+     "id": "16673",
+     "name": "Báo giá GH eHoadon_Cơ bản_Tặng PMKT AiBooks",
+     "works": [
+      "627"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eHoadon: Thư hỗ trợ từ Trung tâm Chăm sóc khách hàng Bkav eHoadon",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "993",
+     "name": "Xin thông tin khách hàng",
+     "works": [
+      "314",
+      "318",
+      "350",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eHoadon: V/v Doanh nghiệp còn Hóa đơn điện tử chưa phát hành, cần chuyển đổi sang Hóa đơn theo Thông tư 78",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1254",
+     "name": "01_GH eHD_Thông báo các DN có TK eHD miễn phí đã hết hạn sử dụng",
+     "works": [
+      "350"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eQLHĐ: Báo giá Dịch vụ Quản lý hóa đơn Bkav eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eQLHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eQLHĐ",
+   "templates": [
+    {
+     "id": "1374",
+     "name": "Báo giá MM eQLHĐ",
+     "works": [
+      "318",
+      "589",
+      "593",
+      "616",
+      "631"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eQLHĐ: Báo giá gia hạn Dịch vụ Quản lý hóa đơn điện tử Bkav eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eQLHD",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "eQLHĐ, eHĐ",
+   "templates": [
+    {
+     "id": "1406",
+     "name": "Báo giá GH eQLHĐ",
+     "works": [
+      "318",
+      "590",
+      "613"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav eQLHĐ: Hướng dẫn chuyển khoản phí sử dụng dịch vụ Bkav eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eQLHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eQLHĐ",
+   "templates": [
+    {
+     "id": "1487",
+     "name": "Cung cấp thông tin chuyển khoản eQLHĐ",
+     "works": [
+      "589",
+      "593"
+     ]
+    },
+    {
+     "id": "1500",
+     "name": "Cung cấp thông tin chuyển khoản eQLHĐ_KH lẻ",
+     "works": [
+      "589",
+      "590",
+      "593",
+      "616"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav IVAN: Báo giá dịch vụ bảo hiểm xã hội điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "16693",
+     "name": "Báo giá – Mua mới – IVAN_Nâng cao_DN",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    },
+    {
+     "id": "16694",
+     "name": "Báo giá – Mua mới – IVAN DN",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    },
+    {
+     "id": "16695",
+     "name": "Báo giá – Mua mới – IVAN HKD",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    },
+    {
+     "id": "16696",
+     "name": "Báo giá – Mua mới – IVAN_Nâng cao_HKD",
+     "works": [
+      "298",
+      "301",
+      "606",
+      "628",
+      "629"
+     ]
+    },
+    {
+     "id": "16736",
+     "name": "Báo giá – Mua mới – IVAN_Nâng cao3_DN",
+     "works": [
+      "298"
+     ]
+    },
+    {
+     "id": "16739",
+     "name": "Báo giá – Mua mới – IVAN_Nâng cao 3_HKD",
+     "works": [
+      "298"
+     ]
+    },
+    {
+     "id": "16746",
+     "name": "Báo giá – Mua mới – IVAN DN nâng cao 3 SP",
+     "works": [
+      "298",
+      "301"
+     ]
+    },
+    {
+     "id": "16756",
+     "name": "Báo giá – Mua mới – IVAN + HSM DN",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav IVAN: Báo giá gia hạn dịch vụ bảo hiểm xã hội điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "871",
+     "name": "Báo giá – GH – IVAN DN",
+     "works": [
+      "298",
+      "301",
+      "605",
+      "606",
+      "628",
+      "629"
+     ]
+    },
+    {
+     "id": "16626",
+     "name": "Báo giá – GH – IVAN_ DN_Nâng cao",
+     "works": [
+      "298",
+      "301",
+      "606",
+      "629"
+     ]
+    },
+    {
+     "id": "16700",
+     "name": "Báo giá – GH – IVAN HKD",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav IVAN: Hướng dẫn chuyển khoản phí sử dụng dịch vụ Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "1103",
+     "name": "IVAN_Cung cấp thông tin chuyển khoản",
+     "works": [
+      "60",
+      "64",
+      "171",
+      "298",
+      "301",
+      "606",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav IVAN: Hướng dẫn thanh toán phí sử dụng dịch vụ BHXH điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "1201",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản Ivan",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav IVAN: Thư hỗ trợ kỹ thuật từ Trung tâm Chăm sóc Khách hàng Bkav",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "1324",
+     "name": "Xin thông tin khách hàng_IVAN",
+     "works": [
+      "298",
+      "301",
+      "606"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav Pro: Cung cấp báo giá Bản quyền Bkav Pro Endpoint AI Cloud",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "Bkav Pro",
+   "templates": [
+    {
+     "id": "16639",
+     "name": "Cung cấp báo giá Bkav Pro Endpoint AI Cloud",
+     "works": [
+      "656"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav Pro: Thông tin chuyển khoản",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "Bkav Pro",
+   "templates": [
+    {
+     "id": "414",
+     "name": "Thông tin CK KH cơ quan - Viettinbank - Hóa đơn đi trước",
+     "works": [
+      "656",
+      "666"
+     ]
+    },
+    {
+     "id": "16685",
+     "name": "Thông tin CK KH cơ quan - Viettinbank - Hóa đơn đi sau",
+     "works": [
+      "656",
+      "666"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm chăm sóc khách hàng Bkav TVAN: Báo giá gia hạn Dịch vụ kê khai thuế điện tử Bkav TVAN",
+   "labels": [
+    "CongNoCA",
+    "GH_TVAN",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "TVAN",
+   "templates": [
+    {
+     "id": "1429",
+     "name": "Báo giá - Gia hạn - TVAN",
+     "works": [
+      "60",
+      "150",
+      "296"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm chăm sóc khách hàng Bkav TVAN: Báo giá mua mới Dịch vụ kê khai thuế điện tử Bkav TVAN",
+   "labels": [
+    "CongNoCA",
+    "GH_TVAN",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "TVAN",
+   "templates": [
+    {
+     "id": "1430",
+     "name": "Báo giá - Mua mới - TVAN",
+     "works": [
+      "131",
+      "150",
+      "296"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav TVAN: Hướng dẫn thanh toán phí sử dụng dịch vụ kê khai thuế điện tử Bkav TVAN",
+   "labels": [
+    "CongNoCA",
+    "GH_TVAN",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "TVAN",
+   "templates": [
+    {
+     "id": "1407",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản Tvan",
+     "works": [
+      "150"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn chuyển khoản phí sử dụng dịch vụ bảo hiểm xã hội điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "1507",
+     "name": "Mail hướng dẫn chuyển khoản Bkav IVAN_BIDV",
+     "works": [
+      "297"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn chuyển khoản phí sử dụng dịch vụ bảo hiểm xã hội điện tử Bkav TVAN",
+   "labels": [
+    "CongNoCA",
+    "GH_TVAN",
+    "KXL",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "IVAN, TVAN",
+   "templates": [
+    {
+     "id": "1431",
+     "name": "Mail hướng dẫn chuyển khoản Bkav TVAN",
+     "works": [
+      "296"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn chuyển khoản phí sử dụng dịch vụ Bkav eQLHĐ",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eQLHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eQLHĐ",
+   "templates": [
+    {
+     "id": "1394",
+     "name": "Mail hướng dẫn chuyển khoản Bkav eQLHĐ",
+     "works": [
+      "593"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn chuyển khoản phí sử dụng dịch vụ chữ ký số Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1025",
+     "name": "Mail hướng dẫn chuyển khoản Bkav CA_ACB",
+     "works": [
+      "60",
+      "64",
+      "75",
+      "119",
+      "131",
+      "152",
+      "171",
+      "298",
+      "301",
+      "314",
+      "318",
+      "358",
+      "585",
+      "586",
+      "587",
+      "606",
+      "625"
+     ]
+    },
+    {
+     "id": "1492",
+     "name": "Mail hướng dẫn chuyển khoản Bkav CA_KH lẻ",
+     "works": [
+      "60",
+      "64",
+      "75",
+      "119",
+      "131",
+      "152",
+      "171",
+      "298",
+      "301",
+      "314",
+      "318",
+      "358"
+     ]
+    },
+    {
+     "id": "1457",
+     "name": "Mail hướng dẫn chuyển khoản Bkav CA_Tech",
+     "works": [
+      "152"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn chuyển khoản phí sử dụng Dịch vụ Chứng từ điện tử Bkav eChungtu",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eCT"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "449",
+     "name": "Mail hướng dẫn chuyển khoản Bkav eChungtu_ACB",
+     "works": [
+      "554",
+      "611"
+     ]
+    },
+    {
+     "id": "1497",
+     "name": "Mail hướng dẫn chuyển khoản Bkav eChungtu_KH lẻ",
+     "works": [
+      "554",
+      "560",
+      "611"
+     ]
+    },
+    {
+     "id": "1508",
+     "name": "Mail hướng dẫn chuyển khoản Bkav eChungtu_IVB",
+     "works": [
+      "560"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn chuyển khoản phí sử dụng Dịch vụ Hoá đơn điện tử Bkav eHoadon.",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1506",
+     "name": "Mail hướng dẫn chuyển khoản Bkav eHoadon_BIDV",
+     "works": [
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn chuyển khoản phí sử dụng sản phẩm của Bkav",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "",
+   "templates": [
+    {
+     "id": "16662",
+     "name": "Mail hướng dẫn chuyển khoản_ACB_1 DN",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "298",
+      "301",
+      "314",
+      "318",
+      "470",
+      "474",
+      "554",
+      "589",
+      "590"
+     ]
+    },
+    {
+     "id": "16663",
+     "name": "Mail hướng dẫn chuyển khoản_ACB_Nhiều DN",
+     "works": [
+      "60",
+      "64",
+      "119",
+      "150",
+      "301",
+      "314",
+      "318",
+      "470",
+      "474",
+      "554",
+      "590",
+      "625"
+     ]
+    },
+    {
+     "id": "16661",
+     "name": "Mail hướng dẫn chuyển khoản_ACB_Nhiều DN",
+     "works": [
+      "75",
+      "131",
+      "152",
+      "171",
+      "296",
+      "297",
+      "320",
+      "358",
+      "475",
+      "560",
+      "585",
+      "593",
+      "601",
+      "606",
+      "613"
+     ]
+    },
+    {
+     "id": "16660",
+     "name": "Mail hướng dẫn chuyển khoản_ACB_1 DN",
+     "works": [
+      "75",
+      "152",
+      "296",
+      "297",
+      "320",
+      "475",
+      "560",
+      "585",
+      "593"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn hoàn thiện hồ sơ đăng ký CKS Remote Signing miễn phí ký dịch vụ công",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS RMS",
+   "templates": [
+    {
+     "id": "1375",
+     "name": "Hướng dẫn hoàn thiện hồ sơ đăng ký CKS RMS MP ký dịch vụ công",
+     "works": [
+      "64"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn hoàn thiện hồ sơ đăng ký dịch vụ Chữ ký số Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1310",
+     "name": "01_Bộ hồ sơ HSM MP 1 năm ký eContract_CTV",
+     "works": [
+      "131",
+      "358"
+     ]
+    },
+    {
+     "id": "402",
+     "name": "1a - Hướng dẫn HTHS CKS DN",
+     "works": [
+      "60",
+      "75",
+      "151",
+      "152",
+      "171",
+      "585"
+     ]
+    },
+    {
+     "id": "442",
+     "name": "1e - [HTHS:CKS -OK] - KH sử dụng 2 CKS trở lên đồng ý nộp hồ sơ hoàn thiện]",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    },
+    {
+     "id": "966",
+     "name": "1b - Hướng dẫn HTHS CKS CNDN",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    },
+    {
+     "id": "967",
+     "name": "1c - Hướng dẫn HTHS CKS CN",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    },
+    {
+     "id": "1152",
+     "name": "Bộ hồ sơ HSM ký hóa đơn_HĐg",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    },
+    {
+     "id": "1211",
+     "name": "Bộ hồ sơ HSM ký hóa đơn - ĐK kiêm thỏa thuận",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    },
+    {
+     "id": "1177",
+     "name": "Cấp mới CKS nhân viên trong công ty",
+     "works": [
+      "151",
+      "152"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn hoàn thiện hồ sơ đăng ký gói hỗ trợ CKS và dịch vụ HĐĐT cho doanh nghiệp mới thành lập",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "eHĐ, CKS",
+   "templates": [
+    {
+     "id": "1159",
+     "name": "Hướng dẫn KH hoàn thiện thủ tục cấp CKS gói thầu (KH mua thêm)",
+     "works": [
+      "75",
+      "151",
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn hoàn thiện Hồ sơ và cập nhật hạn sử dụng dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "976",
+     "name": "Hướng dẫn ký số Hồ sơ Điện tử",
+     "works": [
+      "60",
+      "75",
+      "119",
+      "151",
+      "152",
+      "625"
+     ]
+    },
+    {
+     "id": "977",
+     "name": "Thông báo tài khoản và hướng dẫn ký số Hồ sơ điện tử",
+     "works": [
+      "75",
+      "119"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn ký số Hồ sơ điện tử",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Hồ sơ",
+   "product": "eQLHĐ, eCT, eContract",
+   "templates": [
+    {
+     "id": "998",
+     "name": "Hướng dẫn ký số Hồ sơ điện tử",
+     "works": [
+      "60",
+      "301",
+      "314",
+      "573",
+      "606",
+      "625"
+     ]
+    },
+    {
+     "id": "1415",
+     "name": "Hướng dẫn ký số Hồ sơ điện tử Contract",
+     "works": [
+      "470",
+      "474"
+     ]
+    },
+    {
+     "id": "1418",
+     "name": "Hướng dẫn ký số Hồ sơ điện tử eQLHĐ",
+     "works": [
+      "589",
+      "590",
+      "613"
+     ]
+    },
+    {
+     "id": "1414",
+     "name": "Hướng dẫn ký số Hồ sơ điện tử eChungtu",
+     "works": [
+      "554",
+      "611"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Hướng dẫn thanh toán phí sử dụng Phần mềm kế toán Bkav AIBooks",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MM_AIB"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "AIBooks",
+   "templates": [
+    {
+     "id": "16743",
+     "name": "Đề nghị thanh toán điện tử và hướng dẫn chuyển khoản AIBooks_KH lẻ",
+     "works": [
+      "573",
+      "574"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo bổ sung hồ sơ cung cấp dịch vụ Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Hồ sơ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1034",
+     "name": "Thông báo bổ sung hồ sơ cung cấp dịch vụ Bkav CA_VNPT MM",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo hạn sử dụng dịch vụ chứng thực chữ ký số công cộng Bkav CA và dịch vụ bảo hiểm xã hội điện tử Bkav IVAN",
+   "labels": [
+    "CongNoCA",
+    "GHPS",
+    "KXL",
+    "MuaIvan"
+   ],
+   "status": "duyet",
+   "situation": "Gia hạn",
+   "product": "IVAN, CKS",
+   "templates": [
+    {
+     "id": "901",
+     "name": "Báo giá GH CKS + IVAN",
+     "works": [
+      "60",
+      "119",
+      "171",
+      "301",
+      "606",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo hoàn thiện hồ sơ đăng ký dịch vụ Chữ ký số Bkav CA.",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "409",
+     "name": "2a - [HTHS –KLL/KNM] – Chưa gặp được KH",
+     "works": [
+      "151"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo hủy hóa đơn điện tử có mã tra cứu đã xuất cho",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "949",
+     "name": "Xác nhận huỷ HDDT",
+     "works": [
+      "75",
+      "152",
+      "296",
+      "297",
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo kết quả đối chiếu công nợ và hướng dẫn chuyển khoản",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "",
+   "templates": [
+    {
+     "id": "1153",
+     "name": "Gửi kết quả đối soát ĐL/MG",
+     "works": [
+      "75",
+      "152",
+      "297",
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo kết quả đối chiếu công nợ và hướng dẫn hoàn thiện chứng từ đối soát",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "Mua_eCT"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "1154",
+     "name": "Đối soát công nợ CTV",
+     "works": [
+      "75",
+      "152",
+      "297",
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo ký hồ sơ điện tử đăng ký sử dụng dịch vụ Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1079",
+     "name": "Thông báo ký hồ sơ điện tử cung cấp dịch vụ Bkav CA",
+     "works": [
+      "75",
+      "151"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo tài khoản và hướng dẫn ký số Hồ sơ điện tử",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Hồ sơ",
+   "product": "",
+   "templates": [
+    {
+     "id": "999",
+     "name": "Thông báo tài khoản và hướng dẫn ký số Hồ sơ điện tử",
+     "works": [
+      "314",
+      "320",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo tạm dừng sử dụng dịch vụ chữ ký số Bkav CA.",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "362",
+     "name": "Thông báo tạm dừng sử dụng dịch vụ chữ ký số Bkav CA khi không liên lạc được.",
+     "works": [
+      "60",
+      "75",
+      "119",
+      "151",
+      "152",
+      "171",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo tạm dừng sử dụng Dịch vụ Chứng từ điện tử Bkav eChungtu",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "16656",
+     "name": "Thông báo hủy dịch vụ Dịch vụ Chứng từ điện tử Bkav eChungtu khi không liên lạc được.",
+     "works": [
+      "560"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo tạm dừng sử dụng dịch vụ Hoá đơn điện tử Bkav eHoadon",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1186",
+     "name": "Thông báo hủy dịch vụ Hoá đơn điện tử Bkav eHoadon khi không liên lạc được.",
+     "works": [
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo tạm ngừng dịch vụ Bkav IVAN",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "IVAN",
+   "templates": [
+    {
+     "id": "1196",
+     "name": "Thông báo tạm ngừng IVAN do chưa thanh toán",
+     "works": [
+      "75",
+      "297",
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo tạm ngừng dịch vụ Chữ ký số",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1176",
+     "name": "Thông báo tạm ngừng CKS do chưa HTHS điện tử",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    },
+    {
+     "id": "1178",
+     "name": "Thông báo tạm ngừng CKS do chưa thanh toán",
+     "works": [
+      "75",
+      "152",
+      "297",
+      "320"
+     ]
+    },
+    {
+     "id": "1184",
+     "name": "Thông báo tạm ngừng CKS do chưa HTHS giấy - ĐK kiêm thỏa thuận",
+     "works": [
+      "75",
+      "151",
+      "152"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo tạm ngừng dịch vụ Hóa đơn điện tử Bkav eHoadon",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1197",
+     "name": "Thông báo tạm ngừng eHoadon do chưa thanh toán",
+     "works": [
+      "75",
+      "297",
+      "320"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông báo về việc thanh toán phí sử dụng dịch vụ Chữ ký số Bkav CA",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaCKS"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "656",
+     "name": "Mail gửi cho KH công nợ không liên lạc (KLL), không nghe máy (KNM) được",
+     "works": [
+      "75",
+      "152"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thông tin hóa đơn",
+   "labels": [
+    "CongNoCA",
+    "KXL",
+    "MuaeHD"
+   ],
+   "status": "duyet",
+   "situation": "Thanh toán / công nợ",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1132",
+     "name": "Cung cấp thông tin eHoadon",
+     "works": [
+      "75",
+      "151",
+      "152",
+      "296",
+      "297",
+      "320",
+      "593"
+     ]
+    },
+    {
+     "id": "900",
+     "name": "1000.[CC.TT.eHoadon] - Cung cấp thông tin eHoadon",
+     "works": [
+      "126",
+      "337",
+      "418",
+      "440",
+      "556"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thư mời hợp tác kinh doanh sản phẩm phần mềm diệt virus Bkav Pro",
+   "labels": [
+    "CongNoCA",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Mua mới",
+   "product": "Bkav Pro",
+   "templates": [
+    {
+     "id": "1341",
+     "name": "Thư mời hợp tác kinh doanh sản phẩm phần mềm diệt virus Bkav Pro",
+     "works": [
+      "131"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm chăm sóc Khách hàng Bkav: Thư phản hồi thông tin về Dịch vụ Hóa đơn điện tử Bkav eHoadon",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "1014",
+     "name": "Thư phản hồi thông tin về Dịch vụ Hóa đơn điện tử Bkav eHoadon",
+     "works": [
+      "314",
+      "318",
+      "350",
+      "358"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm chăm sóc Khách hàng Bkav: Thư phản hồi thông tin về Dịch vụ Quản lý hóa đơn Bkav eQLHĐ",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "eQLHĐ",
+   "templates": [
+    {
+     "id": "16758",
+     "name": "Thư phản hồi thông tin về Dịch vụ Quản lý hóa đơn Bkav eQLHĐ",
+     "works": [
+      "589",
+      "590"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thư thông báo dừng dịch vụ Chữ ký số Bkav CA",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1299",
+     "name": "03_Thông báo thu hồi CKS _KLL/KNM",
+     "works": [
+      "60",
+      "119",
+      "151",
+      "171",
+      "585",
+      "625"
+     ]
+    },
+    {
+     "id": "1144",
+     "name": "03_Thông báo thu hồi CKS _KLL_Cần yêu cầu giao lại thiết bị",
+     "works": [
+      "60",
+      "75",
+      "119",
+      "151",
+      "152",
+      "171",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thư thông báo dừng dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1145",
+     "name": "03_Thông báo thu hồi CKS _Đã trao đổi",
+     "works": [
+      "60",
+      "75",
+      "119",
+      "151",
+      "152",
+      "171",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Thư thông báo hoàn thiện thủ tục cấp lại Chữ ký số Bkav CA",
+   "labels": [
+    "CapLai",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Cấp lại",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1146",
+     "name": "Thông báo thu hồi CKS _Do cấp lại/Chuyển nhượng",
+     "works": [
+      "60",
+      "75",
+      "119",
+      "152",
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm Chăm sóc khách hàng Bkav: Trung tâm Chăm sóc khách hàng Bkav: Thông báo tạm ngừng dịch vụ Chứng từ điện tử Bkav eChungtu",
+   "labels": [
+    "HOPDONG",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Dừng / thu hồi",
+   "product": "eCT",
+   "templates": [
+    {
+     "id": "1361",
+     "name": "Thông báo tạm ngừng eChungtu do chưa thanh toán",
+     "works": [
+      "560"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm chăm sóc Khách hàng BkavCA: Thư phản hồi thông tin về dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1135",
+     "name": "Thư phản hồi thông tin về dịch vụ chứng thực chữ ký số công cộng Bkav CA",
+     "works": [
+      "60",
+      "64",
+      "131",
+      "625"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm khách hàng Bkav: Thông báo cấp lại mật khẩu Bkav Remote Signing",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS RMS",
+   "templates": [
+    {
+     "id": "1282",
+     "name": "Cấp lại mật khẩu đăng nhập hệ thống Bkav Remote Signing",
+     "works": [
+      "59"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm khách hàng Bkav: Thông báo cấp lại tài khoản Bkav Remote Signing",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS RMS",
+   "templates": [
+    {
+     "id": "1284",
+     "name": "Cấp lại tài khoản đăng nhập hệ thống Bkav Remote Signing (RS người dùng)",
+     "works": [
+      "59"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Trung tâm khách hàng Bkav: Thông báo về việc cấp lại Chữ ký số Bkav CA",
+   "labels": [
+    "CapLai",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Cấp lại",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "16711",
+     "name": "Cấp lại_CKS Bkav CA_CN",
+     "works": [
+      "60",
+      "64",
+      "131",
+      "171",
+      "625"
+     ]
+    },
+    {
+     "id": "325",
+     "name": "Cấp lại_CKS Bkav CA_DN",
+     "works": [
+      "59",
+      "60",
+      "75",
+      "119",
+      "126",
+      "131",
+      "133",
+      "151",
+      "152",
+      "171",
+      "439",
+      "625"
+     ]
+    },
+    {
+     "id": "16712",
+     "name": "Cấp lại_CKS Bkav CA_HKD",
+     "works": [
+      "60",
+      "131",
+      "171"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Về việc: Cập nhật bổ sung thời hạn sử dụng Chữ ký số Bkav CA",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1464",
+     "name": "Hướng cập nhật thông tin Chữ ký số HSM lên hệ thống Bảo hiểm điện tử Bkav IVAN",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "1467",
+     "name": "Hướng cập nhật thông tin Chữ ký số HSM lên hệ thống Khai Thuế điện tử Bkav TVAN",
+     "works": [
+      "59",
+      "133"
+     ]
+    },
+    {
+     "id": "1521",
+     "name": "HD cập nhật GHB vào USB Token",
+     "works": [
+      "337",
+      "418",
+      "423",
+      "440"
+     ]
+    },
+    {
+     "id": "1523",
+     "name": "KLL eHoadon (sau 10/5)",
+     "works": [
+      "337",
+      "423",
+      "556"
+     ]
+    },
+    {
+     "id": "1524",
+     "name": "KLL eChungtu (sau 10/5)",
+     "works": [
+      "337",
+      "423"
+     ]
+    },
+    {
+     "id": "1526",
+     "name": "HD cập nhật CKS trên eChungtu (sau 10/5)",
+     "works": [
+      "337",
+      "423"
+     ]
+    },
+    {
+     "id": "1525",
+     "name": "HD cập nhật CKS trên eHoadon (sau 10/5)",
+     "works": [
+      "337",
+      "556"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Về việc: Phản hồi liên quan Dịch vụ Hóa đơn điện tử",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "eHĐ",
+   "templates": [
+    {
+     "id": "16651",
+     "name": "Phản hồi liên quan Dịch vụ Hóa đơn điện tử",
+     "works": [
+      "418"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Về việc: Thư hỗ trợ kỹ thuật từ Trung tâm Khách hàng Bkav.",
+   "labels": [
+    "HTKT",
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Kỹ thuật",
+   "product": "CKS",
+   "templates": [
+    {
+     "id": "1518",
+     "name": "Thông báo về việc cấp bù chứng thư số BkavCA",
+     "works": [
+      "59"
+     ]
+    }
+   ]
+  },
+  {
+   "subject": "Về việc: Thư hỗ trợ từ Trung tâm Khách hàng Bkav",
+   "labels": [
+    "KXL"
+   ],
+   "status": "duyet",
+   "situation": "Khác",
+   "product": "",
+   "templates": [
+    {
+     "id": "1016",
+     "name": "KH Không liên hệ được tổng đài",
+     "works": [
+      "59"
+     ]
+    }
+   ]
+  }
+ ],
+ "fetched_at": "2026-11-13T16:00:00"
+}
