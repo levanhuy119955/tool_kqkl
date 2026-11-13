@@ -168,18 +168,21 @@
       const list = thuMauWorks(item.code).filter(([w]) => !have.has(String(w)));
       suggest.replaceChildren();
       if (!list.length) return;
-      const lead = el("span", "", "💡 Gợi ý từ Thư mẫu: ");
-      lead.title = `Các thư mẫu CCS có nhãn ${item.code} (bảng Thư mẫu & nhãn, tiêu đề Đã duyệt) nằm ở những Work này – `
-        + "NV các Work đó hay gửi thư này, khách trả lời thường đang có ICD mở ở đó. Số trong ngoặc = số thư mẫu. "
+      const tip = `Bảng Thư mẫu & nhãn có các thư mẫu CCS mà nhóm nhãn chứa ${item.code}. Nút '+Work · N mẫu' = Work đó đang `
+        + `chứa N thư mẫu như vậy (vd '+171 · 18 mẫu': Work 171 có 18 thư mẫu thuộc nhóm nhãn ${item.code}). N càng lớn -> NV `
+        + "Work đó càng hay gửi các thư này, khách trả lời thường đang có ICD mở ở đó. Bấm để thêm Work vào ô trên.\n"
         + "Chỉ thêm Work đúng nghiệp vụ của nhãn: thêm thừa Work thì tool có thể nối ICD sang NV không liên quan.";
-      suggest.append(lead);
+      const lead = el("span", "", "💡 Gợi ý từ Thư mẫu (Work · số thư mẫu): ");
+      lead.title = tip;
+      suggest.append(lead, tipIcon(tip), " ");
       const add = (works) => {
         rule.work_ids = [...(rule.work_ids || []), ...works.filter((w) => !have.has(String(w)))];
         link.emit();
         onToggle();
       };
       list.slice(0, 10).forEach(([w, n]) => suggest.append(
-        button(`+${w} (${n})`, "button-secondary small-button", `Thêm Work ${w} vào ô Tìm ICD đang mở`, () => add([w]))));
+        button(`+${w} · ${n} mẫu`, "button-secondary small-button",
+          `Thêm Work ${w} vào ô 'Tìm ICD đang mở'. Work ${w} đang chứa ${n} thư mẫu thuộc nhóm nhãn ${item.code}.`, () => add([w]))));
     };
     suggest._fill();
     box.append(
