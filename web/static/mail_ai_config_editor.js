@@ -514,9 +514,16 @@
     const groupId = () => document.querySelector("[data-config-group]")?.value || "";
     const findRow = (subject) => data.rows.find((r) => normSubject(r.subject) === normSubject(subject));
 
-    root.append(datalist, el("p", "mai-note", "Chỉ dùng khi ô 'Cách nhận diện tiêu đề thư Bkav' chọn Mới. Khách trả lời thư "
-      + "Bkav → tool tìm đúng tiêu đề trong bảng → AI chỉ chọn yêu cầu chính trong nhóm nhãn của tiêu đề đó. Không thấy tiêu đề "
-      + "→ AI tự chọn như thư khách tự gửi. Di chuột vào ⓘ để xem giải thích và ví dụ."));
+    const intro = el("ul", "mai-note");
+    [
+      "Bảng này chỉ có tác dụng khi ô 'Cách nhận diện tiêu đề thư Bkav' ở trên chọn Mới.",
+      "Mỗi dòng = 1 tiêu đề thư Bkav gửi khách + các nhãn được phép chọn khi khách trả lời thư đó.",
+      "Ví dụ: khách trả lời thư 'Báo giá … chữ ký số từ xa Bkav RemoteSigning' → AI chỉ được chọn MuaCKS, CongNoCA hoặc KXL. "
+        + "AI chọn nhãn khác → chuyển NV.",
+      "Thư không có tiêu đề trong bảng (khách tự gửi) → AI tự chọn nhãn như bình thường.",
+      "Di chuột vào ⓘ để xem giải thích từng phần.",
+    ].forEach((text) => intro.append(el("li", "", text)));
+    root.append(datalist, intro);
 
     // 1) Work lấy thư mẫu + nút Lấy
     const fetchBar = el("div", "mai-toolbar");
