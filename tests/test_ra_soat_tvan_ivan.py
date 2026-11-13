@@ -45,95 +45,115 @@ def test_message_zero_matches_template():
     m = build_message(D21, D19, [], [], D29, D30, [])
     assert "kỳ kê khai thuế tháng 8 (TVAN) và 02 ngày cuối tháng 9/2026 (IVAN)" in m
     assert "Hạn cuối kỳ kê khai tháng 8 là ngày 21/9. Qua rà soát, không phát sinh giao dịch chưa nhận" in m
-    assert "không có hồ sơ bị treo" in m
+    assert "không có giao dịch có trạng thái Chờ gửi (CG)." in m and "treo" not in m.split("IVAN:")[0]
     assert "trong 02 ngày cuối tháng 9, không phát sinh trường hợp nào có trạng thái CXL hoặc ERR." in m
 
 
+def test_ky_label_by_deadline():
+    from web.tasks.ra_soat_tvan_ivan import ky_label
+    assert ky_label(date(2026, 9, 21)) == "tháng 8"                    # 20/9 CN -> 21/9
+    assert ky_label(date(2026, 11, 20)) == "tháng 10"
+    assert ky_label(date(2026, 11, 2)) == "quý 3/2026"                 # 31/10 T7 -> 2/11
+    assert ky_label(date(2026, 7, 31)) == "quý 2/2026"
+    assert ky_label(date(2027, 2, 1)) == "quý 4/2026"                  # 31/1/2027 CN -> 1/2
+    assert ky_label(date(2026, 3, 31)) == "quyết toán năm 2025"
+    assert ky_label(date(2026, 4, 30)) == "quý 1/2026 và quyết toán thuế TNCN năm 2025"
+    m = build_message(date(2026, 11, 2), date(2026, 10, 31), [], [], D29, D30, [])
+    assert "kỳ kê khai thuế quý 3/2026 (TVAN)" in m and "Hạn cuối kỳ kê khai quý 3/2026 là ngày 2/11." in m
+
+
+R = "Đã gửi lại thành công"
+
+
+def _tx(mst, name="TK GTGT", period="10/2026", kind="Chính thức", resent="Chưa", t="2026-10-31T08:00:00", err=""):
+    return {"taxCode": mst, "transactionType": "Gửi hồ sơ", "applicationName": name, "declarationPeriod": period,
+            "declarationType": kind, R: resent, "transactionTime": t, "errorDescription": err}
+
+
 def test_message_is_short_overview():
-    failed = [{"taxCode": "0101", "transactionType": "Gửi hồ sơ"}] * 3 + [{"taxCode": "0102", "transactionType": "Gửi hồ sơ"}]
+    failed = [_tx("0101")] * 3 + [_tx("0102", resent="Có")]
     ivan = [{"taxCode": "01", "status": "CXL"}, {"unitCode": "TE1", "status": "ERR"}, {"unitCode": "TE2", "status": "ERR"}]
     m = build_message(D21, D19, failed, [], D29, D30, ivan)
-    assert len(m.splitlines()) == 3                              # mở đầu + TVAN + IVAN, không liệt kê từng KH
+    assert len(m.splitlines()) == 3                              # mở đầu + TVAN + IVAN; bảng hồ sơ in riêng
     assert "phát sinh 4 giao dịch chưa nhận được Thông báo tiếp nhận bước 1" in m and "từ ngày 19/9 đến 21/9 của 2 khách hàng" in m
-    assert "; không có hồ sơ bị treo. Danh sách chi tiết trong file đính kèm." in m
+    assert "thuộc 2 hồ sơ (1 hồ sơ đã gửi lại thành công, 1 hồ sơ chưa gửi lại thành công)" in m
+    assert "; không có giao dịch có trạng thái Chờ gửi (CG). Danh sách chi tiết trong file đính kèm." in m
     assert "phát sinh 3 trường hợp có trạng thái CXL/ERR (1 CXL, 2 ERR) của 3 đơn vị." in m
+
+
+def test_message_unknown_resent_has_no_clause():
+    m = build_message(D21, D19, [_tx("0101", resent="Không rõ")], [], D29, D30, [])
+    assert "thuộc 1 hồ sơ;" in m
 
 
 def test_message_cg_only():
     m = build_message(D21, D21, [], [{"taxCode": "0101", "transactionId": 7}], D29, D30, [])
-    assert "không phát sinh giao dịch chưa nhận" in m and "; 1 hồ sơ bị treo (chưa hoàn tất gửi) của 1 khách hàng." in m
+    assert "không phát sinh giao dịch chưa nhận" in m
+    assert "; 1 giao dịch có trạng thái Chờ gửi (CG) của 1 khách hàng." in m
 
 
-def test_group_by_mst_and_one_line_error():
-    from web.tasks.ra_soat_tvan_ivan import group_by_mst
-    rows = [{"taxCode": "A", "transactionType": "Gửi hồ sơ", "transactionTime": "2026-10-31T22:16:00",
-             "errorDescription": "Lỗi XSD.\n Chi tiết: cvc"},
-            {"taxCode": "A", "transactionType": "Gửi phụ lục", "transactionTime": "2026-10-31T18:10:00"},
-            {"taxCode": "B", "transactionType": "Gửi hồ sơ", "transactionTime": "2026-10-31T08:00:00"}]
-    g = group_by_mst(rows)
-    assert [x["MST"] for x in g] == ["A", "B"] and g[0]["Số lần gửi lỗi"] == 2
-    assert g[0]["Lần đầu"] == "18:10 31/10/2026" and g[0]["Lỗi lần cuối"] == "Lỗi XSD. Chi tiết: cvc"
-    assert g[0]["Loại"] == "Gửi hồ sơ, Gửi phụ lục"
+def test_group_by_ho_so():
+    from web.tasks.ra_soat_tvan_ivan import build_table_html, group_by_ho_so
+    rows = [_tx("A", t="2026-10-31T22:16:00", err="Lỗi XSD.\n Chi tiết: cvc", resent="Có"),
+            _tx("A", t="2026-10-31T18:10:00", resent="Có"),
+            _tx("A", kind="Bổ sung", resent="Chưa"),                 # khác loại -> hồ sơ khác
+            _tx("B", resent="Có"), _tx("B", t="2026-10-31T09:00:00", resent="Chưa")]
+    g = group_by_ho_so(rows)
+    assert [(x["MST"], x["Chính thức / Bổ sung"], x[R]) for x in g] == \
+        [("B", "Chính thức", "Chưa"), ("A", "Bổ sung", "Chưa"), ("A", "Chính thức", "Có")]
+    a = g[2]
+    assert a["Số lần gửi lỗi"] == 2 and a["Lần đầu"] == "18:10 31/10/2026" and a["Lỗi lần cuối"] == "Lỗi XSD. Chi tiết: cvc"
+    assert (a["Tờ khai"], a["Kỳ kê khai"]) == ("TK GTGT", "10/2026")
+    html = build_table_html(g)
+    assert html.count("<tr>") == 4 and "id='tbl'" in html
 
 
-def test_group_by_mst_v11_fields():
-    from web.tasks.ra_soat_tvan_ivan import group_by_mst
-    rows = [{"taxCode": "A", "applicationName": "TK GTGT", "declarationPeriod": "10/2026", "declarationType": "Chính thức"},
-            {"taxCode": "A", "applicationName": "TK GTGT", "declarationPeriod": "10/2026", "declarationType": "Bổ sung"},
-            {"taxCode": "B", "applicationName": "", "declarationPeriod": "", "declarationType": ""}]
-    a, b = group_by_mst(rows)
-    assert (a["Tên tờ khai"], a["Kỳ kê khai"], a["Chính thức / Bổ sung"]) == ("TK GTGT", "10/2026", "Chính thức, Bổ sung")
-    assert b["Tên tờ khai"] == b["Kỳ kê khai"] == ""
-
-
-def test_exclude_resubmitted_only_api3():
-    from datetime import date as d
-
-    from web.tasks import ra_soat_tvan_ivan as m
-    calls = []
-
+def _fake_http(calls, fail_filter=False):
     class _Http:
         def post(self, url, **kw):
             return _Resp({"IsOk": True, "Object": {"access_token": "t"}})
 
         def get(self, url, params=None, **kw):
-            calls.append((url.rsplit("/", 1)[-1], params))
-            return _Resp({"IsOk": True, "Object": {"transactions": [], "hasNextPage": False}})
-    old = m._http
-    m._http = lambda base, proxy="": _Http()
-    try:
-        m.tvan_check("https://x", "g", "t", d(2026, 10, 19), d(2026, 10, 21), d(2026, 10, 19), d(2026, 10, 21))
-    finally:
-        m._http = old
-    q = dict(calls)
-    assert q["failed-transactions"]["excludeResubmitted"] == "true"
-    assert "excludeResubmitted" not in q["cg-applications"]
+            path = url.rsplit("/", 1)[-1]
+            calls.append((path, dict(params)))
+            if path == "cg-applications":
+                return _Resp({"IsOk": True, "Object": {"transactions": [], "hasNextPage": False}})
+            if params.get("excludeResubmitted"):
+                if fail_filter:
+                    return _Resp({"IsOk": False, "ErrorCode": 500970, "Object": "Lỗi truy vấn"}, 500)
+                rows = [_tx("A", t="2026-10-31T09:00:00")]                     # chỉ còn lần lỗi chưa gửi lại
+            else:
+                rows = [_tx("A", t="2026-10-31T09:00:00"), _tx("B", t="2026-10-31T10:00:00")]
+            for r in rows:
+                r.pop(R)
+            return _Resp({"IsOk": True, "Object": {"transactions": rows, "hasNextPage": False}})
+    return _Http()
 
 
-def test_api3_500970_falls_back_without_filter():
-    from datetime import date as d
-
+def _check(fail_filter=False):
     from web.tasks import ra_soat_tvan_ivan as m
     calls, logs = [], []
-
-    class _Http:
-        def post(self, url, **kw):
-            return _Resp({"IsOk": True, "Object": {"access_token": "t"}})
-
-        def get(self, url, params=None, **kw):
-            calls.append(dict(params))
-            if params.get("excludeResubmitted"):
-                return _Resp({"IsOk": False, "ErrorCode": 500970, "Object": "Lỗi truy vấn"}, 500)
-            return _Resp({"IsOk": True, "Object": {"transactions": [{"transactionType": "Gửi hồ sơ"}], "hasNextPage": False}})
     old = m._http
-    m._http = lambda base, proxy="": _Http()
+    m._http = lambda base, proxy="": _fake_http(calls, fail_filter)
     try:
-        failed, _ = m.tvan_check("https://x", "g", "t", d(2026, 10, 30), d(2026, 11, 1), d(2026, 10, 30), d(2026, 11, 1),
-                                 log=logs.append)
+        failed, _ = m.tvan_check("https://x", "g", "t", date(2026, 10, 30), date(2026, 11, 1), date(2026, 10, 30),
+                                 date(2026, 11, 1), log=logs.append)
     finally:
         m._http = old
-    assert len(failed) == 1 and "500970" in logs[0]
-    assert calls[0].get("excludeResubmitted") == "true" and "excludeResubmitted" not in calls[1]
+    return {r["taxCode"]: r[R] for r in failed}, calls, logs
+
+
+def test_api3_called_twice_marks_resent():
+    status, calls, _ = _check()
+    assert status == {"A": "Chưa", "B": "Có"}
+    api3 = [q for p, q in calls if p == "failed-transactions"]
+    assert len(api3) == 2 and "excludeResubmitted" not in api3[0] and api3[1]["excludeResubmitted"] == "true"
+    assert all("excludeResubmitted" not in q for p, q in calls if p == "cg-applications")
+
+
+def test_api3_500970_marks_unknown():
+    status, _, logs = _check(fail_filter=True)
+    assert status == {"A": "Không rõ", "B": "Không rõ"} and "500970" in logs[0]
 
 
 def test_drop_test_mst():

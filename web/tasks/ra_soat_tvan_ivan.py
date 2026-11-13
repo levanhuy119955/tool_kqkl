@@ -2,9 +2,9 @@
 được thông báo trả về) để chủ động hỗ trợ trước khi bị phạt. Gọi API Thống kê giao dịch (tài liệu API_ThongKeGiaoDich_*.md)
 -> đoạn 'Kết quả thực hiện' để copy, Excel danh sách khi có phát sinh, gửi Vala (tùy chọn).
 
-- TVAN API 3 (không nhận được TB/kết quả): N ngày sát hạn (mặc định 19–21), chỉ 'Gửi hồ sơ' / 'Gửi phụ lục'. Bản 1.1:
-  excludeResubmitted=true -> bỏ lần lỗi KH đã gửi lại cùng tờ khai/kỳ/loại và Thuế tiếp nhận (xét tới lúc gọi API).
-- TVAN API 4 (hồ sơ CG = chưa hoàn tất gửi, theo trạng thái hiện tại): cùng khoảng ngày với API 3.
+- TVAN API 3 (không nhận được TB/kết quả): N ngày sát hạn (mặc định 19–21), chỉ 'Gửi hồ sơ' / 'Gửi phụ lục'. Gọi 2 lần
+  (không lọc + excludeResubmitted=true, bản 1.1) -> mỗi hồ sơ (MST + tờ khai + kỳ + loại) biết đã gửi lại thành công chưa.
+- TVAN API 4 (giao dịch Chờ gửi CG = chưa hoàn tất gửi, theo trạng thái hiện tại): cùng khoảng ngày với API 3.
 - IVAN API 4 (giao dịch treo, chưa có mã GD) lọc trạng thái hiện tại CXL (3,4) + ERR (8), N ngày cuối tháng.
 - TVAN bỏ giao dịch tài khoản nội bộ Bkav (excludeInternal); cả 2 bỏ MST test ở tab Cấu hình.
 """
@@ -23,6 +23,13 @@ TVAN_SEND_TYPES = ("Gửi hồ sơ", "Gửi phụ lục")          # nghiệp v�
 # Lỗi nghĩa là KH ĐÃ có tờ khai được chấp nhận -> không có nguy cơ phạt nộp chậm, bỏ khỏi danh sách (anh HuyLV 10/11)
 TVAN_SKIP_ERRORS = ("Đã tồn tại tờ khai chính thức được chấp nhận",)
 IVAN_STATUS_IDS = "3,4,8"                                # CXL (3, 4) + ERR (8) – trạng thái HIỆN TẠI của hồ sơ
+RESENT = "Đã gửi lại thành công"                         # cột thêm vào mỗi giao dịch lỗi TVAN: Có / Chưa / Không rõ
+
+
+def _tx_key(r):
+    """Khớp 1 giao dịch giữa 2 lần gọi API 3 (có / không excludeResubmitted); mã GD có thể rỗng nên ghép nhiều trường"""
+    return tuple(str(r.get(k) or "") for k in ("taxCode", "transactionCode", "transactionTime", "transactionType",
+                                                 "applicationName", "declarationPeriod", "declarationType"))
 
 
 # ---------- gọi API ----------
@@ -106,22 +113,24 @@ def _tvan_list(http, base, tok, path, label, day_from, day_to, stop_event, extra
 
 
 def tvan_check(base, guid, token, fail_from, fail_to, cg_from, cg_to, stop_event=None, proxy="", log=None):
-    """-> (giao dịch chưa nhận TB Bước 1 loại gửi hồ sơ / phụ lục, hồ sơ treo CG)"""
+    """-> (giao dịch chưa nhận TB Bước 1 loại gửi hồ sơ / phụ lục, mỗi dòng có cột RESENT = Có / Chưa / Không rõ;
+    giao dịch Chờ gửi CG)"""
     base = base.rstrip("/")
     http = _http(base, proxy)
     tok = _tvan_token(http, base, guid, token)
-    # chỉ API 3 có excludeResubmitted (bản 1.1): bỏ lần lỗi KH đã gửi lại và Thuế tiếp nhận
+    # gọi 2 lần: không lọc = mọi lần lỗi; excludeResubmitted (bản 1.1) = lần lỗi CHƯA gửi lại được Thuế tiếp nhận
+    failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event)
     try:
-        failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event,
-                            extra={"excludeResubmitted": "true"})
+        still = {_tx_key(r) for r in _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to,
+                                                stop_event, extra={"excludeResubmitted": "true"})}
     except RuntimeError as exc:
         if "500970" not in str(exc):
             raise
-        # máy chủ TVAN lỗi truy vấn khi lọc gửi lại (12/11) -> vẫn ra báo cáo, nhưng gồm cả lần lỗi đã gửi lại
-        if log:
-            log("[TVAN] [!] API 3 lỗi 500970 khi lọc 'đã gửi lại thành công' – gọi lại KHÔNG lọc "
-                "(danh sách có thể gồm lần lỗi KH đã gửi lại OK). Báo đội TVAN.")
-        failed = _tvan_list(http, base, tok, "failed-transactions", "TVAN API 3", fail_from, fail_to, stop_event)
+        if log:                                          # máy chủ TVAN từng lỗi khi lọc (12/11)
+            log("[TVAN] [!] API 3 lỗi 500970 khi lọc 'đã gửi lại thành công' – cột gửi lại để 'Không rõ'. Báo đội TVAN.")
+        still = None
+    for r in failed:
+        r[RESENT] = "Không rõ" if still is None else ("Chưa" if _tx_key(r) in still else "Có")
     failed = [r for r in failed if r.get("transactionType") in TVAN_SEND_TYPES
               and not any(x in str(r.get("errorDescription") or "") for x in TVAN_SKIP_ERRORS)]
     cg = _tvan_list(http, base, tok, "cg-applications", "TVAN API 4", cg_from, cg_to, stop_event)
@@ -177,24 +186,52 @@ def _err(r):
     return _one_line(" ".join(str(x) for x in (r.get("errorCode"), r.get("errorDescription")) if x))
 
 
-def group_by_mst(rows):
-    """Giao dịch lỗi -> mỗi MST 1 nhóm (KH gửi đi gửi lại nhiều lần), MST lỗi nhiều xếp trước"""
+def group_by_ho_so(rows):
+    """Giao dịch lỗi -> mỗi BỘ HỒ SƠ 1 dòng (cùng MST + tờ khai + kỳ + chính thức/bổ sung, như điều kiện 'gửi lại' của
+    TVAN mục 3.1). Bộ còn lần lỗi chưa gửi lại được -> 'Chưa', xếp trước; rồi lỗi nhiều lần trước"""
     groups = {}
     for r in rows:
-        groups.setdefault(r.get("taxCode") or "(không xác định)", []).append(r)
+        key = (r.get("taxCode") or "(không xác định)", r.get("applicationName") or "", r.get("declarationPeriod") or "",
+               r.get("declarationType") or "")
+        groups.setdefault(key, []).append(r)
     out = []
-    for mst, items in groups.items():
+    for (mst, name, period, kind), items in groups.items():
         items = sorted(items, key=lambda x: str(x.get("transactionTime") or ""))
-
-        def uniq(key):                                   # bản 1.1: applicationName / declarationPeriod / declarationType
-            return ", ".join(dict.fromkeys(str(x.get(key) or "").strip() for x in items if x.get(key)))
-        out.append({"MST": mst, "Số lần gửi lỗi": len(items),
-                    "Loại": ", ".join(sorted({str(x.get("transactionType") or "") for x in items})),
-                    "Tên tờ khai": uniq("applicationName"), "Kỳ kê khai": uniq("declarationPeriod"),
-                    "Chính thức / Bổ sung": uniq("declarationType"),
+        states = {x.get(RESENT) for x in items}
+        resent = "Chưa" if "Chưa" in states else ("Có" if states == {"Có"} else "Không rõ")
+        out.append({"MST": mst, "Tờ khai": name, "Kỳ kê khai": period, "Chính thức / Bổ sung": kind,
+                    "Số lần gửi lỗi": len(items),
                     "Lần đầu": _time(items[0].get("transactionTime")), "Lần cuối": _time(items[-1].get("transactionTime")),
-                    "Lỗi lần cuối": _err(items[-1])})
-    return sorted(out, key=lambda g: (-g["Số lần gửi lỗi"], g["Lần cuối"]))
+                    "Lỗi lần cuối": _err(items[-1]), RESENT: resent})
+    order = {"Chưa": 0, "Không rõ": 1, "Có": 2}
+    return sorted(out, key=lambda g: (order[g[RESENT]], -g["Số lần gửi lỗi"], g["MST"]))
+
+
+TABLE_COLS = ("MST", "Tờ khai", "Kỳ kê khai", "Chính thức / Bổ sung", "Số lần gửi lỗi", "Lần cuối", RESENT)
+TABLE_MAX = 50                                           # bảng dưới đoạn văn; nhiều hơn -> xem đủ trong Excel
+
+
+def build_table_html(groups) -> str:
+    """Bảng hồ sơ TVAN lỗi -> HTML để chụp PNG gửi Vala sau đoạn văn (cách của Tổng kết mail)"""
+    import html
+    head = "".join(f"<th>{html.escape(c)}</th>" for c in ("STT",) + TABLE_COLS)
+    color = {"Chưa": "#c62828", "Có": "#1b7f3b"}
+    body = []
+    for i, g in enumerate(groups[:TABLE_MAX], 1):
+        cells = [f"<td class='n'>{i}</td>"]
+        for c in TABLE_COLS:
+            st = f" style='color:{color[g[c]]};font-weight:bold'" if c == RESENT and g[c] in color else ""
+            cls = " class='n'" if c == "Số lần gửi lỗi" else ""
+            cells.append(f"<td{cls}{st}>{html.escape(str(g[c]))}</td>")
+        body.append("<tr>" + "".join(cells) + "</tr>")
+    more = (f"<tr><td colspan='{len(TABLE_COLS) + 1}'>… còn {len(groups) - TABLE_MAX} hồ sơ, xem file Excel</td></tr>"
+            if len(groups) > TABLE_MAX else "")
+    return ("<!doctype html><html><head><meta charset='utf-8'><style>"
+            "body{margin:0;padding:12px;background:#fff;font:14px Arial,'Segoe UI',sans-serif;color:#000}"
+            "table{border-collapse:collapse}td,th{border:1px solid #c9c9c9;padding:4px 8px}"
+            "th{background:#1f4e79;color:#fff;text-align:left}.n{text-align:right}"
+            "</style></head><body><table id='tbl'>"
+            f"<tr>{head}</tr>{''.join(body)}{more}</table></body></html>")
 
 
 def _dm(d):
@@ -212,24 +249,49 @@ def _customers(rows):
     return len({r.get("taxCode") or r.get("taxCodeOrUnitCode") or r.get("unitCode") or id(r) for r in rows})
 
 
+def ky_label(deadline) -> str:
+    """Kỳ kê khai theo hạn nộp (Luật QLT 38/2019 Điều 44): tháng -> ngày 20 tháng sau; quý -> ngày cuối tháng đầu quý sau;
+    quyết toán năm -> 31/3 (tổ chức), 30/4 (cá nhân TNCN). Hạn rơi ngày nghỉ lùi sang ngày làm việc kế tiếp -> dò ngược
+    tối đa 9 ngày tìm hạn danh nghĩa gần nhất (vd 2/11/2026 -> 31/10 rơi T7 -> quý 3)."""
+    for back in range(10):
+        d = deadline - datetime.timedelta(days=back)
+        month_end = (d + datetime.timedelta(days=1)).day == 1
+        if d.day == 20:
+            prev = d.replace(day=1) - datetime.timedelta(days=1)
+            return f"tháng {prev.month}"
+        if month_end and d.month in (1, 4, 7, 10):
+            q, y = ((d.month - 1) // 3 or 4), (d.year if d.month > 1 else d.year - 1)
+            extra = f" và quyết toán thuế TNCN năm {d.year - 1}" if d.month == 4 else ""
+            return f"quý {q}/{y}{extra}"
+        if month_end and d.month == 3:
+            return f"quyết toán năm {d.year - 1}"
+    prev = deadline.replace(day=1) - datetime.timedelta(days=1)            # không khớp hạn nào: giữ cách cũ
+    return f"tháng {prev.month}"
+
+
 def build_message(deadline, fail_from, failed, cg, ivan_from, ivan_to, ivan, attached=True) -> str:
     """Đoạn 'Kết quả thực hiện' NGẮN GỌN, chỉ số liệu tổng quan để dán thẳng vào báo cáo (chi tiết: build_details + Excel)"""
-    ky = deadline.replace(day=1) - datetime.timedelta(days=1)          # hạn 21/9 -> kỳ kê khai tháng 8
+    ky = ky_label(deadline)
     n_days = (ivan_to - ivan_from).days + 1
     see = " Danh sách chi tiết trong file đính kèm." if attached else ""
     lines = [f"Kết quả thực hiện: TTKH đã rà soát tình hình hoạt động của hệ thống TVAN và IVAN trong kỳ kê khai thuế "
-             f"tháng {ky.month} (TVAN) và {n_days:02d} ngày cuối tháng {ivan_to.month}/{ivan_to.year} (IVAN). "
+             f"{ky} (TVAN) và {n_days:02d} ngày cuối tháng {ivan_to.month}/{ivan_to.year} (IVAN). "
              f"Kết quả như sau:"]
-    head = f"Hệ thống TVAN: Hạn cuối kỳ kê khai tháng {ky.month} là ngày {_dm(deadline)}. Qua rà soát, "
+    head = f"Hệ thống TVAN: Hạn cuối kỳ kê khai {ky} là ngày {_dm(deadline)}. Qua rà soát, "
     what = "giao dịch chưa nhận được Thông báo tiếp nhận bước 1 (Chấp nhận nộp HSKT qua mạng từ T-VAN)"
     span = f"từ ngày {_dm(fail_from)} đến {_dm(deadline)}" if fail_from != deadline else f"ngày {_dm(deadline)}"
+    no_cg = "không có giao dịch có trạng thái Chờ gửi (CG)"
     if not failed and not cg:
-        lines.append(head + f"không phát sinh {what}, không có hồ sơ bị treo.")
+        lines.append(head + f"không phát sinh {what}, {no_cg}.")
     else:
-        part1 = (f"phát sinh {len(failed)} {what} {span} của {_customers(failed)} khách hàng" if failed
-                 else f"không phát sinh {what}")
-        part2 = (f"{len(cg)} hồ sơ bị treo (chưa hoàn tất gửi) của {_customers(cg)} khách hàng" if cg
-                 else "không có hồ sơ bị treo")
+        # giao dịch = từng lần gửi; hồ sơ = cả bộ (MST + tờ khai + kỳ + loại) gồm nhiều giao dịch (anh HuyLV 13/11)
+        groups = group_by_ho_so(failed)
+        n = {s: sum(g[RESENT] == s for g in groups) for s in ("Có", "Chưa")}
+        resent = (f" ({n['Có']} hồ sơ đã gửi lại thành công, {n['Chưa']} hồ sơ chưa gửi lại thành công)"
+                  if n["Có"] + n["Chưa"] else "")
+        part1 = (f"phát sinh {len(failed)} {what} {span} của {_customers(failed)} khách hàng, thuộc {len(groups)} "
+                 f"hồ sơ{resent}" if failed else f"không phát sinh {what}")
+        part2 = (f"{len(cg)} giao dịch có trạng thái Chờ gửi (CG) của {_customers(cg)} khách hàng" if cg else no_cg)
         lines.append(head + f"{part1}; {part2}.{see}")
     head = f"Hệ thống IVAN: Qua rà soát trong {n_days:02d} ngày cuối tháng {ivan_to.month}, "
     if ivan:
@@ -290,14 +352,17 @@ def _run(ctx):
     ivan_from = ivan_to - datetime.timedelta(days=max(1, ctx.params["ivan_days"]) - 1)
     skip = skip_list(ctx.cfg.get("rtv_skip_mst", DEFAULT_SKIP))
 
-    # chưa nhận TB Bước 1 và hồ sơ treo CG cùng khoảng ngày đã chọn (anh HuyLV 10/11: CG không rà cả kỳ)
+    # chưa nhận TB Bước 1 và giao dịch CG cùng khoảng ngày đã chọn (anh HuyLV 10/11: CG không rà cả kỳ)
     span = f"ngày {deadline:%d/%m/%Y}" if fail_from == deadline else f"{fail_from:%d/%m}–{deadline:%d/%m/%Y}"
-    ctx.log(f"[TVAN] Giao dịch chưa nhận TB Bước 1 (gửi hồ sơ / phụ lục) + hồ sơ treo CG, {span}...")
+    ctx.log(f"[TVAN] Giao dịch chưa nhận TB Bước 1 (gửi hồ sơ / phụ lục) + giao dịch Chờ gửi (CG), {span}...")
     failed, cg = tvan_check(*_creds(ctx, "tvan", "TVAN"), fail_from, deadline, fail_from, deadline, ctx.stop_event,
                             proxy=_proxy(ctx, "tvan"), log=ctx.log)
     failed, cg = drop_test(failed, skip), drop_test(cg, skip)
-    ctx.log(f"[TVAN] {'[!]' if failed else '[+]'} {len(failed)} giao dịch chưa nhận TB Bước 1.")
-    ctx.log(f"[TVAN] {'[!]' if cg else '[+]'} {len(cg)} hồ sơ treo CG.")
+    groups = group_by_ho_so(failed)
+    open_groups = sum(g[RESENT] == "Chưa" for g in groups)
+    ctx.log(f"[TVAN] {'[!]' if failed else '[+]'} {len(failed)} giao dịch chưa nhận TB Bước 1, {len(groups)} hồ sơ "
+            f"({open_groups} chưa gửi lại thành công).")
+    ctx.log(f"[TVAN] {'[!]' if cg else '[+]'} {len(cg)} giao dịch Chờ gửi (CG).")
     ctx.log(f"[IVAN] Giao dịch treo trạng thái CXL/ERR {ivan_from:%d/%m}–{ivan_to:%d/%m/%Y}...")
     ivan = drop_test(ivan_pending(*_creds(ctx, "ivan", "IVAN"), ivan_from, ivan_to, ctx.stop_event,
                                    proxy=_proxy(ctx, "ivan")), skip)
@@ -307,14 +372,30 @@ def _run(ctx):
     ctx.log("[Kết quả] 📋 Đoạn văn để copy:")
     for line in message.splitlines():
         ctx.log(f"    {line}")
+    if groups:                                           # bảng hồ sơ ngay dưới đoạn văn
+        ctx.log("[Kết quả] Bảng hồ sơ TVAN chưa nhận TB Bước 1:")
+        ctx.log("    " + " | ".join(("STT",) + TABLE_COLS))
+        for i, g in enumerate(groups[:TABLE_MAX], 1):
+            ctx.log(f"    {i} | " + " | ".join(str(g[c]) for c in TABLE_COLS))
+        if len(groups) > TABLE_MAX:
+            ctx.log(f"    … còn {len(groups) - TABLE_MAX} hồ sơ, xem file Excel")
 
     files = []
+    out = Path(ctx.output_dir)
+    if groups:
+        out.mkdir(parents=True, exist_ok=True)
+        image = out / f"RaSoat_TVAN_{deadline:%d_%m_%Y}.png"
+        try:
+            from web.tasks.tong_ket_mail import render_image
+            render_image(build_table_html(groups), image)
+            files.append(image.name)
+        except Exception as exc:                         # không chụp được ảnh: vẫn còn bảng trong log + Excel
+            ctx.log(f"[Kết quả] [!] Không chụp được ảnh bảng ({str(exc).splitlines()[0][:150]}).")
     if failed or cg or ivan:
-        out = Path(ctx.output_dir)
         out.mkdir(parents=True, exist_ok=True)
         path = out / f"RaSoat_TVAN_IVAN_{deadline:%d_%m_%Y}.xlsx"
-        write_excel(path, [("TVAN theo MST", group_by_mst(failed)), ("TVAN chua nhan B1", failed),
-                           ("TVAN treo CG", cg), ("IVAN CXL-ERR", ivan)])
+        write_excel(path, [("TVAN theo ho so", groups), ("TVAN chua nhan B1", failed),
+                           ("TVAN cho gui CG", cg), ("IVAN CXL-ERR", ivan)])
         files.append(path.name)
         ctx.log(f"[Kết quả] Đã xuất danh sách chi tiết: {path.name}")
 
@@ -322,9 +403,10 @@ def _run(ctx):
         from task_bao_cao_ngay import send_via_vala
         send_via_vala(message, ctx.user_acc, ctx.user_pwd, vala_recipients(ctx, RECIPIENTS_KEY) or None,
                       ctx.log, ctx.stop_event, ctx.pause_event,
-                      files=[str(Path(ctx.output_dir) / f) for f in files] or None)
-    return RunResult(summary=f"TVAN {len(failed)} chưa nhận B1, {len(cg)} treo CG; IVAN {len(ivan)} CXL/ERR",
-                     problems=len(failed) + len(cg) + len(ivan), files=files)
+                      files=[str(out / f) for f in files] or None)          # tin chữ trước, ảnh bảng + Excel sau
+    return RunResult(summary=f"TVAN {len(failed)} GD chưa nhận B1 ({open_groups} hồ sơ chưa gửi lại TC), "
+                             f"{len(cg)} GD CG; IVAN {len(ivan)} CXL/ERR",
+                     problems=sum(g[RESENT] != "Có" for g in groups) + len(cg) + len(ivan), files=files)
 
 
 def _api_fields(prefix, label, default_url, default_proxy=""):
@@ -353,7 +435,7 @@ TASK = TaskSpec(
         Param("tvan_day", "TVAN: ngày hạn cuối kỳ kê khai", "date", "last_21",
               "Mặc định ngày 21 gần nhất đã qua."),
         Param("tvan_days", "TVAN: rà thêm bao nhiêu ngày trước hạn", "number", 2,
-              "Áp dụng cho cả 'chưa nhận TB Bước 1' và 'hồ sơ treo CG'. 0 = chỉ ngày hạn; 2 = 19–21. Lần lỗi KH đã gửi lại và Thuế tiếp nhận được tự bỏ (xét tới lúc chạy).",
+              "Áp dụng cho cả 'chưa nhận TB Bước 1' và 'giao dịch Chờ gửi (CG)'. 0 = chỉ ngày hạn; 2 = 19–21. Bảng kết quả ghi rõ hồ sơ đã gửi lại thành công hay chưa (xét tới lúc chạy).",
               minimum=0, maximum=30),
         Param("ivan_to", "IVAN: ngày cuối tháng", "date", "prev_month_end", "Mặc định ngày cuối tháng trước."),
         Param("ivan_days", "IVAN: số ngày cuối tháng", "number", 2,
