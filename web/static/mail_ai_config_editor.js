@@ -95,6 +95,18 @@
     select.value = selected || "";
   };
   const example = (text) => el("small", "mai-example", text);
+  // Bảng Thư mẫu & nhãn đang sửa (ô mai_thu_mau) – để gợi ý Work cho ICD liên kết của từng nhãn
+  let currentThuMau = null;
+  // nhãn chung (có trong gần như mọi nhóm) -> Work thư mẫu không nói lên gì, không gợi ý
+  const NO_WORK_HINT = new Set(["CongNoCA", "KXL", "HOPDONG"]);
+  const thuMauWorks = (code) => {
+    if (NO_WORK_HINT.has(code)) return [];
+    const count = {};
+    (currentThuMau?.rows || []).filter((r) => r.status !== "moi" && (r.labels || []).includes(code))
+      .forEach((r) => (r.templates || []).forEach((t) => (t.works || []).forEach((w) => { count[w] = (count[w] || 0) + 1; })));
+    return Object.entries(count).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]);
+  };
+  document.addEventListener("mai-thu-mau-changed", () => document.querySelectorAll(".mai-work-suggest").forEach((n) => n._fill?.()));
 
   // Phần "Nối vào ICD cũ" trong chi tiết 1 nhãn
   const linkSection = (item, onToggle) => {
@@ -148,10 +160,33 @@
         : "⚠ Chưa có Work và chưa có từ khóa → quy tắc chưa có tác dụng.";
     };
     checkKeywords();
+    // Gợi ý Work từ bảng Thư mẫu: thư mẫu có nhãn này nằm ở Work nào -> NV Work đó hay gửi thư này, khách trả lời
+    // thường đang có ICD mở ở đó. Chỉ gợi ý, anh bấm mới thêm.
+    const suggest = el("p", "mai-note mai-work-suggest");
+    suggest._fill = () => {
+      const have = new Set((rule.work_ids || []).map(String));
+      const list = thuMauWorks(item.code).filter(([w]) => !have.has(String(w)));
+      suggest.replaceChildren();
+      if (!list.length) return;
+      const lead = el("span", "", "💡 Gợi ý từ Thư mẫu: ");
+      lead.title = `Các thư mẫu CCS có nhãn ${item.code} (bảng Thư mẫu & nhãn, tiêu đề Đã duyệt) nằm ở những Work này – `
+        + "NV các Work đó hay gửi thư này, khách trả lời thường đang có ICD mở ở đó. Số trong ngoặc = số thư mẫu. "
+        + "Chỉ thêm Work đúng nghiệp vụ của nhãn: thêm thừa Work thì tool có thể nối ICD sang NV không liên quan.";
+      suggest.append(lead);
+      const add = (works) => {
+        rule.work_ids = [...(rule.work_ids || []), ...works.filter((w) => !have.has(String(w)))];
+        link.emit();
+        onToggle();
+      };
+      list.slice(0, 10).forEach(([w, n]) => suggest.append(
+        button(`+${w} (${n})`, "button-secondary small-button", `Thêm Work ${w} vào ô Tìm ICD đang mở`, () => add([w]))));
+    };
+    suggest._fill();
     box.append(
       kwField,
       noKeyword,
       grid,
+      suggest,
       example(`Vd: khách đang có ICD Work ${(rule.work_ids || [])[0] || "64"} đang mở do NV Lan (NV của Work đó) giữ, `
         + `gửi thêm mail nhãn ${item.code} → tạo ICD mới Work ${rule.link_work_id || "136"} giao NV Lan, đóng hồ sơ mail bằng `
         + `${rule.close_status || "DXLMua"}.`),
@@ -458,7 +493,9 @@
     const data = clone(value && typeof value === "object" && !Array.isArray(value) ? value : {});
     data.works = Array.isArray(data.works) ? data.works.map(String) : [];
     data.rows = Array.isArray(data.rows) ? data.rows : [];
-    const emit = () => onChange(clone(data));
+    currentThuMau = data;
+    const emit = () => { onChange(clone(data)); document.dispatchEvent(new Event("mai-thu-mau-changed")); };
+    setTimeout(() => document.dispatchEvent(new Event("mai-thu-mau-changed")));   // ô Nhãn có thể đã vẽ trước ô này
     const root = el("fieldset", "mai-editor");
     root.disabled = Boolean(options.disabled);
     const listId = `mai-label-codes-${Math.random().toString(36).slice(2, 8)}`;
