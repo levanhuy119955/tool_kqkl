@@ -17,7 +17,7 @@ from openpyxl.styles import PatternFill
 from playwright.sync_api import sync_playwright
 from app_config import find_resource, get_output_dir, save_output_file, read_config, chrome_hidden, chrome_args, chrome_profile_dir
 
-from ccs_common import open_ccs, ccs_url
+from ccs_common import open_ccs, ccs_url, keep_ccs_session
 
 # Danh sách NV MẶC ĐỊNH (chỉ dùng khi config.json chưa có "hau_kiem_staff").
 # Thêm / xóa NV: bấm "⚙ Cài đặt NV" trên card Hậu kiểm ICD, không cần sửa code.
@@ -491,6 +491,8 @@ def crawl_ccs_with_playwright(selected_staff, target_month, target_year, ccs_use
             open_ccs(page, log_callback)        # ccs3 lỗi -> tự thử ccs2 -> ccs
             _sleep(2, stop_event, pause_event, page)
             _login(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event)
+            # bị CCS đá phiên giữa chừng -> tự đăng nhập lại (tối đa MAX_RELOGIN lần / lượt)
+            keep_ccs_session(page, lambda: _login(page, ccs_user, ccs_pass, log_callback, stop_event, None), log_callback)
 
             # 1. Thống kê tình huống AC, work 439, cả tháng
             log_callback("[CCS3] Vào mục 'Thống kê tình huống AC'...")

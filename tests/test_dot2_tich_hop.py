@@ -42,6 +42,7 @@ def _fake_playwright(monkeypatch, login_ok):
     pw = types.SimpleNamespace(chromium=types.SimpleNamespace(launch=lambda **_: browser), stop=lambda: closed.append("pw"))
     monkeypatch.setattr(t, "sync_playwright", lambda: types.SimpleNamespace(start=lambda: pw))
     monkeypatch.setattr(t, "open_ccs", lambda page, log: "https://ccs3.bkav.com")
+    monkeypatch.setattr(t, "keep_ccs_session", lambda *_a, **_k: None)     # trang giả không có add_locator_handler
     return t, closed, page
 
 

@@ -17,7 +17,7 @@ from playwright.sync_api import sync_playwright
 from app_config import (read_config, update_config, load_secret, get_output_dir, get_data_dir,
                         get_persistent_data_dir,
                         save_output_file, chrome_hidden, chrome_args)
-from ccs_common import open_ccs, host_label
+from ccs_common import open_ccs, host_label, keep_ccs_session
 # Cột đánh giá / prompt / điểm / Excel theo "Cấu hình chấm" người dùng tự khai (THIET_KE_BO_CHAM.md bản 2)
 import cau_hinh_cham as ch
 import cau_hinh_excel
@@ -184,14 +184,18 @@ def _start_ccs_session(ccs_user, ccs_pass, log_callback):
         )
         page = context.new_page()
         ccs_host = open_ccs(page, log_callback)
-        page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user)
-        page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
-        page.get_by_role("button", name="Đăng nhập").click()
-        try:
-            # Menu "Tìm kiếm" chỉ xuất hiện sau khi đăng nhập thành công
-            page.get_by_role("link", name="Tìm kiếm", exact=True).wait_for(timeout=15000)
-        except Exception:
-            raise RuntimeError(f"Đăng nhập CCS ({host_label(ccs_host)}) thất bại (CCS không phản hồi, hoặc tài khoản / mật khẩu CCS chưa đúng).")
+
+        def login():
+            page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user)
+            page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
+            page.get_by_role("button", name="Đăng nhập").click()
+            try:
+                # Menu "Tìm kiếm" chỉ xuất hiện sau khi đăng nhập thành công
+                page.get_by_role("link", name="Tìm kiếm", exact=True).wait_for(timeout=15000)
+            except Exception:
+                raise RuntimeError(f"Đăng nhập CCS ({host_label(ccs_host)}) thất bại (CCS không phản hồi, hoặc tài khoản / mật khẩu CCS chưa đúng).")
+        login()
+        keep_ccs_session(page, login, log_callback)       # bị CCS đá phiên giữa chừng -> tự đăng nhập lại
         return pw, browser, context, page, ccs_host
     except BaseException:
         close_playwright(context, browser, pw, log_callback)
