@@ -2722,8 +2722,10 @@ def _plan(ctx, p, steps, day, replan=False) -> tuple:
             events = [e for e in events if e["time"] > hm] + late
             checks = [e for e in checks if e["time"] > hm]
         events = sorted(events + checks + keep, key=lambda e: e["time"])
-        state["plan"][day.isoformat()] = {"made_at": datetime.datetime.now().strftime("%H:%M %d/%m"), "events": events,
-                                          "dry_run": dry, "modes": steps}
+        # lượt bấm tay tick 'Chạy thử': chỉ ghi log – mốc lưu vào kế hoạch sẽ được bộ hẹn giờ chạy THẬT (14/11)
+        if not ctx.params.get("dry_run"):
+            state["plan"][day.isoformat()] = {"made_at": datetime.datetime.now().strftime("%H:%M %d/%m"), "events": events,
+                                              "dry_run": dry, "modes": steps}
     baseline = {q: [str(s) for s in p["normal_queues"].get(q) or []] for q in _all_queues(p)}
     main = [e for e in events if e["id"].split(":")[0] in ("ss", "ext", "ca", "ca59", "hol", "early", "early_end")]
     live = _live_vs_normal(ctx, p, baseline) if main and baseline and not replan else None
@@ -2750,6 +2752,8 @@ def _plan(ctx, p, steps, day, replan=False) -> tuple:
         ctx.log(f"⇒ Bộ hẹn giờ sẽ tự chạy {len(main)} mốc trên đúng giờ – {_mode_text(steps)}."
                 + (f" Mỗi việc Chạy thật: ~{VERIFY_MINUTES} phút sau tự đọc lại 2 server kiểm tra." if not dry else ""))
         ctx.log("   (Sửa + ✔ Chốt lại lịch ở Xếp lịch → các mốc buổi Thứ 7 / CN / ngày lễ chưa tới giờ tự cập nhật ngay.)")
+        if ctx.params.get("dry_run"):
+            ctx.log("   [i] Lượt Chạy thử: KHÔNG lưu các mốc trên – bộ hẹn giờ giữ nguyên kế hoạch đang có của ngày này.")
     lines.append(f"Kế hoạch {day:%d/%m}: {len(main)} mốc" + (" – " + ", ".join(f"{e['time']} {e['label']}" for e in main)
                                                                 if main else "")
                  + (f" + {len(checks)} lượt rà soát" if checks else ""))
