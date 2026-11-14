@@ -344,6 +344,13 @@ def _w59_people(plan) -> tuple:
     return list(plan.get("w59") or []), ""
 
 
+def _mark_first59(sessions):
+    """Đánh dấu mốc đầu tiên trong ngày (mốc đó còn ngắt Work 59 ngày thường – _w59_reset) để 'Việc sẽ làm' ghi ra"""
+    first = next((k for k in sorted(sessions) if sessions[k].get("start")), None)
+    if first:
+        sessions[first]["_first59"] = True
+
+
 def _session_actions(ctx, p, plan, key, baseline, staff) -> list:
     """Các thao tác cụ thể 1 buổi sẽ làm (để hậu kiểm). baseline: {hàng đợi: [SML]} trước mốc này – được cập nhật"""
     import duty_auto
@@ -391,6 +398,12 @@ def _session_actions(ctx, p, plan, key, baseline, staff) -> list:
             out.append(f"CCS dòng '{r['row']}': thêm {', '.join(r['accs'])} (ai đã có thì bỏ qua)")
     if _on(steps, "w59"):
         why = f" ({plan['why']})" if plan.get("why") else ""
+        if plan.get("_first59"):
+            keep = {a.lower() for a in _w59_people(plan)[0]}
+            daily = [str(a) for a in ctx.cfg.get("daily_day_accs") or [] if str(a).lower() not in keep]
+            out.append("Work 59 (mốc đầu tiên trong ngày): đọc % thật, ai đang nhận mà lịch không cho nhận → ngắt 0%"
+                       + (f", gồm acc ca ngày {', '.join(daily)}" if daily else "")
+                       + " · ghi lại % ngày thường, sáng ngày làm việc kế tiếp trả")
         if plan.get("w59_close"):
             out.append(f"Work 59: ngắt {', '.join(plan['w59_close'])}{why}")
         w59, blocked = _w59_people(plan)
@@ -2660,6 +2673,8 @@ def _plan(ctx, p, steps, day, replan=False) -> tuple:
         sessions = duty_auto.session_plan(cfg, cells, work, day, _staff(ctx))
         if not sessions:
             ctx.log("   • Lịch đã chốt nhưng không có ai làm buổi Sáng / Chiều.")
+        if state.get("w59_reset_day") != day.isoformat():
+            _mark_first59(sessions)
         for key, sess in sessions.items():
             ctx.log(f"   • {sess['start']} – {sess['label']} ({_when(sess)}):")
             if sess.get("present") is not None:
@@ -3205,6 +3220,7 @@ def _preview(ctx, p, day) -> tuple:
             if roster:
                 cfg, cells, work = roster
                 sessions = duty_auto.session_plan(cfg, cells, work, d, staff)
+                _mark_first59(sessions)
                 for key, sess in sessions.items():
                     if not sess.get("start"):
                         continue

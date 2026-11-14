@@ -42,6 +42,9 @@ def _run(ctx):
         except Exception as exc:
             receivers = None
             ctx.log(f"[!] Không đọc được lịch đã chốt hôm nay ({str(exc).splitlines()[0][:150]}) – chia cho Acc ca ngày.")
+        if receivers is None and date.today().weekday() >= 5:
+            ctx.log("[!] Thứ 7 / CN nhưng không dùng được lịch đã chốt hôm nay (chưa chốt, hoặc mục Work 59 của Tự động cấu "
+                    "hình trực chưa Chạy thật) – chia hồ sơ cho Acc ca ngày như ngày thường.")
         if receivers:
             ctx.log(f"[Bàn giao 59] Hôm nay theo lịch đã chốt: chia hồ sơ cho người đang nhận Work 59: {', '.join(receivers)}.")
             # acc ca ngày không trực hôm nay (đã bị ngắt 0% ở mốc đầu ngày): hồ sơ đang giữ chia luôn cho người trực

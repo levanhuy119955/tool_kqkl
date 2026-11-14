@@ -12,6 +12,8 @@ KHÔNG ghi mật khẩu vào log. dry_run=True: chỉ đọc + ghi log sẽ đ�
 import re
 import time
 
+from app_config import save_result_screenshot
+
 APPLY_TIMEOUT = 60          # giây chờ hộp "Reloading" của Apply Config tắt (anh HuyLV chốt 26/10)
 LINE_RE = re.compile(r"^\s*(\d{2,6})\s*(?:,\s*\d+\s*)?$")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -192,8 +194,10 @@ class PbxSession:
             if not self.pending_apply():
                 self.log(f"[{self.name}] ✔ Đã Apply Config xong (mất khoảng {waited} giây) – tải lại trang không còn "
                          "nút đỏ, thay đổi đã có hiệu lực.")
+                save_result_screenshot(self.page, f"{self.name}_apply_config", self.log)
                 return True
             self.log(f"[{self.name}] [!] Tải lại trang vẫn còn nút đỏ Apply Config (chưa áp dụng xong).")
+        save_result_screenshot(self.page, f"{self.name}_LOI_apply_config", self.log)
         return False
 
     # ---------- hàng đợi
@@ -224,8 +228,10 @@ class PbxSession:
         self.changed = True
         after = self.read_queue(queue)
         if sorted(after) != sorted(smls):
+            save_result_screenshot(self.page, f"{self.name}_LOI_hang_doi_{queue}", self.log)
             raise RuntimeError(f"[{self.name}] Hàng đợi {queue}: lưu xong nhưng đọc lại chưa khớp (đang có {', '.join(after)}).")
         self.log(f"      ⇒ ✔ Đã lưu, đọc lại khớp. Hàng đợi giờ có {len(after)} người: {self.fmt(after)}")
+        save_result_screenshot(self.page, f"{self.name}_hang_doi_{queue}", self.log)
         if self.on_saved:
             self.on_saved("queue", queue, added, removed)
         return True
@@ -292,6 +298,7 @@ class PbxSession:
                       return true;
                     }""", [f"times[{rid}][{key}]", value])
                 if not ok:
+                    save_result_screenshot(self.page, f"{self.name}_LOI_gio_tong_dai_{group_id}", self.log)
                     raise RuntimeError(f"[{self.name}] Không chọn được giá trị {value} cho ô times[{rid}][{key}].")
         self.page.get_by_role("button", name="Submit", exact=True).click()
         self.page.wait_for_timeout(3000)
@@ -301,9 +308,11 @@ class PbxSession:
             hit = match_row(after, rows[rid])
             if len(hit) != 1 or any(not same(after[hit[0]].get(k), v) for k, v in fields.items()):
                 now = after[hit[0]] if len(hit) == 1 else {}
+                save_result_screenshot(self.page, f"{self.name}_LOI_gio_tong_dai_{group_id}", self.log)
                 raise RuntimeError(f"[{self.name}] Giờ tổng đài {row_days(rows[rid])}: lưu xong nhưng đọc lại chưa khớp "
                                    f"(đang {row_time(now, 'start')}–{row_time(now, 'finish')}).")
         self.log("      ⇒ ✔ Đã lưu giờ tổng đài, đọc lại khớp.")
+        save_result_screenshot(self.page, f"{self.name}_gio_tong_dai_{group_id}", self.log)
         if self.on_saved:
             self.on_saved("rows", group_id, [ref_of[rid] for rid in todo], [])
         return True

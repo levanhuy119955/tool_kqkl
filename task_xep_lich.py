@@ -1596,6 +1596,9 @@ def push_to_ccs(page, items: list, log, stop_event=None, reopen=None, progress=N
     _stop_check(stop_event)
     if _page_alive(ctx["page"]):
         _verify_all(ctx, results, log)
+        if any(st.startswith(("ok", "LỖI")) for _it, st in results):
+            from app_config import save_result_screenshot
+            save_result_screenshot(ctx["page"], "lich_truc_ccs", log)
     # Lịch trên CCS có đổi -> bấm 'Gửi thông báo tới Acs' từng tuần đã ghi (anh HuyLV 03/11). Chưa gửi được -> ⚠ vào kết quả
     written = [i for i, (_it, st) in enumerate(results) if st.startswith("ok")]
     if written:

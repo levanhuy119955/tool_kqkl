@@ -382,6 +382,21 @@ def note_to_name(note: str) -> str:
     return m.group(1) if m else note.strip()
 
 
+_KD_RE = re.compile(r"\s*tăng\s+cường\b.*$", re.IGNORECASE)
+
+
+def split_notes(note_parts) -> tuple:
+    """Ghi chú Sheets -> (tên NV nghỉ, tên NV tăng cường KD).
+    'PhuongDM, ThanhTTb, ThuyTRT tăng cường KD' -> 3 người tăng cường KD (không tính là nghỉ phép)"""
+    leave, kd = [], []
+    for part in note_parts:
+        if _KD_RE.search(part):
+            kd += [x.strip() for x in _KD_RE.sub("", part).split(",") if x.strip()]
+        else:
+            leave.append(note_to_name(part))
+    return leave, kd
+
+
 def fetch_ns_workbook(log_callback):
     urls = [f"https://docs.google.com/spreadsheets/d/{NS_SHEET_ID}/export?format=xlsx",
             f"https://drive.google.com/uc?export=download&id={NS_SHEET_ID}"]
@@ -400,7 +415,7 @@ def fetch_ns_workbook(log_callback):
 
 
 def read_leave(report_date, log_callback):
-    """Trả về (chuỗi cho dòng 'Số NV nghỉ phép' hoặc None, các vấn đề)"""
+    """Trả về (chuỗi cho dòng 'Số NV nghỉ phép' hoặc None, các vấn đề, [tên NV tăng cường KD])"""
     wb = fetch_ns_workbook(log_callback)
     for ws in wb.worksheets:
         rows = list(ws.iter_rows(values_only=True))
@@ -424,14 +439,15 @@ def read_leave(report_date, log_callback):
                 if c_group < len(r) and _norm(r[c_group]) == "tổng ns" and c_ns < len(r):
                     ns_val = _as_number(r[c_ns])
                 if c_note < len(r) and str(r[c_note] or "").strip():
-                    for part in re.split(r"[;\n]", str(r[c_note])):
-                        if part.strip():
-                            notes.append(note_to_name(part))
+                    notes += [part for part in re.split(r"[;\n]", str(r[c_note])) if part.strip()]
             if not found:
                 continue
+            notes, kd = split_notes(notes)
+            if kd:
+                log_callback(f"[NV nghỉ] [+] Tăng cường KD (dòng riêng, không tính nghỉ phép): {', '.join(kd)}")
             problems = []
             if ns_val is None:
-                return None, [f"Sheets ngày {report_date:%d/%m/%Y} không có số ở ô 'NS nghỉ' dòng 'Tổng NS'."]
+                return None, [f"Sheets ngày {report_date:%d/%m/%Y} không có số ở ô 'NS nghỉ' dòng 'Tổng NS'."], kd
             if ns_val == 0 and notes:
                 problems.append(f"Sheets ngày {report_date:%d/%m/%Y}: NS nghỉ = 0 nhưng Ghi chú có '{'; '.join(notes)}' - kiểm tra lại.")
             if ns_val > 0 and not notes:
@@ -439,7 +455,7 @@ def read_leave(report_date, log_callback):
             text = format_count(ns_val) + (f" ({'; '.join(notes)})" if notes else "")
             log_callback(f"[NV nghỉ] [+] Ngày {report_date:%d/%m/%Y} (sheet '{ws.title}'): NS nghỉ = {format_count(ns_val)}, "
                          f"Ghi chú: {'; '.join(notes) if notes else '(trống)'} -> {text}")
-            return text, problems
+            return text, problems, kd
     # Chủ nhật / ngày lễ không phải ngày làm hành chính nên file nhân sự không có dòng -> ghi 0 (quy ước của phòng)
     try:
         from task_kiem_tra_tldu import day_type, load_holidays
@@ -449,8 +465,8 @@ def read_leave(report_date, log_callback):
     if dt in ("sun", "hol"):
         label = {"sun": "Chủ nhật", "hol": "ngày lễ"}[dt]
         log_callback(f"[NV nghỉ] [i] Ngày {report_date:%d/%m/%Y} là {label}, file nhân sự không có dòng ngày này -> ghi 0.")
-        return "0", []
-    return None, [f"Không thấy ngày {report_date:%d/%m/%Y} trên file nhân sự 'TH NS PHONG 1'."]
+        return "0", [], []
+    return None, [f"Không thấy ngày {report_date:%d/%m/%Y} trên file nhân sự 'TH NS PHONG 1'."], []
 
 
 # ==================== 5. GỬI QUA VALA ====================
@@ -1166,13 +1182,13 @@ def _send_one(page, recipient, report, log_callback, stop_event, pause_event, _f
 
 
 # ==================== CHẠY TASK ====================
-def build_report(report_date, rate, backlog, leave) -> str:
+def build_report(report_date, rate, backlog, leave, kd=None) -> str:
     return "\n".join([
         REPORT_TITLE.format(date=report_date.strftime("%d/%m/%Y")),
         f"- Tỷ lệ đáp ứng: {rate or MISSING}",
         f"- Xử lý DSKH: {backlog or MISSING}",
         f"- Số NV nghỉ phép: {leave or MISSING}",
-    ])
+    ] + ([f"- Số NV tăng cường KD: {len(kd)} ({', '.join(kd)})"] if kd else []))
 
 
 def reconcile_rate_with_sql(report_date, rps_rate, sql_ca3, mysql_cfg, log_callback):
@@ -1308,13 +1324,14 @@ def run_bao_cao_ngay(report_date, ccs_user, ccs_pass, staff_accs, night_accs, da
 
     # ---- Google Sheets: NV nghỉ (không cần trình duyệt) ----
     check_pause_and_stop(stop_event, pause_event)
+    kd = []
     try:
-        leave, errs = read_leave(report_date, log_callback)
+        leave, errs, kd = read_leave(report_date, log_callback)
         problems += errs
     except Exception as e:
         problems.append(_first_line(e))
 
-    report = build_report(report_date, rate, backlog, leave)
+    report = build_report(report_date, rate, backlog, leave, kd)
     if rate:
         try:
             thr = rate_ok_threshold()

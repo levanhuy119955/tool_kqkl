@@ -174,6 +174,9 @@ def enable_receiving(page, frame, source_users, log_callback, stop_event, pause_
     picked = pick_chosen_option(chosen_work, "59", lambda t: WORK59_OPTION_TEXT.lower() in t.lower())
     if not picked:
         # Không chọn được đúng work 59 -> KHÔNG bật nhận việc (tránh bật nhầm trên work khác)
+        if not read_only:
+            from app_config import save_result_screenshot
+            save_result_screenshot(page, "work59_LOI_chon_work", log_callback)
         raise RuntimeError(f"Không chọn được work '{WORK59_OPTION_TEXT}' trong 'Phân công làm việc'.")
     page.wait_for_timeout(1500)
     log_callback(f"[Work 59] [+] Đã chọn work: {picked}")
@@ -213,8 +216,15 @@ def enable_receiving(page, frame, source_users, log_callback, stop_event, pause_
                 log_callback(f"[Work 59] ✔ {src} đã đang ở mức nhận việc {percent}%.")
                 results[src] = True
                 continue
+            old = ddl.first.element_handle()
             ddl.first.select_option(percent)
-            page.wait_for_timeout(2000)         # trang tải lại sau khi đổi %
+            # chờ trang tải lại THẬT (ô cũ bị thay) – chờ cố định 2s từng đọc nhầm giá trị vừa chọn trên trình duyệt
+            # và để lượt tải lại muộn của acc trước ghi đè acc sau (TaoDV T7 14/11)
+            for _ in range(30):
+                if not old.evaluate("e => e.isConnected"):
+                    break
+                page.wait_for_timeout(500)
+            page.wait_for_timeout(1000)
             # Đọc lại để chắc đã lưu
             grid = rows.evaluate_all(_GRID_ROWS_JS)
             idx = next((i for i, cells in enumerate(grid) if any(acc_matches(c, src) for c in cells)), None)
@@ -230,6 +240,18 @@ def enable_receiving(page, frame, source_users, log_callback, stop_event, pause_
             if _main_closed(page):
                 raise BrowserClosedError("Cửa sổ Chrome đã bị đóng.")
             log_callback(f"[Work 59] [-] Lỗi đặt {percent}% nhận việc cho {src}: {str(e).splitlines()[0][:120]}")
+    changed = [a for a, ok in results.items() if ok]
+    if not read_only and results:
+        if changed:
+            # xác nhận bằng mức % server đang lưu: vào lại trang, đọc lại (không tin ô chọn trên trình duyệt)
+            log_callback("[Work 59] Vào lại trang để xác nhận mức đã lưu trên CCS...")
+            saved = enable_receiving(page, frame, changed, log_callback, stop_event, pause_event, percent=None)
+            for a in changed:
+                if saved.get(a) != percent:
+                    results[a] = False
+                    log_callback(f"[Work 59] [!] {a}: CCS đang lưu '{saved.get(a)}' chứ không phải {percent}% – chưa {action.lower()} được, kiểm tra tay.")
+        from app_config import save_result_screenshot
+        save_result_screenshot(page, f"work59_{percent}pct", log_callback)
     return results
 
 
@@ -325,6 +347,15 @@ def move_batch(page, frame, batch_keys, target_user, log_callback):
 
 
 def distribute_from_source(page, frame, src_acc, target_users, state, log_callback, stop_event, pause_event) -> dict:
+    """Như _distribute_from_source + chụp ảnh danh sách còn lại của acc nguồn khi có chuyển / chuyển dở (để đối chiếu)"""
+    res = _distribute_from_source(page, frame, src_acc, target_users, state, log_callback, stop_event, pause_event)
+    if res["moved"] or (res["found"] and not res["ok"]):
+        from app_config import save_result_screenshot
+        save_result_screenshot(page, f"chia_59_{src_acc}", log_callback)
+    return res
+
+
+def _distribute_from_source(page, frame, src_acc, target_users, state, log_callback, stop_event, pause_event) -> dict:
     """
     Trang 'Hỗ trợ kỹ thuật AC thường' (đang mở): chia đều hồ sơ WORK 59 của src_acc cho target_users theo vòng.
     state = {"pointer": vị trí người nhận kế tiếp (giữ qua các lần gọi), "diag_logged": bool}

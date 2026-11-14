@@ -249,8 +249,9 @@ class RunManager:
             if "tldu_staff" in tldu_config:
                 # danh bạ SML dựng theo 'ai nghe hàng đợi' riêng của Kiểm tra tỷ lệ (không theo cột cũ của Nhân sự)
                 effective["config"]["tldu_staff"] = tldu_config["tldu_staff"]
-        if task.id in ("cau_hinh_truc", "thong_ke_thu7"):
-            # Lịch đã chốt (roster_done + roster_cfg) của Xếp lịch: Tự động cấu hình trực / NV Nghe – Gọi của Số liệu Thứ 7
+        if task.id in ("cau_hinh_truc", "thong_ke_thu7", "bao_cao_ngay"):
+            # Lịch đã chốt (roster_done + roster_cfg) của Xếp lịch: Tự động cấu hình trực / NV Nghe – Gọi của Số liệu Thứ 7 /
+            # Báo cáo đầu ngày T7-CN-lễ chia hồ sơ 59 cho người lịch cho nhận (thiếu -> lặng lẽ chia cho Acc ca ngày, T7 14/11)
             roster_config = config_store.get_effective_config(user_id, group_id, "xep_lich")["config"]
             for key, value in roster_config.items():
                 if key.startswith("roster_") and key not in effective["config"]:

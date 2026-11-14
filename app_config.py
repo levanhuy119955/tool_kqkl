@@ -232,6 +232,24 @@ def can_write_dir(path: str, refresh: bool = False) -> bool:
     return ok
 
 
+def save_result_screenshot(page, label, log=None) -> str:
+    """Chụp ảnh trang sau khi tool đổi cấu hình (hàng đợi, giờ tổng đài, Work 59) vào thư mục kết quả của lượt
+    -> người dùng tự đối chiếu, không chỉ tin dòng log. Lỗi chụp chỉ ghi log, không làm hỏng lượt"""
+    import re
+    import datetime
+    name = f"Anh_{re.sub(r'[^0-9A-Za-z_-]+', '_', label).strip('_')}_{datetime.datetime.now():%H%M%S}.png"
+    try:
+        path = os.path.join(get_output_dir(), name)
+        page.screenshot(path=path, full_page=True)
+        if log:
+            log(f"      📷 Đã chụp ảnh kết quả: {name}")
+        return path
+    except Exception as e:
+        if log:
+            log(f"      [!] Không chụp được ảnh kết quả ({str(e).splitlines()[0][:100]}).")
+        return ""
+
+
 def get_output_dir(refresh: bool = False) -> str:
     """
     Thư mục lưu báo cáo / file kết quả của mọi task = preferred_output_dir(); thư mục đó KHÔNG ghi được
