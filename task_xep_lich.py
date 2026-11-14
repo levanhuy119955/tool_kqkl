@@ -1641,7 +1641,7 @@ def _acs_once(page, stop_event) -> str:
         while time.time() < end:
             _stop_check(stop_event)
             if any(ACS_OK.lower() in m.lower() for m in msgs):
-                return "ok"
+                return "ok:dialog"      # hộp thoại trình duyệt đã đóng -> ảnh chụp không có dòng chữ
             try:
                 text = _frame(page).evaluate("() => document.body ? document.body.innerText : ''")
             except Exception:
@@ -1675,14 +1675,17 @@ def send_acs(ctx: dict, days: list, log, stop_event=None, reopen=None) -> dict:
                 raise
             except Exception as e:
                 res = (str(e).splitlines() or ["?"])[0][:200]
-            if res == "ok":
-                log(f"[Gửi Acs] [+] Tuần {day:%d/%m}: ✔ {ACS_OK}.")
+            if res.startswith("ok"):
+                log(f"[Gửi Acs] [+] Tuần {day:%d/%m}: ✔ {ACS_OK}."
+                    + (" (CCS báo bằng hộp thoại – ảnh chụp không có dòng chữ này)" if res == "ok:dialog" else ""))
+                from app_config import save_result_screenshot
+                save_result_screenshot(ctx["page"], f"gui_acs_{day:%d%m}", log)
                 break
             log(f"[Gửi Acs] [!] Tuần {day:%d/%m} lần {attempt}: {res}"
                 + (" – thử lại." if attempt < ACS_TRIES else " – thôi, cần bấm tay."))
             if attempt < ACS_TRIES:
                 time.sleep(5)           # CCS vừa treo -> nghỉ chút rồi mở lại trang
-        if res != "ok":
+        if not res.startswith("ok"):
             errors[week_key(day)] = res
     return errors
 
