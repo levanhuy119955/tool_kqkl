@@ -1614,8 +1614,8 @@ def _restore(ctx, p, steps, reason="", check_ccs=False, only_tool=False) -> str:
         ctx.log("⚠ Ô 'Trả lại cả phần sửa tay' TẮT → chỉ trả đúng SML / giờ tool đã đổi, phần người sửa tay GIỮ NGUYÊN.")
     ctx.log(f"Đưa hàng đợi {', '.join(p['queues'])} + giờ tổng đài về cấu hình bình thường đã lưu ở tab Cấu hình → "
             f"Tổng đài {reason}".rstrip() + "."
-            + (f" Hàng đợi Phòng 2 {', '.join(x['q'] for x in p['p2_queues'] if x['add'])}: chỉ trả phần SML Phòng 1, "
-               "SML Phòng 2 giữ nguyên." if any(x["add"] for x in p.get("p2_queues") or []) else ""))
+            + (f" Hàng đợi Phòng 2 {', '.join(x['q'] for x in p['p2_queues'])}: chỉ trả phần SML Phòng 1, "
+               "SML Phòng 2 giữ nguyên." if p.get("p2_queues") else ""))
     keep_rows, keep_smls, skip_tg = {}, [], False
     if check_ccs:
         now = datetime.datetime.now()
@@ -1656,17 +1656,14 @@ def _restore(ctx, p, steps, reason="", check_ccs=False, only_tool=False) -> str:
                 ctx.log(f"[{s.name}] [!] Chưa lưu danh sách bình thường của hàng đợi {q} – bỏ qua hàng đợi này.")
         for x in () if only_tool else p.get("p2_queues") or []:
             q = x["q"]
-            if not x["add"]:
-                ctx.log(f"[{s.name}] Hàng đợi {q} (Phòng 2): không trả lại – ngày thường Phòng 1 không có trong hàng đợi này "
-                        "(chỉ cấu hình tay khi sự vụ).")
-                continue
-            if q not in p["normal_queues"]:
+            if x["add"] and q not in p["normal_queues"]:
                 ctx.log(f"[{s.name}] [!] Chưa lưu danh sách bình thường của hàng đợi {q} (bấm 'Lấy từ tổng đài hiện tại') – "
                         "bỏ qua, không đụng hàng đợi Phòng 2.")
                 continue
-            p1_normal = [str(sml) for sml in p["normal_queues"][q] if str(sml) in p["p1_smls"]]
+            # 6805 (anh HuyLV 14/11): ô Bật -> gỡ cả SML Phòng 1 thêm tay; ngày thường P1 không có ở đây (chưa lưu = rỗng)
+            p1_normal = [str(sml) for sml in p["normal_queues"].get(q) or [] if str(sml) in p["p1_smls"]]
             current = s.read_queue(q)
-            keep_p1 = [sml for sml in keep_smls if sml in p["p1_smls"]]
+            keep_p1 = [sml for sml in keep_smls if sml in p["p1_smls"] and (x["add"] or sml in current)]
             s.write_queue(q, _p1_restore(current, p1_normal + [k for k in keep_p1 if k not in p1_normal], p["p1_smls"]))
         for q, smls in ((load_state(ctx.group_id).get("tet_backup") or {}).get(s.base) or {}).items():
             ctx.log(f"[{s.name}] Hàng đợi Tết {q}: trả về danh sách trước khi tool sửa ({len(smls)} người).")
