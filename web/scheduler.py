@@ -776,6 +776,7 @@ class Scheduler:
                 return
         if schedule.get("last_fire_key") == key:
             self._maybe_retry(task, schedule, now)
+            self._maybe_resume(task, schedule, now)
             return
         if today.weekday() not in schedule["days"]:
             return
@@ -821,6 +822,28 @@ class Scheduler:
                 self._note(schedule, f"Đã tắt lượt #{row['id']} lúc {now:%H:%M} theo giờ tắt {schedule['stop_time']}.")
             except (KeyError, ValueError):
                 pass
+
+    def _maybe_resume(self, task, schedule, now):
+        """Task liên tục (anh HuyLV 14/11): lượt mới nhất của task trong nhóm – kể cả lượt chạy tay – bị ngắt vì máy chủ khởi
+        động lại trong giờ lịch -> sau retry_minutes bật lại 1 lượt theo lịch. Lượt người dùng bấm Dừng thì không"""
+        if task.kind != "continuous" or now.weekday() not in schedule["days"] or now.time() < _parse_time(schedule["run_time"]):
+            return
+        if schedule.get("stop_time") and now.time() >= _parse_time(schedule["stop_time"]):
+            return
+        with db.connect() as conn:
+            run = conn.execute("SELECT id, status, error, ended_at FROM runs WHERE task_id = ? AND group_id IS ? "
+                               "ORDER BY id DESC LIMIT 1", (task.id, schedule["group_id"])).fetchone()
+        if not run or run["id"] == schedule.get("last_run_id"):     # lượt của lịch: _maybe_retry lo
+            return
+        if run["status"] != "failed" or run["error"] != "Máy chủ khởi động lại":
+            return
+        try:
+            ended = datetime.fromisoformat(str(run["ended_at"]).replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+        except ValueError:
+            return
+        if ended.date() != now.date() or now < ended + timedelta(minutes=schedule["retry_minutes"]):
+            return
+        self.fire(task, schedule, now, reason=f"bật lại sau khi máy chủ khởi động lại (lượt #{run['id']} bị ngắt)", retry=True)
 
     def _maybe_retry(self, task, schedule, now):
         from web.runner.manager import run_manager
