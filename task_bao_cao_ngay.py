@@ -415,7 +415,11 @@ def fetch_ns_workbook(log_callback):
 
 
 def read_leave(report_date, log_callback):
-    """Trả về (chuỗi cho dòng 'Số NV nghỉ phép' hoặc None, các vấn đề, [tên NV tăng cường KD])"""
+    """Trả về (chuỗi cho dòng 'Số NV nghỉ phép' hoặc None, các vấn đề, [tên NV tăng cường KD]).
+    PPC Web: đọc bảng tab 'Tổng hợp NS Phòng 1' (thay Google Sheet từ 16/11); tool desktop: Google Sheet như cũ"""
+    if _web_prompt_available():
+        found = _read_leave_web(report_date, log_callback)
+        return found if found is not None else _leave_missing(report_date, log_callback, "bảng Tổng hợp NS Phòng 1")
     wb = fetch_ns_workbook(log_callback)
     for ws in wb.worksheets:
         rows = list(ws.iter_rows(values_only=True))
@@ -456,6 +460,35 @@ def read_leave(report_date, log_callback):
             log_callback(f"[NV nghỉ] [+] Ngày {report_date:%d/%m/%Y} (sheet '{ws.title}'): NS nghỉ = {format_count(ns_val)}, "
                          f"Ghi chú: {'; '.join(notes) if notes else '(trống)'} -> {text}")
             return text, problems, kd
+    return _leave_missing(report_date, log_callback, "file nhân sự 'TH NS PHONG 1'")
+
+
+def _read_leave_web(report_date, log_callback):
+    """Bảng ngày report_date ở tab Tổng hợp NS Phòng 1 (file của nhóm, cạnh thư mục dữ liệu task) -> như read_leave; chưa có -> None"""
+    from app_config import get_persistent_data_dir
+    from web import ns_store
+
+    path = Path(get_persistent_data_dir()).parent / ns_store.TASK_ID / ns_store.FILE
+    rec = ns_store.load_file(path).get(report_date.isoformat())
+    if not rec:
+        return None
+    ns_val, notes, kd = ns_store.leave_info(rec)
+    if kd:
+        log_callback(f"[NV nghỉ] [+] Tăng cường KD (dòng riêng, không tính nghỉ phép): {', '.join(kd)}")
+    problems = []
+    if ns_val == 0 and notes:
+        problems.append(f"Bảng NS ngày {report_date:%d/%m/%Y}: NS nghỉ = 0 nhưng đã chọn người nghỉ '{'; '.join(notes)}' - kiểm tra lại.")
+    if ns_val > 0 and not notes:
+        problems.append(f"Bảng NS ngày {report_date:%d/%m/%Y}: NS nghỉ = {format_count(ns_val)} nhưng chưa chọn tên người nghỉ.")
+    if rec.get("source") == "copy" and not rec.get("edited"):
+        problems.append(f"Bảng NS ngày {report_date:%d/%m/%Y} là bản tool copy từ ngày trước, chưa ai sửa - kiểm tra lại.")
+    text = format_count(ns_val) + (f" ({'; '.join(notes)})" if notes else "")
+    log_callback(f"[NV nghỉ] [+] Ngày {report_date:%d/%m/%Y} (bảng Tổng hợp NS Phòng 1): NS nghỉ = {format_count(ns_val)}, "
+                 f"người nghỉ: {'; '.join(notes) if notes else '(trống)'} -> {text}")
+    return text, problems, kd
+
+
+def _leave_missing(report_date, log_callback, source):
     # Chủ nhật / ngày lễ không phải ngày làm hành chính nên file nhân sự không có dòng -> ghi 0 (quy ước của phòng)
     try:
         from task_kiem_tra_tldu import day_type, load_holidays
@@ -466,7 +499,7 @@ def read_leave(report_date, log_callback):
         label = {"sun": "Chủ nhật", "hol": "ngày lễ"}[dt]
         log_callback(f"[NV nghỉ] [i] Ngày {report_date:%d/%m/%Y} là {label}, file nhân sự không có dòng ngày này -> ghi 0.")
         return "0", [], []
-    return None, [f"Không thấy ngày {report_date:%d/%m/%Y} trên file nhân sự 'TH NS PHONG 1'."], []
+    return None, [f"Không thấy ngày {report_date:%d/%m/%Y} trên {source}."], []
 
 
 # ==================== 5. GỬI QUA VALA ====================

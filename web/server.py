@@ -4636,7 +4636,7 @@ def _thu7_group(group_id):
     return dict(group)
 
 
-def _thu7_can_edit(user, group_id) -> bool:
+def _thu7_can_edit(user, group_id, task_id="thong_ke_thu7") -> bool:
     if not user:
         return False
     if user["is_admin"]:
@@ -4644,7 +4644,7 @@ def _thu7_can_edit(user, group_id) -> bool:
     with db.connect() as conn:
         return conn.execute(
             "SELECT 1 FROM member_task_perms WHERE user_id = ? AND group_id = ? AND task_id = ? AND can_use = 1 LIMIT 1",
-            (user["id"], group_id, "thong_ke_thu7")).fetchone() is not None
+            (user["id"], group_id, task_id)).fetchone() is not None
 
 
 @app.get("/lich-truc/{group_id}/so-lieu-thu7", response_class=HTMLResponse)
@@ -4715,11 +4715,117 @@ def public_thu7_file(group_id: int, name: str):
                         headers={"Cache-Control": "no-cache"})
 
 
+# ---------- Tab "Tổng hợp NS Phòng 1" (thay Google Sheet 'TH NS PHONG 1' – anh HuyLV 16/11): ai cũng xem / tải ảnh / Excel,
+# sửa: người đăng nhập PPC là quản trị hoặc có quyền dùng task Báo cáo đầu ngày trong nhóm (task đọc bảng này) ----------
+_NS_TASK = "bao_cao_ngay"
+
+
+def _ns_staff_names(group_id) -> list:
+    """Gợi ý tên khi chọn người nghỉ / tăng cường KD: acc trong bảng Nhân sự chung (trừ người đã nghỉ việc)"""
+    from web import common_config
+
+    try:
+        data = {**config_store._entry("system", config_store.SYSTEM_SCOPE_ID, common_config.COMMON_TASK)["data"],
+                **config_store._entry("group", str(group_id), common_config.COMMON_TASK)["data"]}
+        return sorted({str(p.get("acc")).strip() for p in data.get(common_config.STAFF_KEY) or []
+                       if isinstance(p, dict) and str(p.get("acc") or "").strip() and p.get("status") != "left"},
+                      key=str.lower)
+    except Exception:
+        return []
+
+
+@app.get("/lich-truc/{group_id}/tong-hop-ns", response_class=HTMLResponse)
+def public_ns_page(request: Request, group_id: int, m: str = ""):
+    """?m=YYYY-MM: tháng đang xem (mặc định tháng của ngày mới nhất)"""
+    import json
+
+    from web import ns_store
+
+    _thu7_group(group_id)
+    try:
+        ns_store.ensure_day(group_id, datetime.now().date(), by="tool")     # bộ hẹn giờ chưa kịp tạo (06:00) -> tạo luôn
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không tự tạo được bảng nhân sự hôm nay")
+    user = _session(request)
+    data = ns_store.load(group_id)
+    months = sorted({k[:7] for k in data}, reverse=True)
+    month = m if m in months else (months[0] if months else "")
+    items = []
+    for day_iso in sorted((k for k in data if k.startswith(month)), reverse=True):
+        rec, day = data[day_iso], datetime.fromisoformat(day_iso).date()
+        items.append({"day": day_iso, "title": f"{['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'CN'][day.weekday()]}"
+                      f" {day:%d/%m/%Y}", "html": ns_store.table_html(day, rec), "rows": rec["rows"],
+                      "off": rec.get("off") or [], "kd": rec.get("kd") or [], "source": rec.get("source", ""),
+                      "edited": bool(rec.get("edited")),
+                      "meta": f"Cập nhật {rec.get('updated_at', '')}" + (f" · {rec['updated_by']}" if rec.get("updated_by") else ""),
+                      "log": (rec.get("log") or [])[-10:][::-1]})
+    can_edit = _thu7_can_edit(user, group_id, _NS_TASK)
+    payload = json.dumps({"items": items, "months": months, "month": month, "can_edit": can_edit, "logged_in": bool(user),
+                          "csrf": user["csrf_token"] if user else "", "groups": ns_store.GROUPS, "cols": ns_store.COLS,
+                          "total_cols": ns_store.TOTAL_COLS, "names": _ns_staff_names(group_id) if can_edit else [],
+                          "today": datetime.now().date().isoformat(), "base": f"/lich-truc/{group_id}/tong-hop-ns"},
+                         ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(_public_roster_page(
+        "Tổng hợp NS Phòng 1", _NS_BODY, f'<script id="ns-data" type="application/json">{payload}</script>' + _NS_JS,
+        group_id=group_id, active="ns",
+        sub="Nhân sự Phòng 1 theo ngày · tool tự tạo bảng mỗi ngày làm việc (Thứ 7 theo lịch đã chốt), sửa tay được"))
+
+
+@app.post("/lich-truc/{group_id}/tong-hop-ns/{day}")
+async def public_ns_save(request: Request, group_id: int, day: str):
+    from web import ns_store
+
+    _thu7_group(group_id)
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if not _thu7_can_edit(user, group_id, _NS_TASK):
+        raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền dùng task Báo cáo đầu ngày của nhóm này.")
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Dữ liệu gửi lên không hợp lệ.")
+        ns_store.apply_edit(group_id, day, payload, user["acc"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True}
+
+
+@app.get("/lich-truc/{group_id}/tong-hop-ns/{name}")
+def public_ns_file(group_id: int, name: str):
+    """{ngày}.png = ảnh bảng, {ngày}.xlsx = Excel 1 ngày, thang-YYYY-MM.xlsx = cả tháng, tat-ca.xlsx = mọi ngày"""
+    from fastapi.responses import Response
+
+    from web import ns_store
+
+    _thu7_group(group_id)
+    data = ns_store.load(group_id)
+    xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    def excel(keys, filename):
+        items = [(datetime.fromisoformat(k).date(), data[k]) for k in keys]
+        return Response(ns_store.to_xlsx(items), media_type=xlsx,
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    if name == "tat-ca.xlsx":
+        return excel(list(data), "Tong_hop_NS_Phong1.xlsx")
+    month = re.fullmatch(r"thang-(\d{4}-\d{2})\.xlsx", name)
+    if month:
+        return excel([k for k in data if k.startswith(month.group(1))], f"Tong_hop_NS_{month.group(1)}.xlsx")
+    stem, _dot, ext = name.rpartition(".")
+    if stem not in data or ext not in ("png", "xlsx"):
+        raise HTTPException(status_code=404, detail="Không có bảng nhân sự ngày này.")
+    day = datetime.fromisoformat(stem).date()
+    if ext == "xlsx":
+        return excel([stem], f"Tong_hop_NS_{day:%d_%m_%Y}.xlsx")
+    return FileResponse(ns_store.cached_png(group_id, stem), media_type="image/png",
+                        filename=f"Tong_hop_NS_{day:%d_%m_%Y}.png", headers={"Cache-Control": "no-cache"})
+
+
 def _public_roster_page(title, content, script="", group_id=None, active="lich",
                         sub="Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch") -> str:
     tabs = ""
     if group_id is not None:        # thanh tab: Lịch trực | Số liệu HTKH Thứ 7 (anh HuyLV 16/11)
-        links = (("lich", f"/lich-truc/{group_id}", "Lịch trực"), ("thu7", f"/lich-truc/{group_id}/so-lieu-thu7", "Số liệu HTKH Thứ 7"))
+        links = (("lich", f"/lich-truc/{group_id}", "Lịch trực"), ("thu7", f"/lich-truc/{group_id}/so-lieu-thu7", "Số liệu HTKH Thứ 7"),
+                 ("ns", f"/lich-truc/{group_id}/tong-hop-ns", "Tổng hợp NS Phòng 1"))
         tabs = '<nav class="tabs">' + "".join(
             f'<a href="{href}"' + (' aria-current="page"' if key == active else "") + f">{text}</a>"
             for key, href, text in links) + "</nav>"
@@ -4830,6 +4936,28 @@ dialog.edit h2 { margin:0 0 10px; font-size:18px; }
 dialog.edit textarea { min-height:110px; margin-top:4px; }
 .eact { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; align-items:center; }
 .eerr { color:#d92d20; flex:1; font-size:13.5px; }
+dialog.ns-ed { width:min(1100px, 100vw); }
+.nswrap { overflow-x:auto; }
+.nsgrid { border-collapse:collapse; font-size:13.5px; }
+.nsgrid th, .nsgrid td { border:1px solid var(--line); padding:3px 5px; text-align:center; }
+.nsgrid th { background:var(--accent-soft); font-weight:600; font-size:12.5px; }
+.nsgrid tr[data-g] th { text-align:left; white-space:nowrap; }
+.nsgrid input { width:64px; border:1px solid var(--line); border-radius:6px; padding:4px; background:var(--bg); color:var(--fg);
+  font:inherit; text-align:center; }
+.nsgrid input[data-c=note] { width:220px; text-align:left; }
+.nsgrid .rt, .nsgrid tr.tot td { font-weight:700; }
+.pick { border:1px solid var(--line); border-radius:10px; margin:10px 0 0; padding:6px 10px 8px; }
+.pick legend { font-weight:600; font-size:14px; padding:0 4px; }
+.pick-row { display:flex; flex-wrap:wrap; gap:6px; }
+.pick-row input, .pick-row select { flex:1 1 160px; border:1px solid var(--line); border-radius:8px; padding:6px 8px;
+  background:var(--bg); color:var(--fg); font:inherit; }
+.pick-row select { flex:0 0 auto; }
+.chipset { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.pchip { display:inline-flex; align-items:center; gap:4px; background:var(--accent-soft); color:var(--accent); border-radius:999px;
+  padding:3px 4px 3px 11px; font-size:13.5px; font-weight:600; }
+.pchip button { border:0; background:none; color:inherit; cursor:pointer; font-size:16px; line-height:1; padding:0 5px; }
+.hint { margin:6px 0 0; font-size:13px; color:var(--now-fg); }
+.hint.warn { color:#b54708; }
 """
 
 _THU7_BODY = """
@@ -4918,6 +5046,181 @@ _THU7_JS = """<script>
         body: JSON.stringify({ shifts, note: $("ed-note").value }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.detail || `Lỗi ${r.status}`); }
       location.reload();
+    } catch (err) { $("ed-err").textContent = err.message; }
+    finally { $("ed-save").disabled = false; }
+  });
+})();
+</script>"""
+
+_NS_BODY = """
+<div class="bar"><select id="month" aria-label="Tháng"></select><span class="count" id="count"></span><span style="flex:1"></span>
+  <span id="acts"></span><a class="btn" id="m-xlsx" download>⬇ Excel tháng</a><a class="btn" id="all-xlsx" download>⬇ Excel tất cả</a></div>
+<div class="t7list" id="list"></div>
+<dialog class="edit ns-ed" id="ed" aria-labelledby="ed-title"><form id="ed-form" method="dialog">
+  <h2 id="ed-title"></h2>
+  <label id="ed-day-row" hidden>Ngày <input type="date" id="ed-day"></label>
+  <div class="nswrap"><table class="nsgrid" id="ed-grid"></table></div>
+  <fieldset class="pick"><legend>Người nghỉ</legend>
+    <div class="pick-row"><input id="off-name" list="ns-names" placeholder="Gõ acc, vd PhuLV" aria-label="Acc người nghỉ" autocomplete="off">
+      <select id="off-part" aria-label="Nghỉ buổi"><option value="">Cả ngày</option><option value="sáng">Sáng</option><option value="chiều">Chiều</option></select>
+      <button class="btn" type="button" id="off-add">+ Thêm</button></div>
+    <div class="chipset" id="off-list"></div><p class="hint" id="off-hint"></p></fieldset>
+  <fieldset class="pick"><legend>Tăng cường kinh doanh</legend>
+    <div class="pick-row"><input id="kd-name" list="ns-names" placeholder="Gõ acc" aria-label="Acc tăng cường kinh doanh" autocomplete="off">
+      <button class="btn" type="button" id="kd-add">+ Thêm</button></div>
+    <div class="chipset" id="kd-list"></div></fieldset>
+  <datalist id="ns-names"></datalist>
+  <div class="eact"><span class="eerr" id="ed-err" role="alert"></span>
+    <button class="btn" type="button" id="ed-cancel">Hủy</button><button class="btn primary" type="submit" id="ed-save">Lưu</button></div>
+</form></dialog>
+"""
+
+_NS_JS = """<script>
+(() => {
+  const D = JSON.parse(document.getElementById("ns-data").textContent);
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const num = (v) => { const x = parseFloat(String(v ?? "").replace(",", ".")); return isNaN(x) ? 0 : x; };
+  const fmt = (x) => String(Math.round(x * 100) / 100).replace(".", ",");
+  const ym = (m) => `Tháng ${Number(m.slice(5))}/${m.slice(0, 4)}`;
+  $("month").append(...D.months.map((m) => { const o = el("option", "", ym(m)); o.value = m; return o; }));
+  $("month").value = D.month;
+  $("month").hidden = !D.months.length;
+  $("month").onchange = () => { location.search = "?m=" + $("month").value; };
+  $("count").textContent = D.items.length ? `${D.items.length} ngày` : "";
+  $("m-xlsx").href = `${D.base}/thang-${D.month}.xlsx`;
+  $("all-xlsx").href = `${D.base}/tat-ca.xlsx`;
+  $("m-xlsx").hidden = $("all-xlsx").hidden = !D.items.length;
+  if (D.can_edit) {
+    const add = el("button", "btn", "+ Thêm ngày"); add.type = "button"; add.onclick = () => openEd(null); $("acts").append(add);
+  } else if (!D.logged_in) {
+    const a = el("a", "btn", "Đăng nhập để sửa"); a.href = "/login"; $("acts").append(a);
+  }
+  $("ns-names").append(...D.names.map((n) => { const o = el("option"); o.value = n; return o; }));
+  const SRC = { copy: ["Tool copy từ ngày trước – cần xem lại", "t-next"], roster: ["Theo lịch Thứ 7 đã chốt", "t-now"],
+    import: ["Nhập từ Google Sheet", "t-past"] };
+  const list = $("list");
+  if (!D.items.length) list.append(el("p", "empty", "Chưa có bảng nhân sự nào."));
+  D.items.forEach((x) => {
+    const card = el("article", "card" + (x.day === D.today ? " big" : ""));
+    const head = el("header");
+    head.append(el("h3", "", x.title + (x.day === D.today ? " · hôm nay" : "")));
+    const src = !x.edited && SRC[x.source];
+    if (src) head.append(el("span", "tag " + src[1], src[0]));
+    head.append(el("span", "meta", x.meta));
+    const wrap = el("div", "t7wrap"); wrap.innerHTML = x.html;      // bảng dựng sẵn ở máy chủ (đã escape)
+    const foot = el("footer");
+    const png = el("a", "", "⬇ Tải ảnh"); png.href = `${D.base}/${x.day}.png`; png.download = "";
+    const xl = el("a", "", "⬇ Excel"); xl.href = `${D.base}/${x.day}.xlsx`; xl.download = "";
+    foot.append(png, xl);
+    if (D.can_edit) { const b = el("button", "btn", "✎ Sửa"); b.type = "button"; b.onclick = () => openEd(x); foot.append(b); }
+    const more = el("details", "t7more");
+    more.append(el("summary", "", "Lịch sử sửa"));
+    const ul = el("ul"); x.log.forEach((l) => ul.append(el("li", "", `${l.at} · ${l.by || "tool"} · ${l.what}`)));
+    more.append(ul);
+    card.append(head, wrap, foot, more);
+    list.append(card);
+  });
+
+  // ----- hộp sửa: bảng ô số (bước 0,5) + ghi chú từng dòng; chọn tên người nghỉ / tăng cường KD -----
+  const grid = $("ed-grid");
+  const hr = el("tr");
+  hr.append(el("th", "", "Nhóm việc"), ...D.cols.map(([, l]) => el("th", "", l)), el("th", "", "Tổng NS"), el("th", "", "Ghi chú"));
+  grid.append(hr);
+  const tot = {};
+  D.groups.forEach(([g, label]) => {
+    const tr = el("tr"); tr.dataset.g = g;
+    tr.append(el("th", "", label));
+    D.cols.forEach(([c, cl]) => {
+      const td = el("td"), i = el("input"); i.type = "number"; i.min = "0"; i.step = "0.5"; i.inputMode = "decimal";
+      i.dataset.c = c; i.setAttribute("aria-label", `${label} – ${cl}`); td.append(i); tr.append(td);
+    });
+    tr.append(el("td", "rt"));
+    const td = el("td"), n = el("input"); n.dataset.c = "note"; n.maxLength = 300; n.setAttribute("aria-label", `${label} – ghi chú`);
+    td.append(n); tr.append(td);
+    grid.append(tr);
+  });
+  const ft = el("tr", "tot"); ft.append(el("th", "", "Tổng NS"));
+  [...D.cols.map(([c]) => c), "total"].forEach((c) => { tot[c] = el("td"); ft.append(tot[c]); });
+  ft.append(el("td"));
+  grid.append(ft);
+  let off = [], kd = [], cur = null;
+  const recalc = () => {
+    const sums = { total: 0 };
+    D.cols.forEach(([c]) => { sums[c] = 0; });
+    grid.querySelectorAll("tr[data-g]").forEach((tr) => {
+      let rowSum = 0;
+      tr.querySelectorAll("input[type=number]").forEach((i) => { const v = num(i.value); sums[i.dataset.c] += v;
+        if (D.total_cols.includes(i.dataset.c)) rowSum += v; });
+      tr.querySelector(".rt").textContent = fmt(rowSum); sums.total += rowSum;
+    });
+    Object.entries(tot).forEach(([c, td]) => { td.textContent = fmt(sums[c]); });
+    const picked = off.reduce((a, o) => a + (o.part ? 0.5 : 1), 0);
+    const h = $("off-hint");
+    h.textContent = off.length || sums.nghi ? `Đã chọn ${fmt(picked)} người nghỉ · cột NS nghỉ (dòng Tổng NS) = ${fmt(sums.nghi)}`
+      + (picked !== sums.nghi ? " – chưa khớp, kiểm tra lại số NS nghỉ từng nhóm." : " ✔") : "";
+    h.classList.toggle("warn", picked !== sums.nghi);
+  };
+  grid.addEventListener("input", recalc);
+  const chips = (box, arr, label) => {
+    box.replaceChildren(...arr.map((o, k) => {
+      const c = el("span", "pchip", label(o));
+      const x = el("button", "", "×"); x.type = "button"; x.setAttribute("aria-label", "Bỏ " + label(o));
+      x.onclick = () => { arr.splice(k, 1); draw(); };
+      c.append(x); return c;
+    }));
+  };
+  const draw = () => {
+    chips($("off-list"), off, (o) => o.acc + (o.part ? ` (nghỉ ${o.part})` : ""));
+    chips($("kd-list"), kd, (a) => a);
+    recalc();
+  };
+  const addName = (input, push) => {
+    const acc = input.value.trim();
+    if (!acc) return;
+    if (!/^[\\w.\\-]{1,40}$/.test(acc)) { $("ed-err").textContent = `Tên '${acc}' không hợp lệ.`; return; }
+    $("ed-err").textContent = "";
+    push(acc); input.value = ""; input.focus(); draw();
+  };
+  const addOff = () => addName($("off-name"), (acc) => {
+    off = off.filter((o) => o.acc.toLowerCase() !== acc.toLowerCase()); off.push({ acc, part: $("off-part").value }); });
+  const addKd = () => addName($("kd-name"), (acc) => { if (!kd.some((a) => a.toLowerCase() === acc.toLowerCase())) kd.push(acc); });
+  $("off-add").onclick = addOff; $("kd-add").onclick = addKd;
+  $("off-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addOff(); } });
+  $("kd-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addKd(); } });
+
+  const latest = D.items[0];
+  const openEd = (x) => {
+    cur = x;
+    const src = x || latest;            // thêm ngày mới: điền sẵn số của ngày mới nhất đang xem
+    $("ed-title").textContent = x ? "Sửa bảng nhân sự " + x.title : "Thêm bảng nhân sự";
+    $("ed-day-row").hidden = !!x;
+    $("ed-day").value = x ? "" : D.today;
+    grid.querySelectorAll("tr[data-g]").forEach((tr) => {
+      const row = (src && src.rows[tr.dataset.g]) || {};
+      tr.querySelectorAll("input").forEach((i) => { const v = row[i.dataset.c]; i.value = v == null ? (i.dataset.c === "note" ? "" : 0) : v; });
+    });
+    off = src ? src.off.map((o) => ({ ...o })) : []; kd = src ? [...src.kd] : [];
+    $("ed-err").textContent = "";
+    draw();
+    $("ed").showModal();
+  };
+  $("ed-cancel").onclick = () => $("ed").close();
+  $("ed-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const day = cur ? cur.day : $("ed-day").value;
+    if (!day) { $("ed-err").textContent = "Chọn ngày."; return; }
+    const rows = {};
+    grid.querySelectorAll("tr[data-g]").forEach((tr) => {
+      rows[tr.dataset.g] = {};
+      tr.querySelectorAll("input").forEach((i) => { rows[tr.dataset.g][i.dataset.c] = i.value; });
+    });
+    $("ed-save").disabled = true;
+    try {
+      const r = await fetch(`${D.base}/${day}`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
+        body: JSON.stringify({ rows, off, kd }) });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.detail || `Lỗi ${r.status}`); }
+      location.search = "?m=" + day.slice(0, 7);
     } catch (err) { $("ed-err").textContent = err.message; }
     finally { $("ed-save").disabled = false; }
   });

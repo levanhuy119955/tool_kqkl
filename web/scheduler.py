@@ -21,6 +21,7 @@ from web import config_store, db, settings
 logger = logging.getLogger("ppc_web.scheduler")
 
 CHECK_SECONDS = 30
+NS_DAILY_HOUR = 6           # giờ tool tạo bảng Tổng hợp NS Phòng 1 của ngày (anh HuyLV 16/11)
 EVENT_HOLD_MAX = timedelta(minutes=45)  # mốc trong ngày chờ lượt chính (06:45 + 2 lần chạy lại 10') tối đa chừng này
 SUPERSEDE_KINDS = {"chk", "ver"}       # mốc chỉ đọc: lỡ nhiều mốc cùng loại thì chỉ chạy mốc mới nhất
 VALA_SENT_RE = re.compile(r"\[VALA\] \[\+\] Đã gửi")   # lượt đã gửi Vala xong thì không tự chạy lại (khỏi gửi trùng)
@@ -553,6 +554,7 @@ class Scheduler:
         previous = self._heartbeat()
         if maintenance_since():
             return              # chuẩn bị khởi động lại: không tạo lượt; bật lại server thì mốc / lịch lỡ chạy bù như thường
+        self._ns_daily(now)
         with db.connect() as conn:
             rows = conn.execute("SELECT * FROM schedules WHERE enabled = 1").fetchall()
         # tạo lượt theo mức ưu tiên của task (server bật lại -> Lập kế hoạch tạo trước Báo cáo đầu ngày); bộ chạy cũng xếp theo mức này
@@ -567,6 +569,23 @@ class Scheduler:
                     self._report_missed_days(task, schedule, previous, now)
                 self._handle(task, schedule, now)
         self._heartbeat(now)
+
+    def _ns_daily(self, now):
+        """Từ 06:00 mỗi ngày (1 lần / ngày): tạo bảng Tổng hợp NS Phòng 1 hôm nay cho mọi nhóm đã có bảng (copy ngày trước;
+        Thứ 7 theo lịch đã chốt; CN / lễ bỏ qua) – có trước Báo cáo đầu ngày. Lỗi không ảnh hưởng hẹn giờ"""
+        if now.hour < NS_DAILY_HOUR or getattr(self, "_ns_day", None) == now.date():
+            return
+        self._ns_day = now.date()
+        from web import ns_store
+
+        with db.connect() as conn:
+            group_ids = [row["id"] for row in conn.execute("SELECT id FROM groups").fetchall()]
+        for group_id in group_ids:
+            try:
+                if ns_store.load(group_id):         # nhóm chưa dùng tab này -> không tạo
+                    ns_store.ensure_day(group_id, now.date(), by="tool")
+            except Exception:
+                logger.exception("Không tạo được bảng nhân sự ngày %s (nhóm %s)", now.date(), group_id)
 
     def _heartbeat(self, now: datetime | None = None):
         """Lần kiểm tra gần nhất của vòng hẹn giờ (giờ server). now -> ghi; không truyền -> đọc (None nếu chưa có)"""
