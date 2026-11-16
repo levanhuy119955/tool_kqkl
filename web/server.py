@@ -4833,12 +4833,114 @@ def public_ns_file(group_id: int, name: str):
                         filename=f"Tong_hop_NS_{day:%d_%m_%Y}.png", headers={"Cache-Control": "no-cache"})
 
 
+# ---------- Tab "Chấm công" (thay Google Sheet 'Chấm công' – anh HuyLV 16/11): mọi NV xem + chấm công / giờ làm thêm / care chat
+# KHÔNG cần đăng nhập (tự chọn 'Tôi là …', ghi lịch sử); Số lỗi + lý do: chỉ người đăng nhập PPC ----------
+def _cc_staff(group_id):
+    """NV Phòng 1 đang làm ([{acc, group}]) + acc đã nghỉ việc – từ bảng Nhân sự chung (để tạo tuần mới)"""
+    from web import cham_cong_store as cc, common_config
+
+    try:
+        data = {**config_store._entry("system", config_store.SYSTEM_SCOPE_ID, common_config.COMMON_TASK)["data"],
+                **config_store._entry("group", str(group_id), common_config.COMMON_TASK)["data"]}
+        people = [p for p in data.get(common_config.STAFF_KEY) or [] if isinstance(p, dict) and str(p.get("acc") or "").strip()]
+    except Exception:
+        return [], []
+    active = [{"acc": str(p["acc"]).strip(), "group": cc.WORK_LABEL.get((p.get("groups") or [""])[0], "")}
+              for p in people if p.get("status") != "left" and p.get("dept", "p1") == "p1"]
+    return active, [str(p["acc"]).strip() for p in people if p.get("status") == "left"]
+
+
+def _cc_week_json(week):
+    if not week:
+        return None
+    return {**week, "log": [{k: v for k, v in x.items() if k != "ip"} for x in week.get("log") or []]}    # không lộ IP
+
+
+@app.get("/lich-truc/{group_id}/cham-cong", response_class=HTMLResponse)
+def public_cc_page(request: Request, group_id: int, w: str = "", view: str = "", a: str = "", b: str = ""):
+    import json
+
+    from web import cham_cong_store as cc
+
+    _thu7_group(group_id)
+    user = _session(request)
+    note = _sheet_import_note("cc", group_id)
+    today_key = cc.week_key(datetime.now().date())
+    if not note:            # đang nhập dữ liệu cũ thì chưa tạo tuần mới (kẻo tuần này trên Sheet bị bỏ qua)
+        active, left = _cc_staff(group_id)
+        cc.ensure_week(group_id, today_key, active, left)
+    data = cc.load(group_id)
+    keys = sorted(data, reverse=True)
+    key = w if w in data else (today_key if today_key in data else (keys[0] if keys else ""))
+    summary = None
+    if view == "tong" and keys:
+        b = b if b in data else keys[0]
+        a = a if a in data and a <= b else (keys[min(3, len(keys) - 1)] if keys[min(3, len(keys) - 1)] <= b else b)
+        s_keys, rows = cc.summary(data, a, b)
+        summary = {"keys": s_keys, "rows": rows}
+    payload = json.dumps({
+        "keys": [[k, cc.week_title(k)] for k in keys], "key": key, "today_key": today_key, "week": _cc_week_json(data.get(key)),
+        "view": view, "a": a, "b": b, "summary": summary, "logged_in": bool(user), "csrf": user["csrf_token"] if user else "",
+        "user_acc": user["acc"] if user else "", "days": cc.DAYS, "att_cols": cc.ATT_COLS,
+        "ot_cols": [[c, cc.OT_LABELS[c]] for c in cc.OT_COLS], "rota_days": cc.ROTA_DAYS, "fine": cc.FINE,
+        "base": f"/lich-truc/{group_id}/cham-cong"}, ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(_public_roster_page(
+        "Chấm công Phòng 1", _CC_BODY, f'<script id="cc-data" type="application/json">{payload}</script>' + _CC_JS,
+        group_id=group_id, active="cc", sub=" · ".join(filter(None, (
+            "Chấm công, giờ làm thêm, care chat theo tuần (Thứ 6 → Thứ 5) · mọi NV tự sửa, lưu ngay từng ô", note)))))
+
+
+@app.post("/lich-truc/{group_id}/cham-cong/{key}")
+async def public_cc_save(request: Request, group_id: int, key: str):
+    """Không cần đăng nhập. Người đăng nhập PPC (đúng mã CSRF) mới sửa được Số lỗi / lý do"""
+    from web import cham_cong_store as cc
+
+    _thu7_group(group_id)
+    user = _session(request)
+    token = request.headers.get("X-CSRF-Token", "")
+    logged_in = bool(user and token and secrets.compare_digest(user["csrf_token"], token))
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Dữ liệu gửi lên không hợp lệ.")
+        week = cc.save_changes(group_id, key, payload.get("changes"), payload.get("by"),
+                               request.client.host if request.client else "", logged_in)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True, "week": _cc_week_json(week)}
+
+
+@app.get("/lich-truc/{group_id}/cham-cong/{name}")
+def public_cc_file(group_id: int, name: str, a: str = "", b: str = ""):
+    """{tuần}.json = số liệu tuần (tải lại khi người khác sửa), {tuần}.xlsx = Excel tuần, tong.xlsx?a=&b= = tổng giờ làm thêm"""
+    from fastapi.responses import Response
+
+    from web import cham_cong_store as cc
+
+    _thu7_group(group_id)
+    data = cc.load(group_id)
+    xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if name == "tong.xlsx":
+        if a not in data or b not in data:
+            raise HTTPException(status_code=404, detail="Chọn tuần bắt đầu / kết thúc.")
+        return Response(cc.summary_xlsx(data, a, b), media_type=xlsx,
+                        headers={"Content-Disposition": f'attachment; filename="Tong_gio_lam_them_{a}_{b}.xlsx"'})
+    stem, _dot, ext = name.rpartition(".")
+    if stem not in data or ext not in ("json", "xlsx"):
+        raise HTTPException(status_code=404, detail="Không có tuần này.")
+    if ext == "json":
+        return _cc_week_json(data[stem])
+    return Response(cc.week_xlsx(stem, data[stem]), media_type=xlsx,
+                    headers={"Content-Disposition": f'attachment; filename="Cham_cong_{stem}.xlsx"'})
+
+
 def _public_roster_page(title, content, script="", group_id=None, active="lich",
                         sub="Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch") -> str:
     tabs = ""
     if group_id is not None:        # thanh tab: Lịch trực | Số liệu HTKH Thứ 7 (anh HuyLV 16/11)
         links = (("lich", f"/lich-truc/{group_id}", "Lịch trực"), ("thu7", f"/lich-truc/{group_id}/so-lieu-thu7", "Số liệu HTKH Thứ 7"),
-                 ("ns", f"/lich-truc/{group_id}/tong-hop-ns", "Tổng hợp NS Phòng 1"))
+                 ("ns", f"/lich-truc/{group_id}/tong-hop-ns", "Tổng hợp NS Phòng 1"),
+                 ("cc", f"/lich-truc/{group_id}/cham-cong", "Chấm công"))
         tabs = '<nav class="tabs">' + "".join(
             f'<a href="{href}"' + (' aria-current="page"' if key == active else "") + f">{text}</a>"
             for key, href, text in links) + "</nav>"
@@ -4971,6 +5073,38 @@ dialog.ns-ed { width:min(1100px, 100vw); }
 .pchip button { border:0; background:none; color:inherit; cursor:pointer; font-size:16px; line-height:1; padding:0 5px; }
 .hint { margin:6px 0 0; font-size:13px; color:var(--now-fg); }
 .hint.warn { color:#b54708; }
+.me-pick { display:flex; align-items:center; gap:6px; font-weight:600; font-size:14px; }
+.ccst { font-size:13.5px; color:var(--now-fg); } .ccst.bad { color:#d92d20; }
+.seg { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.seg button { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:999px; padding:6px 14px;
+  font:inherit; font-size:14px; cursor:pointer; }
+.seg button[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:var(--card); }
+.ccwrap { overflow:auto; max-height:75vh; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+.ccg { border-collapse:separate; border-spacing:0; font-size:13.5px; }
+.ccg th, .ccg td { border-right:1px solid var(--line); border-bottom:1px solid var(--line); padding:3px 5px; text-align:center;
+  white-space:nowrap; background:var(--card); }
+.ccg tr.hd th { position:sticky; top:0; z-index:2; background:var(--accent-soft); font-size:12.5px; }
+.ccg tr.hd2 th { top:27px; }
+.ccg .nm { position:sticky; left:0; z-index:1; text-align:left; font-weight:600; }
+.ccg tr.hd th.nm { z-index:3; }
+.ccg tr.mine th, .ccg tr.mine td { background:var(--hit); }
+.ccg .you { margin-left:6px; font-size:11px; background:var(--accent); color:var(--card); border-radius:999px; padding:1px 7px; }
+.ccg .grp { color:var(--muted); font-size:12.5px; }
+.ccg .tot { font-weight:700; }
+.ccg input { width:58px; border:1px solid var(--line); border-radius:6px; padding:3px 4px; background:var(--bg); color:var(--fg);
+  font:inherit; text-align:center; }
+.ccg input.note { width:220px; text-align:left; }
+.ccg input:disabled { opacity:.55; cursor:not-allowed; }
+.ck { width:32px; height:28px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit;
+  font-weight:700; cursor:pointer; }
+.ck.v1 { background:var(--now-bg); color:var(--now-fg); border-color:var(--now-fg); }
+.ck.v0 { background:#fde2e1; color:#b42318; border-color:#f3b4b0; }
+.mini { margin-left:8px; border:1px solid var(--line); background:var(--bg); color:var(--link); border-radius:6px; font-size:11.5px;
+  padding:1px 6px; cursor:pointer; }
+.rota { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; margin:6px 0 8px; font-size:14px; }
+.rota input, .rota select { border:1px solid var(--line); border-radius:8px; padding:5px 8px; background:var(--card); color:var(--fg);
+  font:inherit; width:150px; }
+.rota select { width:auto; }
 """
 
 _THU7_BODY = """
@@ -5237,6 +5371,201 @@ _NS_JS = """<script>
     } catch (err) { $("ed-err").textContent = err.message; }
     finally { $("ed-save").disabled = false; }
   });
+})();
+</script>"""
+
+_CC_BODY = """
+<div class="bar"><button class="btn" type="button" id="wk-prev" aria-label="Tuần trước">◀</button>
+  <select id="wk" aria-label="Tuần"></select><button class="btn" type="button" id="wk-next" aria-label="Tuần sau">▶</button>
+  <label class="me-pick">Tôi là <select id="me" aria-label="Tôi là"><option value="">– chọn tên –</option></select></label>
+  <span class="ccst" id="st" role="status" aria-live="polite"></span><span style="flex:1"></span>
+  <a class="btn" id="wk-xlsx" download>⬇ Excel tuần</a></div>
+<nav class="seg" id="seg" aria-label="Bảng"></nav>
+<section id="pane"></section>
+<details class="t7more" id="logbox"><summary>Lịch sử sửa tuần này</summary><ul id="log"></ul></details>
+"""
+
+_CC_JS = """<script>
+(() => {
+  const D = JSON.parse(document.getElementById("cc-data").textContent);
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const fmt = (x) => String(Math.round(x * 100) / 100).replace(".", ",");
+  const ME_KEY = "cc-me-" + D.base, TAB_KEY = "cc-tab";
+  const store = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } },
+                  set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+  let W = D.week, tab = D.view === "tong" ? "tong" : (store.get(TAB_KEY) || "att");
+  if (!["att", "ot", "chat", "tong"].includes(tab)) tab = "att";
+
+  // ----- tuần, tôi là -----
+  $("wk").append(...D.keys.map(([k, t]) => { const o = el("option", "", t + (k === D.today_key ? " · tuần này" : "")); o.value = k; return o; }));
+  $("wk").value = D.key;
+  const go = (k) => { if (k) location.search = "?w=" + k; };
+  $("wk").onchange = () => go($("wk").value);
+  const idx = D.keys.findIndex(([k]) => k === D.key);
+  $("wk-prev").disabled = idx < 0 || idx >= D.keys.length - 1; $("wk-next").disabled = idx <= 0;
+  $("wk-prev").onclick = () => go((D.keys[idx + 1] || [])[0]); $("wk-next").onclick = () => go((D.keys[idx - 1] || [])[0]);
+  $("wk-xlsx").href = `${D.base}/${D.key}.xlsx`;
+  $("wk-xlsx").hidden = !D.key;
+  const fillMe = () => {
+    const cur = $("me").value || store.get(ME_KEY) || D.user_acc;
+    $("me").replaceChildren($("me").options[0], ...(W ? W.staff : []).map((s) => { const o = el("option", "", s.acc); o.value = s.acc; return o; }));
+    $("me").value = (W && W.staff.some((s) => s.acc === cur)) ? cur : "";
+  };
+  $("me").onchange = () => { store.set(ME_KEY, $("me").value); render(); };
+  const me = () => $("me").value;
+
+  // ----- lưu từng ô -----
+  const status = (text, bad) => { $("st").textContent = text; $("st").classList.toggle("bad", !!bad); };
+  const save = async (changes) => {
+    if (!me()) { status("Chọn 'Tôi là …' trước khi sửa.", true); $("me").focus(); return false; }
+    status("Đang lưu…");
+    try {
+      const r = await fetch(`${D.base}/${D.key}`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
+        body: JSON.stringify({ by: me(), changes }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || `Lỗi ${r.status}`);
+      W = j.week; status("Đã lưu ✓"); drawLog(); totals(); return true;
+    } catch (err) { status(err.message, true); return false; }
+  };
+
+  // ----- bảng -----
+  const dates = (() => { const s = new Date(W ? W.start + "T00:00:00" : Date.now()), o = {};
+    D.days.forEach(([k, , off]) => { const d = new Date(s); d.setDate(d.getDate() + off);
+      o[k] = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`; }); return o; })();
+  const rows = () => { const list = [...W.staff]; const i = list.findIndex((s) => s.acc === me());
+    if (i > 0) list.unshift(...list.splice(i, 1)); return list; };      // dòng của tôi lên đầu
+  const cell = (t, acc, c) => ((W.cells[t] || {})[acc] || {})[c];
+  const sum = (o) => Object.values(o || {}).reduce((a, v) => a + (Number(v) || 0), 0);
+  const nameCell = (s) => { const th = el("th", "nm", s.acc); th.scope = "row"; if (s.acc === me()) th.append(el("span", "you", "bạn")); return th; };
+  const numInput = (t, acc, c, label, disabled) => {
+    const i = el("input"); i.type = "number"; i.min = "0"; i.step = "0.25"; i.inputMode = "decimal";
+    const v = cell(t, acc, c); i.value = v == null ? "" : v; i.setAttribute("aria-label", `${acc} – ${label}`);
+    if (disabled) { i.disabled = true; i.title = "Đăng nhập PPC để sửa"; }
+    i.onchange = async () => { if (!(await save([{ table: t, acc, col: c, value: i.value }]))) { const v2 = cell(t, acc, c); i.value = v2 == null ? "" : v2; } };
+    return i;
+  };
+  const noteInput = (part, acc, disabled) => {
+    const i = el("input", "note"); i.maxLength = 500; i.value = (W.notes[part] || {})[acc] || "";
+    i.placeholder = part === "err" ? "lý do" : "ghi chú (vd trực KD 12/11 13h–17h)"; i.setAttribute("aria-label", `${acc} – ${part === "err" ? "lý do lỗi" : "ghi chú"}`);
+    if (disabled) { i.disabled = true; i.title = "Đăng nhập PPC để sửa"; }
+    i.onchange = async () => { if (!(await save([{ table: part + "_note", acc, col: "", value: i.value }]))) i.value = (W.notes[part] || {})[acc] || ""; };
+    return i;
+  };
+  const totals = () => document.querySelectorAll("[data-tot]").forEach((td) => {
+    const [t, acc] = td.dataset.tot.split("|");
+    if (t === "att") td.textContent = fmt(Object.values(W.cells.att[acc] || {}).filter((v) => v === 1).length);
+    else if (t === "fine") td.textContent = ((((W.cells.err[acc] || {}).n) || 0) * D.fine).toLocaleString("vi-VN");
+    else td.textContent = fmt(sum(W.cells[t][acc]));
+  });
+  const totCell = (t, acc) => { const td = el("td", "tot"); td.dataset.tot = `${t}|${acc}`; return td; };
+  const table = (heads) => { const tb = el("table", "ccg"); const tw = el("div", "ccwrap"); tw.append(tb); tb.append(...heads); return [tw, tb]; };
+
+  const drawAtt = (pane) => {
+    const h1 = el("tr", "hd"), h2 = el("tr", "hd hd2");
+    h1.append(Object.assign(el("th", "nm", "NV"), { rowSpan: 2 }));
+    D.days.forEach(([k, l]) => { const th = el("th", "", `${l} ${dates[k]}`); th.colSpan = 2; h1.append(th); h2.append(el("th", "", "S"), el("th", "", "C")); });
+    h1.append(Object.assign(el("th", "", "Tổng"), { rowSpan: 2 }));
+    const [tw, tb] = table([h1, h2]);
+    rows().forEach((s) => {
+      const tr = el("tr", s.acc === me() ? "mine" : ""); const th = nameCell(s);
+      const all = el("button", "mini", "✓ cả tuần"); all.type = "button"; all.title = "Chấm 1 cho cả 12 buổi";
+      all.onclick = async () => { if (await save(D.att_cols.map((c) => ({ table: "att", acc: s.acc, col: c, value: 1 })))) render(); };
+      th.append(all); tr.append(th);
+      D.att_cols.forEach((c) => {
+        const td = el("td"), b = el("button", "ck"); b.type = "button";
+        const show = () => { const v = cell("att", s.acc, c); b.textContent = v == null ? "" : v; b.className = "ck v" + (v == null ? "x" : v);
+          b.setAttribute("aria-label", `${s.acc} ${c.slice(0, 2).toUpperCase()} ${c.endsWith("S") ? "sáng" : "chiều"}: ${v == null ? "trống" : v}`); };
+        b.onclick = async () => { const v = cell("att", s.acc, c); if (await save([{ table: "att", acc: s.acc, col: c, value: v === 1 ? 0 : 1 }])) show(); };
+        show(); td.append(b); tr.append(td);
+      });
+      tr.append(totCell("att", s.acc)); tb.append(tr);
+    });
+    pane.append(el("p", "hint", "Bấm ô để chấm: 1 = đi làm, 0 = nghỉ (bấm lại để đổi). NV nghỉ dài ngày để trống."), tw);
+  };
+
+  const drawOt = (pane) => {
+    const rota = el("div", "rota"); rota.append(el("b", "", "Lịch làm thêm 17h00 – 17h30:"));
+    D.rota_days.forEach(([k, l]) => {
+      const lab = el("label", "", l + " "); const i = el("input"); i.value = W.rota[k] || ""; i.placeholder = "tên NV";
+      i.onchange = async () => { if (!(await save([{ table: "rota", acc: "", col: k, value: i.value }]))) i.value = W.rota[k] || ""; };
+      lab.append(i); rota.append(lab);
+    });
+    const h = el("tr", "hd"); h.append(el("th", "nm", "NV"), el("th", "", "Nhóm"));
+    D.ot_cols.forEach(([c, l]) => h.append(el("th", "", D.days.some(([k]) => k === c) ? `${l} ${dates[c]}` : l)));
+    ["Tổng giờ", "Số lỗi", "Tiền phạt", "Lý do lỗi", "Ghi chú giờ làm thêm"].forEach((x) => h.append(el("th", "", x)));
+    const [tw, tb] = table([h]);
+    rows().forEach((s) => {
+      const tr = el("tr", s.acc === me() ? "mine" : ""); tr.append(nameCell(s), el("td", "grp", s.group || ""));
+      D.ot_cols.forEach(([c, l]) => { const td = el("td"); td.append(numInput("ot", s.acc, c, l)); tr.append(td); });
+      tr.append(totCell("ot", s.acc));
+      const e = el("td"), i = el("input"); i.type = "number"; i.min = "0"; i.step = "1"; const ev = cell("err", s.acc, "n"); i.value = ev == null ? "" : ev;
+      i.setAttribute("aria-label", `${s.acc} – số lỗi`);
+      if (!D.logged_in) { i.disabled = true; i.title = "Đăng nhập PPC để sửa"; }
+      i.onchange = async () => { if (!(await save([{ table: "err", acc: s.acc, col: "n", value: i.value }]))) { const v = cell("err", s.acc, "n"); i.value = v == null ? "" : v; } };
+      e.append(i); tr.append(e, totCell("fine", s.acc));
+      const r1 = el("td"); r1.append(noteInput("err", s.acc, !D.logged_in));
+      const r2 = el("td"); r2.append(noteInput("ot", s.acc)); tr.append(r1, r2); tb.append(tr);
+    });
+    pane.append(rota, el("p", "hint", "Nhập số giờ (lẻ 0,25 / 0,5). Tổng giờ gồm cả CN và làm thêm ngày lễ. Số lỗi, lý do: người đăng nhập PPC nhập; tiền phạt = lỗi × "
+      + D.fine.toLocaleString("vi-VN") + "đ."), tw);
+  };
+
+  const drawChat = (pane) => {
+    const h = el("tr", "hd"); h.append(el("th", "nm", "NV"), el("th", "", "Nhóm"));
+    D.days.forEach(([k, l]) => h.append(el("th", "", `${l} ${dates[k]}`)));
+    h.append(el("th", "", "Tổng"), el("th", "", "Ghi chú"));
+    const [tw, tb] = table([h]);
+    rows().forEach((s) => {
+      const tr = el("tr", s.acc === me() ? "mine" : ""); tr.append(nameCell(s), el("td", "grp", s.group || ""));
+      D.days.forEach(([k, l]) => { const td = el("td"); td.append(numInput("chat", s.acc, k, "care chat " + l)); tr.append(td); });
+      const n = el("td"); n.append(noteInput("chat", s.acc));
+      tr.append(totCell("chat", s.acc), n); tb.append(tr);
+    });
+    pane.append(el("p", "hint", "Số giờ care chat từng ngày."), tw);
+  };
+
+  const drawTong = (pane) => {
+    const asc = [...D.keys].reverse();
+    const pick = (id, val) => { const s = el("select"); s.id = id; s.append(...asc.map(([k, t]) => { const o = el("option", "", t); o.value = k; return o; })); s.value = val; return s; };
+    const bar = el("div", "rota"); const a = pick("t-a", D.a), b = pick("t-b", D.b);
+    const btn = el("button", "btn primary", "Xem"); btn.type = "button";
+    btn.onclick = () => { location.search = `?view=tong&a=${a.value}&b=${b.value}`; };
+    const xl = el("a", "btn", "⬇ Excel"); xl.href = `${D.base}/tong.xlsx?a=${D.a}&b=${D.b}`; xl.download = "";
+    bar.append(el("b", "", "Tổng giờ làm thêm từ"), a, el("span", "", "đến"), b, btn, xl);
+    pane.append(bar);
+    const S = D.summary;
+    if (!S || !S.keys.length) { pane.append(el("p", "empty", "Chọn tuần rồi bấm Xem.")); return; }
+    const h = el("tr", "hd"); h.append(el("th", "nm", "NV"), ...S.keys.map((k) => el("th", "", "Tuần " + Number(k.slice(6)))), el("th", "", "Tổng"));
+    const [tw, tb] = table([h]);
+    Object.entries(S.rows).sort((x, y) => (x[0] === me() ? -1 : y[0] === me() ? 1 : 0)).forEach(([acc, per]) => {
+      const tr = el("tr", acc === me() ? "mine" : ""); tr.append(nameCell({ acc }));
+      S.keys.forEach((k) => tr.append(el("td", "", per[k] == null ? "" : fmt(per[k]))));
+      tr.append(el("td", "tot", fmt(sum(per)))); tb.append(tr);
+    });
+    pane.append(tw);
+  };
+
+  const TABS = [["att", "Chấm công"], ["ot", "Giờ làm thêm"], ["chat", "Care chat"], ["tong", "Tổng giờ làm thêm"]];
+  $("seg").append(...TABS.map(([k, l]) => { const b = el("button", "", l); b.type = "button"; b.dataset.k = k;
+    b.onclick = () => { if (k === "tong" && D.view !== "tong") { store.set(TAB_KEY, "tong"); location.search = "?view=tong"; return; }
+      if (k !== "tong" && D.view === "tong") { store.set(TAB_KEY, k); location.search = ""; return; }
+      tab = k; store.set(TAB_KEY, k); render(); }; return b; }));
+  const drawLog = () => { $("log").replaceChildren(...((W && W.log) || []).slice(-60).reverse().map((l) => el("li", "", `${l.at} · ${l.by} · ${l.what}`))); };
+  const render = () => {
+    document.querySelectorAll("#seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === tab)));
+    const pane = $("pane"); pane.replaceChildren();
+    $("logbox").hidden = tab === "tong" || !W;
+    if (tab === "tong") { drawTong(pane); return; }
+    if (!W) { pane.append(el("p", "empty", "Chưa có tuần nào.")); return; }
+    ({ att: drawAtt, ot: drawOt, chat: drawChat })[tab](pane); totals(); drawLog();
+  };
+  // người khác vừa sửa: quay lại trang thì tải lại số mới (không làm khi đang gõ dở)
+  document.addEventListener("visibilitychange", async () => {
+    if (document.hidden || !W || tab === "tong" || document.activeElement?.tagName === "INPUT") return;
+    try { const r = await fetch(`${D.base}/${D.key}.json`); if (r.ok) { W = await r.json(); render(); } } catch (e) {}
+  });
+  fillMe(); render();
 })();
 </script>"""
 

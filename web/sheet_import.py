@@ -24,6 +24,16 @@ def _importer(kind):
                 raise RuntimeError("không đọc được khối Thứ 7 nào" + (f" ({failed[0]})" if failed else ""))
             return f"ghi {added} Thứ 7, bỏ qua {skipped}" + (f", {len(failed)} khối lỗi" if failed else "")
         return thu7_store.data_dir, run
+    if kind == "cc":
+        from tools import import_cham_cong_sheet
+        from web import cham_cong_store
+
+        def run(group_id):
+            added, total = import_cham_cong_sheet.import_all(group_id, log=lambda *_: None)
+            if not total:
+                raise RuntimeError("không đọc được tab tuần nào trên Sheet Chấm công")
+            return f"ghi {added}/{total} tuần"
+        return cham_cong_store.data_dir, run
     from tools import import_ns_sheet
     from web import ns_store
 
