@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.stdout.reconfigure(encoding="utf-8")
 
 COLS = {"tổng gọi": "total", "tổng cđư": "cdu", "tổng nháy": "nhay", "tổng đư": "du",
         "nv nghe": "nv_nghe", "nv gọi": "nv_goi", "tổng xl": "xl"}
@@ -47,19 +46,14 @@ def block_record(ws, blk) -> dict:
     return rec
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--group", type=int, required=True, help="Mã nhóm (số trong link /lich-truc/<số>)")
-    ap.add_argument("--overwrite", action="store_true")
-    ap.add_argument("--dry-run", action="store_true")
-    args = ap.parse_args()
-
+def import_all(group, overwrite=False, dry_run=False, log=print):
+    """-> (số Thứ 7 đã ghi, số bỏ qua vì đã có, [lỗi]). Máy chủ web cũng gọi hàm này (tự nhập lần đầu mở tab)"""
     import task_thong_ke_thu7 as task
     from web import thu7_store
 
     ws = task.download_sheet(data_only=True)
     titles = [c.row for row in ws.iter_rows() for c in row if task.BLOCK_TITLE.lower() in task._norm(c.value)]
-    print(f"Sheet '{ws.title}': {len(titles)} khối.")
+    log(f"Sheet '{ws.title}': {len(titles)} khối.")
     seen, added, skipped, failed = set(), 0, 0, []
     for row in titles:
         try:
@@ -74,13 +68,24 @@ def main():
         seen.add(day)
         rec = block_record(ws, blk)
         sh = rec["shifts"]
-        print(f"  {day:%d/%m/%Y}: Sáng {sh['Sáng']} | Chiều {sh['Chiều']}")
-        if args.dry_run:
+        log(f"  {day:%d/%m/%Y}: Sáng {sh['Sáng']} | Chiều {sh['Chiều']}")
+        if dry_run:
             continue
-        if thu7_store.import_record(args.group, day, rec, overwrite=args.overwrite):
+        if thu7_store.import_record(group, day, rec, overwrite=overwrite):
             added += 1
         else:
             skipped += 1
+    return added, skipped, failed
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--group", type=int, required=True, help="Mã nhóm (số trong link /lich-truc/<số>)")
+    ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+    added, skipped, failed = import_all(args.group, args.overwrite, args.dry_run)
     print(f"Xong: ghi {added}, bỏ qua (đã có) {skipped}, lỗi {len(failed)}" + (" (chạy thử, chưa ghi)" if args.dry_run else ""))
     for f in failed:
         print("  [!] " + f)

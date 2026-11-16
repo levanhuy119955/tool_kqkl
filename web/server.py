@@ -4647,6 +4647,17 @@ def _thu7_can_edit(user, group_id, task_id="thong_ke_thu7") -> bool:
             (user["id"], group_id, task_id)).fetchone() is not None
 
 
+def _sheet_import_note(kind, group_id) -> str:
+    """Lần đầu mở tab: tự nhập dữ liệu cũ từ Google Sheet (chạy nền) – lỗi không làm hỏng trang"""
+    try:
+        from web import sheet_import
+
+        return sheet_import.status_text(kind, group_id)
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không bắt đầu được việc nhập Google Sheet (%s)", kind)
+        return ""
+
+
 @app.get("/lich-truc/{group_id}/so-lieu-thu7", response_class=HTMLResponse)
 def public_thu7_page(request: Request, group_id: int):
     import json
@@ -4667,7 +4678,8 @@ def public_thu7_page(request: Request, group_id: int):
                        "base": f"/lich-truc/{group_id}/so-lieu-thu7"}, ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Số liệu HTKH Thứ 7", _THU7_BODY, f'<script id="thu7-data" type="application/json">{data}</script>' + _THU7_JS,
-        group_id=group_id, active="thu7", sub="Số liệu hỗ trợ khách hàng ngày Thứ 7 · tool tự lưu sáng Thứ 2, sửa tay được"))
+        group_id=group_id, active="thu7", sub=" · ".join(filter(None, (
+            "Số liệu hỗ trợ khách hàng ngày Thứ 7 · tool tự lưu sáng Thứ 2, sửa tay được", _sheet_import_note("thu7", group_id))))))
 
 
 @app.post("/lich-truc/{group_id}/so-lieu-thu7/{day}")
@@ -4768,7 +4780,8 @@ def public_ns_page(request: Request, group_id: int, m: str = ""):
     return HTMLResponse(_public_roster_page(
         "Tổng hợp NS Phòng 1", _NS_BODY, f'<script id="ns-data" type="application/json">{payload}</script>' + _NS_JS,
         group_id=group_id, active="ns",
-        sub="Nhân sự Phòng 1 theo ngày · tool tự tạo bảng mỗi ngày làm việc (Thứ 7 theo lịch đã chốt), sửa tay được"))
+        sub=" · ".join(filter(None, ("Nhân sự Phòng 1 theo ngày · tool tự tạo bảng mỗi ngày làm việc (Thứ 7 theo lịch đã chốt), "
+                                     "sửa tay được", _sheet_import_note("ns", group_id))))))
 
 
 @app.post("/lich-truc/{group_id}/tong-hop-ns/{day}")

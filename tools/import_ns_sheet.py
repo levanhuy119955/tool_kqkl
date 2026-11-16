@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.stdout.reconfigure(encoding="utf-8")
 
 SHEET_ID = "1F4dUuo0fWljYC2KijfQnm6MwOTCCfAYt"
 
@@ -65,15 +64,8 @@ def parse_sheet(ws, since):
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--group", type=int, required=True, help="Mã nhóm (trang /lich-truc/<mã>), Phòng 1 = 1")
-    ap.add_argument("--days", type=int, default=365, help="Nhập bao nhiêu ngày gần nhất (mặc định 365)")
-    ap.add_argument("--file", help="Dùng file .xlsx đã tải sẵn thay vì tải từ Google")
-    ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--overwrite", action="store_true")
-    args = ap.parse_args()
-
+def import_all(group, days=365, file=None, overwrite=False, dry_run=False, log=print):
+    """-> (số ngày đã ghi, số ngày đọc được). Máy chủ web cũng gọi hàm này (tự nhập lần đầu mở tab)"""
     import warnings
     from io import BytesIO
 
@@ -82,32 +74,48 @@ def main():
 
     from web import ns_store as st
 
-    if args.file:
-        content = Path(args.file).read_bytes()
+    if file:
+        content = Path(file).read_bytes()
     else:
         res = requests.get(f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=xlsx", timeout=120)
         if res.status_code != 200 or res.content[:2] != b"PK":
-            sys.exit(f"Không tải được Google Sheet (HTTP {res.status_code}) – link còn chia sẻ công khai?")
+            raise RuntimeError(f"Không tải được Google Sheet (HTTP {res.status_code}) – link còn chia sẻ công khai?")
         content = res.content
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         wb = load_workbook(BytesIO(content), data_only=True)
     ws = wb["Sheet1"] if "Sheet1" in wb.sheetnames else wb.worksheets[0]
-    since = datetime.date.today() - datetime.timedelta(days=args.days)
+    since = datetime.date.today() - datetime.timedelta(days=days)
     data = parse_sheet(ws, since)
-    print(f"Đọc được {len(data)} ngày từ {since:%d/%m/%Y}.")
+    log(f"Đọc được {len(data)} ngày từ {since:%d/%m/%Y}.")
     added = 0
     for iso in sorted(data):
         rec = data[iso]
         tot = st.col_totals(rec)
         line = (f"{iso}: đi làm {st._fmt(tot['di_lam'])}, nghỉ {st._fmt(tot['nghi'])}, Tổng NS {st._fmt(tot['total'])}"
                 + (f" | {st.summary_note(rec)}" if st.summary_note(rec) else ""))
-        if args.dry_run:
-            print("  " + line)
-        elif st.import_record(args.group, iso, rec, overwrite=args.overwrite):
+        if dry_run:
+            log("  " + line)
+        elif st.import_record(group, iso, rec, overwrite=overwrite):
             added += 1
+    return added, len(data)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--group", type=int, required=True, help="Mã nhóm (trang /lich-truc/<mã>), Phòng 1 = 1")
+    ap.add_argument("--days", type=int, default=365, help="Nhập bao nhiêu ngày gần nhất (mặc định 365)")
+    ap.add_argument("--file", help="Dùng file .xlsx đã tải sẵn thay vì tải từ Google")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--overwrite", action="store_true")
+    args = ap.parse_args()
+    try:
+        added, total = import_all(args.group, args.days, args.file, args.overwrite, args.dry_run)
+    except RuntimeError as exc:
+        sys.exit(str(exc))
     if not args.dry_run:
-        print(f"Đã ghi {added} ngày (bỏ qua {len(data) - added} ngày đã có trên web).")
+        print(f"Đã ghi {added} ngày (bỏ qua {total - added} ngày đã có trên web).")
 
 
 if __name__ == "__main__":
