@@ -4612,7 +4612,7 @@ def public_roster_page(group_id: int, k: str = ""):
                       ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Lịch trực Phòng 1", _PUBLIC_ROSTER_BODY, f'<script id="roster-data" type="application/json">{data}</script>'
-        + _PUBLIC_ROSTER_JS))
+        + _PUBLIC_ROSTER_JS, group_id=group_id))
 
 
 @app.get("/lich-truc/{group_id}/anh/{name}")
@@ -4626,11 +4626,107 @@ def public_roster_image(group_id: int, name: str):
                         headers={"Cache-Control": "public, max-age=300"})
 
 
-def _public_roster_page(title, content, script="") -> str:
+# ---------- Tab "Số liệu HTKH Thứ 7" (thay Google Sheet 'SL HTKH' – anh HuyLV 16/11): ai cũng xem / tải ảnh / Excel,
+# sửa: người đăng nhập PPC là quản trị hoặc có quyền dùng task Số liệu HTKH Thứ 7 trong nhóm ----------
+def _thu7_group(group_id):
+    with db.connect() as conn:
+        group = conn.execute("SELECT id, name FROM groups WHERE id = ?", (group_id,)).fetchone()
+    if not group:
+        raise HTTPException(status_code=404, detail="Không có nhóm này.")
+    return dict(group)
+
+
+def _thu7_can_edit(user, group_id) -> bool:
+    if not user:
+        return False
+    if user["is_admin"]:
+        return True
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT 1 FROM member_task_perms WHERE user_id = ? AND group_id = ? AND task_id = ? AND can_use = 1 LIMIT 1",
+            (user["id"], group_id, "thong_ke_thu7")).fetchone() is not None
+
+
+@app.get("/lich-truc/{group_id}/so-lieu-thu7", response_class=HTMLResponse)
+def public_thu7_page(request: Request, group_id: int):
+    import json
+
+    from web import thu7_store
+
+    _thu7_group(group_id)
+    user = _session(request)
+    items = []
+    for day_iso, rec in sorted(thu7_store.load(group_id).items(), reverse=True):
+        day = datetime.fromisoformat(day_iso).date()
+        items.append({"day": day_iso, "title": f"Thứ 7 {day:%d/%m/%Y}", "html": thu7_store.block_html(day, rec),
+                      "helper": thu7_store.helper_html(rec), "rate": thu7_store.rate_text(thu7_store.day_rate(rec)),
+                      "meta": f"Cập nhật {rec.get('updated_at', '')}" + (f" · {rec['updated_by']}" if rec.get("updated_by") else ""),
+                      "log": (rec.get("log") or [])[-10:][::-1], "shifts": rec["shifts"], "note": rec.get("note") or ""})
+    data = json.dumps({"items": items, "can_edit": _thu7_can_edit(user, group_id), "logged_in": bool(user),
+                       "csrf": user["csrf_token"] if user else "", "fields": thu7_store.FIELD_LABELS,
+                       "base": f"/lich-truc/{group_id}/so-lieu-thu7"}, ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(_public_roster_page(
+        "Số liệu HTKH Thứ 7", _THU7_BODY, f'<script id="thu7-data" type="application/json">{data}</script>' + _THU7_JS,
+        group_id=group_id, active="thu7", sub="Số liệu hỗ trợ khách hàng ngày Thứ 7 · tool tự lưu sáng Thứ 2, sửa tay được"))
+
+
+@app.post("/lich-truc/{group_id}/so-lieu-thu7/{day}")
+async def public_thu7_save(request: Request, group_id: int, day: str):
+    from web import thu7_store
+
+    _thu7_group(group_id)
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if not _thu7_can_edit(user, group_id):
+        raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền dùng task Số liệu HTKH Thứ 7 của nhóm này.")
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Dữ liệu gửi lên không hợp lệ.")
+        thu7_store.apply_edit(group_id, day, payload, user["acc"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True}
+
+
+@app.get("/lich-truc/{group_id}/so-lieu-thu7/{name}")
+def public_thu7_file(group_id: int, name: str):
+    """{ngày}.png = ảnh bảng, {ngày}.xlsx = Excel 1 Thứ 7, tat-ca.xlsx = Excel mọi Thứ 7"""
+    from fastapi.responses import Response
+
+    from web import thu7_store
+
+    _thu7_group(group_id)
+    data = thu7_store.load(group_id)
+    xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if name == "tat-ca.xlsx":
+        items = [(datetime.fromisoformat(k).date(), v) for k, v in data.items()]
+        return Response(thu7_store.to_xlsx(items), media_type=xlsx,
+                        headers={"Content-Disposition": 'attachment; filename="So_lieu_HTKH_Thu7.xlsx"'})
+    stem, _dot, ext = name.rpartition(".")
+    if stem not in data or ext not in ("png", "xlsx"):
+        raise HTTPException(status_code=404, detail="Không có số liệu Thứ 7 này.")
+    day = datetime.fromisoformat(stem).date()
+    filename = f"So_lieu_Thu7_{day:%d_%m_%Y}.{ext}"
+    if ext == "xlsx":
+        return Response(thu7_store.to_xlsx([(day, data[stem])]), media_type=xlsx,
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return FileResponse(thu7_store.cached_png(group_id, stem), media_type="image/png", filename=filename,
+                        headers={"Cache-Control": "no-cache"})
+
+
+def _public_roster_page(title, content, script="", group_id=None, active="lich",
+                        sub="Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch") -> str:
+    tabs = ""
+    if group_id is not None:        # thanh tab: Lịch trực | Số liệu HTKH Thứ 7 (anh HuyLV 16/11)
+        links = (("lich", f"/lich-truc/{group_id}", "Lịch trực"), ("thu7", f"/lich-truc/{group_id}/so-lieu-thu7", "Số liệu HTKH Thứ 7"))
+        tabs = '<nav class="tabs">' + "".join(
+            f'<a href="{href}"' + (' aria-current="page"' if key == active else "") + f">{text}</a>"
+            for key, href, text in links) + "</nav>"
     return (f'<!doctype html><html lang="vi"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>'
             f'<style>{_PUBLIC_ROSTER_CSS}</style></head><body><main><header class="top"><h1>{title}</h1>'
-            f'<p class="sub">Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch</p></header>'
+            f'<p class="sub">{sub}</p></header>{tabs}'
             f'{content}</main>{script}</body></html>')
 
 
@@ -4712,7 +4808,121 @@ dialog::backdrop { background:rgba(10,12,16,.6); }
 .lb-body img { display:block; margin:0 auto; max-width:100%; height:auto; background:#fff; border-radius:6px; cursor:zoom-in; }
 .lb-body img.full { max-width:none; cursor:zoom-out; }
 @media (max-width:600px) { .top h1 { font-size:20px; } .bar { position:static; } }
+.tabs { display:flex; gap:4px; border-bottom:2px solid var(--line); margin:0 0 4px; overflow-x:auto; }
+.tabs a { padding:8px 16px; text-decoration:none; color:var(--muted); font-weight:600; border-bottom:3px solid transparent;
+  margin-bottom:-2px; white-space:nowrap; }
+.tabs a[aria-current="page"] { color:var(--accent); border-bottom-color:var(--accent); }
+.btn { border:1px solid var(--line); background:var(--card); color:var(--link); border-radius:8px; padding:6px 12px;
+  font:inherit; font-size:14px; cursor:pointer; text-decoration:none; }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--card); }
+.t7list { display:flex; flex-direction:column; gap:16px; }
+.t7wrap { overflow-x:auto; padding:10px 14px; border-top:1px solid var(--line); background:#fff; }
+.t7more { padding:6px 14px 10px; font-size:13.5px; }
+.t7more summary { cursor:pointer; color:var(--link); }
+.t7more ul { margin:6px 0; padding-left:18px; color:var(--muted); }
+dialog.edit { width:min(760px, 100vw); height:auto; max-height:100vh; background:var(--card); color:var(--fg);
+  border-radius:12px; padding:16px; }
+dialog.edit h2 { margin:0 0 10px; font-size:18px; }
+.egrid { display:grid; grid-template-columns:auto repeat(2, minmax(0, 1fr)); gap:6px 10px; align-items:center; }
+.egrid b { font-size:13.5px; }
+.egrid input, dialog.edit textarea, dialog.edit input[type=date] { width:100%; border:1px solid var(--line); border-radius:8px;
+  padding:6px 8px; background:var(--bg); color:var(--fg); font:inherit; }
+dialog.edit textarea { min-height:110px; margin-top:4px; }
+.eact { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; align-items:center; }
+.eerr { color:#d92d20; flex:1; font-size:13.5px; }
 """
+
+_THU7_BODY = """
+<div class="bar"><span class="count" id="count"></span><span style="flex:1"></span>
+  <span id="acts"></span><a class="btn" id="all-xlsx" download>⬇ Xuất Excel tất cả</a></div>
+<div class="t7list" id="list"></div>
+<dialog class="edit" id="ed" aria-labelledby="ed-title"><form id="ed-form" method="dialog">
+  <h2 id="ed-title"></h2>
+  <label id="ed-day-row" hidden>Ngày Thứ 7 <input type="date" id="ed-day"></label>
+  <div class="egrid" id="ed-grid"></div>
+  <label>Nhận xét<textarea id="ed-note" maxlength="2000"></textarea></label>
+  <p class="sub">Tỉ lệ, TB Nghe, TB XL và dòng "- Tỷ lệ đáp ứng:" tự tính lại khi lưu.</p>
+  <div class="eact"><span class="eerr" id="ed-err" role="alert"></span>
+    <button class="btn" type="button" id="ed-cancel">Hủy</button><button class="btn primary" type="submit" id="ed-save">Lưu</button></div>
+</form></dialog>
+"""
+
+_THU7_JS = """<script>
+(() => {
+  const D = JSON.parse(document.getElementById("thu7-data").textContent);
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const SHIFTS = ["Sáng", "Chiều"], FIELDS = Object.keys(D.fields);
+  $("count").textContent = `${D.items.length} ngày Thứ 7`;
+  $("all-xlsx").href = D.base + "/tat-ca.xlsx";
+  if (!D.items.length) $("all-xlsx").hidden = true;
+  if (D.can_edit) {
+    const add = el("button", "btn", "+ Thêm Thứ 7"); add.type = "button"; add.onclick = () => openEd(null);
+    $("acts").append(add);
+  } else if (!D.logged_in) {
+    const a = el("a", "btn", "Đăng nhập để sửa"); a.href = "/login"; $("acts").append(a);
+  }
+  const list = $("list");
+  if (!D.items.length) list.append(el("p", "empty", "Chưa có số liệu Thứ 7 nào."));
+  D.items.forEach((x) => {
+    const card = el("article", "card");
+    const head = el("header");
+    head.append(el("h3", "", x.title));
+    if (x.rate) head.append(el("span", "tag t-type", "Tỷ lệ đáp ứng " + x.rate));
+    head.append(el("span", "meta", x.meta));
+    const wrap = el("div", "t7wrap"); wrap.innerHTML = x.html;      // bảng dựng sẵn ở máy chủ (đã escape)
+    const more = el("details", "t7more");
+    more.append(el("summary", "", "Bảng đối chiếu Nhánh 2 / Nhánh 1 · lịch sử sửa"));
+    const hw = el("div", "t7wrap"); hw.innerHTML = x.helper;
+    const ul = el("ul"); x.log.forEach((l) => ul.append(el("li", "", `${l.at} · ${l.by || "tool"} · ${l.what}`)));
+    more.append(hw, ul);
+    const foot = el("footer");
+    const png = el("a", "", "⬇ Tải ảnh"); png.href = `${D.base}/${x.day}.png`; png.download = "";
+    const xl = el("a", "", "⬇ Xuất Excel"); xl.href = `${D.base}/${x.day}.xlsx`; xl.download = "";
+    foot.append(png, xl);
+    if (D.can_edit) { const b = el("button", "btn", "✎ Sửa"); b.type = "button"; b.onclick = () => openEd(x); foot.append(b); }
+    card.append(head, wrap, more, foot);
+    list.append(card);
+  });
+
+  // hộp sửa: mỗi ca 1 cột, mỗi số 1 dòng
+  const grid = $("ed-grid");
+  grid.append(el("span"), ...SHIFTS.map((s) => el("b", "", s)));
+  FIELDS.forEach((f) => {
+    grid.append(el("label", "", D.fields[f]));
+    SHIFTS.forEach((s) => { const i = el("input"); i.type = "number"; i.min = "0"; i.step = "1"; i.dataset.s = s; i.dataset.f = f;
+      i.setAttribute("aria-label", `${s} ${D.fields[f]}`); grid.append(i); });
+  });
+  let cur = null;
+  const openEd = (x) => {
+    cur = x;
+    $("ed-title").textContent = x ? "Sửa số liệu " + x.title : "Thêm số liệu Thứ 7";
+    $("ed-day-row").hidden = !!x;
+    $("ed-day").value = "";
+    grid.querySelectorAll("input").forEach((i) => { const v = x ? x.shifts[i.dataset.s][i.dataset.f] : null; i.value = v == null ? "" : v; });
+    $("ed-note").value = x ? x.note : "- Tỷ lệ đáp ứng:\\n- Xử lý DSKH:\\n- Không phát sinh vấn đề bất thường trong ngày làm việc.";
+    $("ed-err").textContent = "";
+    $("ed").showModal();
+  };
+  $("ed-cancel").onclick = () => $("ed").close();
+  $("ed-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const day = cur ? cur.day : $("ed-day").value;
+    if (!day) { $("ed-err").textContent = "Chọn ngày Thứ 7."; return; }
+    const shifts = {};
+    SHIFTS.forEach((s) => { shifts[s] = {}; });
+    grid.querySelectorAll("input").forEach((i) => { shifts[i.dataset.s][i.dataset.f] = i.value === "" ? null : i.value; });
+    $("ed-save").disabled = true;
+    try {
+      const r = await fetch(`${D.base}/${day}`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
+        body: JSON.stringify({ shifts, note: $("ed-note").value }) });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.detail || `Lỗi ${r.status}`); }
+      location.reload();
+    } catch (err) { $("ed-err").textContent = err.message; }
+    finally { $("ed-save").disabled = false; }
+  });
+})();
+</script>"""
 
 _PUBLIC_ROSTER_BODY = """
 <div class="bar" role="search">

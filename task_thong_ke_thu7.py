@@ -653,8 +653,10 @@ def build_note(rate_text, backlog) -> str:
     ])
 
 
-def run_thong_ke_thu7(day, ccs_user, ccs_pass, mysql_cfg, staff_accs, log_callback=print, stop_event=None, pause_event=None):
-    """Trả về (danh sách vấn đề cần kiểm tra). Lỗi nặng (MySQL / Google Sheets) -> raise"""
+def run_thong_ke_thu7(day, ccs_user, ccs_pass, mysql_cfg, staff_accs, log_callback=print, stop_event=None, pause_event=None,
+                      save=None):
+    """Trả về (danh sách vấn đề cần kiểm tra). Lỗi nặng (MySQL / Google Sheets) -> raise.
+    save(day, values): PPC Web lưu số liệu vào trang /lich-truc thay cho Google Sheets (desktop không truyền -> điền sheet)"""
     problems = []
     log_callback(f"[Thứ 7] Thống kê ngày {day:%d/%m/%Y}")
 
@@ -718,10 +720,13 @@ def run_thong_ke_thu7(day, ccs_user, ccs_pass, mysql_cfg, staff_accs, log_callba
     else:
         log_callback(f"[Thứ 7] [i] Chưa có lịch Thứ 7 {day:%d/%m/%Y} đã chốt ở task 2.3 -> NV Nghe / NV Gọi để trống, điền tay.")
 
-    # 3. Google Sheets
+    # 3. Lưu: PPC Web (save) hoặc Google Sheets (desktop)
     check_pause_and_stop(stop_event, pause_event)
     values = {"Sáng": totals["Sáng"], "Chiều": totals["Chiều"], "note": note, "rate_text": rate_text, "nv": nv,
               "helper": {(s, b): counts[s][b] for s, _, _ in SHIFTS for b in BRANCH_SQL}}
+    if save:
+        save(day, values)
+        return problems
     problems += fill_google_sheet(day, values, log_callback, stop_event, pause_event)
     log_callback(f"[Thứ 7] Link sheet: {_sheet_edit_url()}")
     if nv:
