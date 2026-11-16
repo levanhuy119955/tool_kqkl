@@ -87,11 +87,9 @@ def in_work_hours(now) -> bool:
 
 
 def _profiles_root() -> Path:
-    from app_config import read_config
-    root = read_config().get("_ppc_profiles_root")
-    if not root:
-        raise RuntimeError("Không xác định được thư mục profile của máy chủ.")
-    return Path(root)
+    # read_config() bỏ các khóa _ppc_* nên không đọc _ppc_profiles_root được; worker đặt đúng thư mục này
+    from web import settings
+    return settings.DATA_ROOT / "profiles"
 
 
 def _check_ccs(browser, cookies):
