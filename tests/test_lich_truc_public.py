@@ -125,3 +125,26 @@ def test_rechot_unchanged_keeps_finalize_time(monkeypatch):
     assert store[xl.DONE_KEY][day]["_at"] == "08:00 01/01/2026"
     xl.save_done({(day, "pm"): ["TaoDV", "AnhLVb"]})            # có đổi -> lúc chốt mới
     assert store[xl.DONE_KEY][day]["_at"] != "08:00 01/01/2026"
+
+
+def test_republish_after_sync_picks_published_weeks(gid, monkeypatch):
+    """Rà soát đồng bộ CCS đổi ngày Thứ 6 20/11/2026 -> vẽ lại ảnh tuần chốt từ Thứ 7 14/11 (đã có ảnh), có dòng ghi chú;
+    ngày thuộc tuần chưa từng có ảnh -> bỏ qua"""
+    import contextlib
+
+    import task_xep_lich as xl
+    from web import server
+
+    roster.publish_images(gid, "w20261109", "week", "tuần", "2026-11-14", "2026-11-20", [("w20261109_t7cn.png", "a", 1040)],
+                          _fake_render)
+    calls = []
+    monkeypatch.setattr(roster, "runtime", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(xl, "load_cfg", lambda: {})
+    monkeypatch.setattr(xl, "load_done", lambda: {})
+    monkeypatch.setattr(xl, "load_holiday_plan", lambda: {})
+    monkeypatch.setattr(xl, "load_finalized", lambda cfg, base: ({"base": base}, {}, ""))
+    monkeypatch.setattr(server, "_publish_week", lambda g, cfg, draft, work, monday, note="": calls.append((monday, draft["base"], note)) or True)
+    out = server.republish_after_sync(1, gid, ["2026-11-20", "2026-12-02"])
+    assert out == ["tuần 09/11"]
+    assert calls[0][:2] == (datetime.date(2026, 11, 9), datetime.date(2026, 11, 13)) and calls[0][2].startswith("Cập nhật theo lịch CCS lúc")
+    assert "⟳ x" in server._with_note("<body>A</body>", "x") and server._with_note("<body>A</body>", "") == "<body>A</body>"

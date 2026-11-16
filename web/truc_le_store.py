@@ -111,7 +111,7 @@ def _dates(value):
 def apply(group_id, op, list_id=None, value="", manager=False, ip="") -> dict:
     """1 thao tác -> dữ liệu sau khi lưu. Sai / không đủ quyền -> ValueError
     op: create(value=tiêu đề), title, dates(value='từ|đến'), open, lock, archive, restore (người quản lý);
-        add, remove (value=acc)"""
+        add, remove (value=acc) – đã khóa: không ai thêm được, người quản lý chỉ bỏ tên"""
     value = str(value or "").strip()
     with _LOCK:
         data = load(group_id)
@@ -149,7 +149,7 @@ def apply(group_id, op, list_id=None, value="", manager=False, ip="") -> dict:
                     lst["open"] = False
                 what = f"{'Lưu trữ' if lst['archived'] else 'Khôi phục'} danh sách '{lst['title']}' ({len(lst['names'])} người)"
             elif op in ("add", "remove"):
-                if not lst["open"] and not manager:
+                if not lst["open"] and (op == "add" or not manager):     # đã khóa: không ai đăng ký thêm; QL chỉ bỏ tên
                     raise ValueError(f"'{lst['title']}' đã khóa, không đăng ký / bỏ tên được nữa.")
                 hit = next((n for n in lst["names"] if n["acc"].lower() == value.lower()), None)
                 if op == "add":

@@ -2888,17 +2888,28 @@ def _publish_later(group_id, key, kind, label, sort, end, images, parts=None):
     return True
 
 
-def _publish_week(group_id, cfg, draft, work, monday) -> bool:
+def _with_note(html, note):
+    """Thêm 1 dòng ghi chú cuối ảnh lịch (vd 'Cập nhật theo lịch CCS lúc …')"""
+    import html as h
+
+    if not note:
+        return html
+    tag = ('<div style="margin:6px 14px 10px;font:600 13px/1.4 system-ui,\'Segoe UI\',Arial,sans-serif;color:#b45309">'
+           f'⟳ {h.escape(note)}</div>')
+    return html.replace("</body>", tag + "</body>", 1)
+
+
+def _publish_week(group_id, cfg, draft, work, monday, note="") -> bool:
     """(Trong roster.runtime) ✔ Chốt lịch tuần -> ảnh Thứ 7 – CN + ảnh ca Thứ 2 – 6 (như 2 nút Tải ảnh). Lỗi không hỏng việc chốt"""
     import task_xep_lich as xl
 
     try:
         d = draft["dates"]
         key = f"w{monday:%Y%m%d}"
-        images = [(f"{key}_t7cn.png", xl.build_image_html(cfg, draft, draft["cells"], work), 1040)]
+        images = [(f"{key}_t7cn.png", _with_note(xl.build_image_html(cfg, draft, draft["cells"], work), note), 1040)]
         html_wd = xl.build_weekday_image_html(cfg, draft, draft["cells"])
         if html_wd:
-            images.append((f"{key}_t2t6.png", html_wd, 1040))
+            images.append((f"{key}_t2t6.png", _with_note(html_wd, note), 1040))
         label = (f"T7 {d['sat']:%d/%m} – CN {d['sun']:%d/%m} · T2–T6 {d['wd'][0]:%d/%m}–{d['wd'][-1]:%d/%m/%Y}")
         wk_end = [d["sat"], d["sun"]]
         parts = [_pub_part(f"{key}_t7cn.png", "t7cn", f"Thứ 7 {d['sat']:%d/%m} – Chủ nhật {d['sun']:%d/%m/%Y}", wk_end),
@@ -2910,12 +2921,13 @@ def _publish_week(group_id, cfg, draft, work, monday) -> bool:
         return False
 
 
-def _publish_holiday(group_id, cfg, plan, cells, work) -> bool:
+def _publish_holiday(group_id, cfg, plan, cells, work, note="") -> bool:
     """(Trong roster.runtime) ✔ Chốt lịch lễ -> ảnh lịch lễ cho trang /lich-truc"""
     import task_xep_lich as xl
 
     try:
         html, width = xl.build_holiday_image_html(cfg, plan, cells, work)
+        html = _with_note(html, note)
         d0 = plan["days"][0]["date"]
         key = f"le{d0.replace('-', '')}"
         label = f"Lịch trực lễ {plan.get('title', '')}".strip()
@@ -2926,6 +2938,47 @@ def _publish_holiday(group_id, cfg, plan, cells, work) -> bool:
     except Exception:
         logging.getLogger("ppc_web").exception("Không dựng được ảnh lịch lễ cho trang /lich-truc")
         return False
+
+
+def republish_after_sync(user_id, group_id, days) -> list:
+    """Rà soát (Tự động cấu hình trực) vừa ghi Lịch đã chốt theo CCS cho các ngày 'days' -> vẽ lại ảnh trên trang /lich-truc
+    của tuần / đợt lễ chứa các ngày đó (chỉ mục ĐÃ có ảnh – chưa từng ✔ Chốt thì bỏ qua), ghi 'Cập nhật theo lịch CCS lúc …'.
+    -> [mục đã vẽ lại]. Chạy trong máy chủ (runner/manager.py); lỗi không ảnh hưởng việc lưu lịch"""
+    import task_xep_lich as xl
+    from web import roster
+
+    index = roster.load_published(group_id)
+    note = f"Cập nhật theo lịch CCS lúc {datetime.now():%H:%M %d/%m/%Y}"
+    out = []
+    with roster.runtime(user_id, group_id, "Vẽ lại ảnh lịch sau đồng bộ CCS"):
+        cfg = xl.load_cfg()
+        done = xl.load_done()
+        mondays = {}
+        for d_iso in sorted(set(days)):
+            d = datetime.fromisoformat(d_iso).date()
+            base = d if d.weekday() >= 5 else d - timedelta(days=7)      # Thứ 2-6 thuộc lịch chốt cùng Thứ 7 tuần trước
+            monday = base - timedelta(days=base.weekday())
+            if f"w{monday:%Y%m%d}" in index:
+                mondays[monday] = base
+        for monday, base in sorted(mondays.items()):
+            fin = xl.load_finalized(cfg, base)
+            if fin and _publish_week(group_id, cfg, fin[0], fin[1], monday, note):
+                out.append(f"tuần {monday:%d/%m}")
+        plan = xl.load_holiday_plan() or {}
+        hol_days = [x["date"] for x in plan.get("days") or []]
+        if hol_days and set(days) & set(hol_days) and f"le{hol_days[0].replace('-', '')}" in index:
+            cells, work = {}, {}
+            for d_iso in hol_days:
+                rec = done.get(d_iso) or {}
+                for sid, accs in rec.items():
+                    if not str(sid).startswith("_") and isinstance(accs, list):
+                        cells[(d_iso, sid)] = list(accs)
+                for sid, m in (rec.get("_work") or {}).items():
+                    for a, w in m.items():
+                        work[xl.work_key(a, d_iso, sid)] = xl._saved_work(w)
+            if _publish_holiday(group_id, cfg, plan, cells, work, note):
+                out.append(f"lịch lễ {plan.get('title', '')}".strip())
+    return out
 
 
 def _pub_part(file, kind, title, days) -> dict:
@@ -5211,6 +5264,27 @@ dialog.ns-ed { width:min(1100px, 100vw); }
 #dk-new input { border:1px solid var(--line); border-radius:8px; padding:7px 10px; background:var(--card); color:var(--fg); font:inherit; min-width:260px; }
 .rota { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0 6px; font-size:13.5px; }
 .rota select { border:1px solid var(--line); border-radius:8px; padding:4px 8px; background:var(--card); color:var(--fg); font:inherit; }
+/* ---- chuyển động nhẹ (anh HuyLV 16/11): chuyển tab mờ dần (trình duyệt hỗ trợ), nút / ô đổi màu êm, hộp thoại hiện dần ---- */
+@view-transition { navigation:auto; }
+header.top { view-transition-name:ppc-top; } nav.tabs { view-transition-name:ppc-tabs; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration:.18s; }
+html { scroll-behavior:smooth; }
+body { transition:background-color .25s ease, color .25s ease; }
+a, button, .btn, .chip, .tabs a, .seg button, select, input, .ck, .card, .rn, .theme-tg, .del, .add-btn {
+  transition:background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .15s ease, opacity .15s ease; }
+.btn:active, .seg button:active, .add-btn:active, .ck:active, .theme-tg:active { transform:scale(.97); }
+.ccg tbody tr > * { transition:background-color .12s ease; }
+@keyframes ppc-in { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+@keyframes ppc-fade { from { opacity:0; } to { opacity:1; } }
+@supports not (view-transition-name:none) { main { animation:ppc-fade .2s ease; } }   /* trình duyệt cũ: trang mới hiện dần */
+dialog[open] { animation:ppc-fade .18s ease; }
+dialog[open]::backdrop { animation:ppc-fade .18s ease; }
+dialog.edit[open] { animation:ppc-in .2s ease; }
+.ccst { transition:opacity .2s ease; }
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation:none; }
+  *, *::before, *::after, ::view-transition-group(*) { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+}
 """
 
 _THU7_BODY = """
@@ -5750,7 +5824,7 @@ _DK_JS = """<script>
   const D = JSON.parse(document.getElementById("dk-data").textContent);
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-  let data = D.data;
+  let data = D.data, archOpen = false;
   const stEl = D.manager ? $("dk-st") : $("dk-st2");
   const status = (t, bad) => { stEl.textContent = t; stEl.classList.toggle("bad", !!bad); };
   $("dk-staff").append(...D.staff.map((a) => { const o = el("option"); o.value = a; return o; }));
@@ -5802,7 +5876,8 @@ _DK_JS = """<script>
       i.title = "Sửa tiêu đề rồi bấm ra ngoài"; i.onchange = async () => { if (!(await call("title", l.id, i.value))) i.value = l.title; }; tt.append(i);
     } else tt.textContent = l.title;
     th.append(tt);
-    const canEdit = !l.archived && (l.open || D.manager);
+    const canEdit = !l.archived && (l.open || D.manager);     // nút Bỏ: QL vẫn có khi đã khóa
+    const canAdd = !l.archived && l.open;                    // ô Đăng ký: chỉ khi đang Mở (kể cả QL)
     if (canEdit) th.append(el("th", "", ""));
     const tb = el("table", "ccg"); tb.append(th);
     l.names.forEach((n, i) => {
@@ -5813,7 +5888,7 @@ _DK_JS = """<script>
         const c = el("td"); c.append(x); tr.append(c); }
       tb.append(tr);
     });
-    if (canEdit) {
+    if (canAdd) {
       const tr = el("tr", "addrow"); tr.append(el("td", "stt", "+"));
       const td = el("td", "wide"), i = el("input"); i.placeholder = "Acc của bạn, vd TuanTT"; i.setAttribute("list", "dk-staff");
       i.setAttribute("aria-label", `Acc đăng ký ${l.title}`); td.append(i);
@@ -5830,7 +5905,9 @@ _DK_JS = """<script>
     const live = data.lists.filter((l) => !l.archived), old = data.lists.filter((l) => l.archived);
     const parts = live.length ? live.map(card)
       : [el("p", "empty", D.manager ? "Chưa có danh sách nào – nhập tiêu đề rồi bấm + Tạo danh sách." : "Chưa có đợt đăng ký trực nào.")];
-    if (old.length) { const det = el("details", "t7more"); det.append(el("summary", "", `Đã lưu trữ (${old.length})`), ...old.map(card)); parts.push(det); }
+    if (old.length) { const det = el("details", "t7more"); det.open = archOpen;          // giữ trạng thái mở khi vẽ lại sau mỗi lần lưu
+      det.ontoggle = () => { archOpen = det.open; };
+      det.append(el("summary", "", `Đã lưu trữ (${old.length})`), ...old.map(card)); parts.push(det); }
     $("dk").replaceChildren(...parts);
   };
   render();

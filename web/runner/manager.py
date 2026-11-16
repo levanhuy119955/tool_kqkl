@@ -939,6 +939,20 @@ class RunManager:
         except Exception:
             logger.exception("Could not persist synced roster for run %s.", run_id)
             self._append_log(run_id, "warning", "Không lưu được Lịch đã chốt (đồng bộ từ CCS) vào Xếp lịch.")
+            return
+        if apply:
+            # trang xem lịch cho NV (/lich-truc): vẽ lại ảnh tuần / đợt lễ có ngày vừa đổi (anh HuyLV 16/11)
+            try:
+                from web import server
+
+                run = self._fetch_row(run_id)
+                redrawn = server.republish_after_sync(run["user_id"] if run else None, group_id, list(apply))
+                if redrawn:
+                    self._append_log(run_id, "info", "Trang xem lịch cho NV: đang vẽ lại ảnh " + ", ".join(redrawn)
+                                     + " theo lịch CCS mới.")
+            except Exception:
+                logger.exception("Could not republish roster images for run %s.", run_id)
+                self._append_log(run_id, "warning", "Không vẽ lại được ảnh trang xem lịch cho NV (lịch đã lưu bình thường).")
 
     def _create_prompt(self, run_id, message):
         kind = message.get("kind")

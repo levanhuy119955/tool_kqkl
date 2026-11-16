@@ -26,7 +26,9 @@ def test_open_register_lock():
         dk.apply(1, "add", lid, "AnNV")
     with pytest.raises(ValueError):
         dk.apply(1, "remove", lid, "TuanTT")
-    data = dk.apply(1, "remove", lid, "TuanTT", manager=True)    # người quản lý vẫn sửa được
+    with pytest.raises(ValueError):                       # đã khóa: người quản lý cũng không thêm được
+        dk.apply(1, "add", lid, "AnNV", manager=True)
+    data = dk.apply(1, "remove", lid, "TuanTT", manager=True)    # người quản lý vẫn bỏ tên được
     assert data["lists"][0]["names"] == [] and data["log"][0]["ip"] == ""
     dk.apply(1, "title", lid, "Trực 30/4", manager=True)
     assert dk.load(1)["lists"][0]["title"] == "Trực 30/4"
