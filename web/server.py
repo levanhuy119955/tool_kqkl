@@ -5097,7 +5097,21 @@ _THEME_BTN = """<button class="theme-tg" type="button" id="theme-tg" aria-label=
   var show = function () { var d = r.dataset.theme === "dark"; b.textContent = d ? "☀ Nền sáng" : "🌙 Nền tối"; b.setAttribute("aria-pressed", String(d)); };
   b.onclick = function () { r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark";
     try { localStorage.setItem("ppc-web-theme", r.dataset.theme); } catch (e) {} show(); };
-  show(); })();</script>"""
+  show(); })();
+// Chrome download manager rejects the self-signed HTTPS cert ("Check internet connection") -> fetch + blob like the main web
+document.addEventListener("click", async function (e) {
+  var a = e.target.closest && e.target.closest("a[download]");
+  if (!a || !a.href || a.href.indexOf(location.origin + "/") !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  try {
+    var r = await fetch(a.href, {credentials: "same-origin"});
+    if (!r.ok) { var t = ""; try { t = (await r.json()).detail || ""; } catch (x) {} throw new Error(t || ("HTTP " + r.status)); }
+    var m = /filename="?([^";]+)"?/.exec(r.headers.get("Content-Disposition") || "");
+    var u = URL.createObjectURL(await r.blob()), l = document.createElement("a");
+    l.href = u; l.download = (m && m[1]) || a.getAttribute("download") || decodeURIComponent(a.pathname.split("/").pop());
+    document.body.appendChild(l); l.click(); l.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 30000);
+  } catch (err) { alert("Không tải được file: " + err.message); }
+});</script>"""
 
 
 _PUBLIC_ROSTER_CSS = """
