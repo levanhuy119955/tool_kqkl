@@ -1327,8 +1327,17 @@ def run_kiem_tra_tldu(day: datetime.date, sql_from: str, sql_to: str, evening_fo
                      f"({', '.join(str(c) for c in prev_cnts)}) - nhỡ {len(in_win)} cuộc" + (" -> TĂNG" if increased else ""))
 
     # ---- F. Đoạn tổng quan + Excel ----
+    staff_line = ""
+    try:        # PPC Web: số NV Nghe đi làm / ai nghỉ theo tab Tổng hợp NS Phòng 1 (desktop: không có -> bỏ dòng này)
+        from web import ns_store
+        ns = ns_store.load_worker()
+        staff_line = ns_store.staffing_line(ns.get(day.isoformat()), [ns.get(d.isoformat()) for d in cmp_rates])
+    except Exception as e:
+        log_callback(f"[TLĐƯ] [!] Không đọc được bảng Tổng hợp NS Phòng 1: {e}")
+    if staff_line:
+        log_callback(f"[TLĐƯ] {staff_line[2:]}")
     summary = build_summary(day, rate, results, peaks, loads, day_total, avg_day if cmp_rates else None, params, window_txt,
-                            day_rate_line)
+                            day_rate_line, staff_line)
     try:
         excel_path = export_excel(day, rate, results, clusters, loads, cmp_rates, troi_list, off_runs, staff, duty, absent,
                                   sql_from, sql_to, params, log_callback)
@@ -1352,7 +1361,8 @@ def _load_phrase(w, first: bool) -> str:
     return text + f", nhỡ {w['misses']:02d} cuộc"
 
 
-def build_summary(day, rate, results, peaks, loads, day_total, avg_day, params, window_txt="", day_rate_line="") -> str:
+def build_summary(day, rate, results, peaks, loads, day_total, avg_day, params, window_txt="", day_rate_line="",
+                  staff_line="") -> str:
     """Đoạn gửi sếp: kết luận - nguyên nhân chính (tải + phân loại) - [tỷ lệ cuối ngày] - chi tiết đính kèm - hướng xử lý.
     window_txt: khung giờ sửa tay ('07h30–08h52'); rỗng = cả ngày. day_rate_line: 'Tỷ lệ đáp ứng cuối ngày đạt ...'"""
     thr = float(params["threshold"])
@@ -1411,6 +1421,7 @@ def build_summary(day, rate, results, peaks, loads, day_total, avg_day, params, 
         head,
         "Nguyên nhân chính:",
         load_line,
+    ] + ([staff_line] if staff_line else []) + [
         "- Phân loại cuộc nhỡ: " + "; ".join(parts) + ".",
     ] + ([day_rate_line] if day_rate_line else []) + [
         "Chi tiết từng cuộc gọi nhỡ như file đính kèm.",

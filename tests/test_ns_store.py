@@ -86,3 +86,13 @@ def test_xlsx_opens():
     ws = load_workbook(io.BytesIO(st.to_xlsx([(FRI, rec)]))).active
     assert ws["B2"].value == "Trưởng phòng" and ws["H4"].value == "=SUM(C4,E4:G4)" and ws["B11"].value == "Tổng NS"
     assert ws["F11"].value == "=SUM(F2:F10)" and "PhuLV nghỉ" in ws["I11"].value
+
+
+def test_staffing_line_for_low_rate_report():
+    rec = st.apply_edit(1, FRI.isoformat(), payload(nghe=5), "HuyLV")
+    prev = st.apply_edit(1, SAT.isoformat(), payload(nghe=7), "HuyLV")
+    line = st.staffing_line(rec, [prev, None])
+    assert line == ("- Nhân sự Nghe HTKH: 5 người đi làm, ít hơn trung bình các ngày so sánh (7 người); 2 người Nghe đi "
+                    "tăng cường; nghỉ: PhuLV, TuanTT nghỉ chiều; tăng cường KD: PhuongDM.")
+    assert "(trung bình các ngày so sánh 5 người)" in st.staffing_line(rec, [rec])
+    assert st.staffing_line(None, [prev]) == ""

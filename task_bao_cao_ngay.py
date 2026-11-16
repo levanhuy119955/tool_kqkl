@@ -465,11 +465,9 @@ def read_leave(report_date, log_callback):
 
 def _read_leave_web(report_date, log_callback):
     """Bảng ngày report_date ở tab Tổng hợp NS Phòng 1 (file của nhóm, cạnh thư mục dữ liệu task) -> như read_leave; chưa có -> None"""
-    from app_config import get_persistent_data_dir
     from web import ns_store
 
-    path = Path(get_persistent_data_dir()).parent / ns_store.TASK_ID / ns_store.FILE
-    rec = ns_store.load_file(path).get(report_date.isoformat())
+    rec = ns_store.load_worker().get(report_date.isoformat())
     if not rec:
         return None
     ns_val, notes, kd = ns_store.leave_info(rec)

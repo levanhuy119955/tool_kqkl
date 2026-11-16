@@ -59,6 +59,17 @@ def load(group_id) -> dict:
     return load_file(data_dir(group_id) / FILE)
 
 
+def load_worker() -> dict:
+    """Trong lượt chạy task (tiến trình con): bảng NS của nhóm đang chạy (cạnh thư mục dữ liệu task). Tool desktop -> {}"""
+    from pathlib import Path
+
+    from app_config import get_persistent_data_dir, is_runtime_overridden
+
+    if not is_runtime_overridden():
+        return {}
+    return load_file(Path(get_persistent_data_dir()).parent / TASK_ID / FILE)
+
+
 def _write(group_id, data):
     folder = data_dir(group_id)
     tmp = folder / f"{FILE}.tmp"
@@ -131,6 +142,28 @@ def summary_note(rec) -> str:
 def leave_info(rec):
     """Cho Báo cáo đầu ngày: (NS nghỉ dòng Tổng NS, tên người nghỉ, tên người tăng cường KD)"""
     return col_totals(rec)["nghi"], off_notes(rec), list(rec.get("kd") or [])
+
+
+def staffing_line(rec, cmp_recs) -> str:
+    """Câu giải trình nhân sự cho Kiểm tra tỷ lệ đáp ứng: số NV Nghe đi làm so với các ngày so sánh + ai nghỉ / tăng cường.
+    rec: bảng ngày kiểm tra (None -> ''), cmp_recs: bảng các ngày so sánh (ngày nào không có bảng thì bỏ)"""
+    if not rec:
+        return ""
+    nghe = rec["rows"].get("nghe") or {}
+    now = _num(nghe.get("di_lam"))
+    prev = [_num((r["rows"].get("nghe") or {}).get("di_lam")) for r in cmp_recs if r]
+    text = f"- Nhân sự Nghe HTKH: {_fmt(now)} người đi làm"
+    if prev:
+        avg = sum(prev) / len(prev)
+        text += (f", ít hơn trung bình các ngày so sánh ({_fmt(round(avg, 1))} người)" if now < avg - 0.25
+                 else f" (trung bình các ngày so sánh {_fmt(round(avg, 1))} người)")
+    if _num(nghe.get("p1_tc")):
+        text += f"; {_fmt(nghe['p1_tc'])} người Nghe đi tăng cường"
+    if rec.get("off"):
+        text += "; nghỉ: " + ", ".join(off_notes(rec))
+    if rec.get("kd"):
+        text += "; tăng cường KD: " + ", ".join(rec["kd"])
+    return text + "."
 
 
 def parse_notes(text):
