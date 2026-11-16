@@ -74,6 +74,7 @@ TASK_CATALOG = (
     ("xep_lich", "Xếp lịch trực Phòng 1", "Lịch trực"),
     ("cau_hinh_truc", "Tự động cấu hình trực (tổng đài, ca chiều, Work 59)", "Lịch trực"),
     ("vala_relay", "Tiếp nhận chat Vala -> chuyển hồ sơ cho NV", "Vala"),
+    ("giu_phien", "Giữ phiên đăng nhập CCS / Vala", "Hệ thống"),
 )
 
 TASK_PHASES = {
@@ -89,6 +90,7 @@ TASK_PHASES = {
     "xu_ly_mail_ai": 1,
     "tong_ket_mail": 1,
     "ra_soat_tvan_ivan": 1,
+    "giu_phien": 1,
     "kiem_tra_cert": 2,
     "gia_han_cert": 2,
     "bao_cao_kpi": 2,

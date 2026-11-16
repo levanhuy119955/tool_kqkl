@@ -371,6 +371,18 @@ def chrome_profile_dir(name: str) -> str:
     return os.path.join(profile_root, "_tmp", run_id)
 
 
+def session_file(filename: str):
+    """PPC Web: file lưu phiên đăng nhập (cookie) của NGƯỜI CHẠY, giữ giữa các lượt:
+    <profiles>/<acc>/<filename> (cùng chỗ profile Vala). Tool desktop -> None"""
+    if _ov() is None:
+        return None
+    cfg = _ov()["config"]
+    root = str(cfg.get("_ppc_profiles_root") or os.path.join(_ov()["data_dir"], "profiles"))
+    account = str(cfg.get("_ppc_user_acc", "unknown"))
+    safe_account = "".join(character for character in account if character.isalnum() or character in "-_.") or "user"
+    return os.path.join(root, safe_account, filename)
+
+
 def chrome_args(extra=None) -> list:
     """Tham số mở Chrome theo chế độ ẩn / hiện"""
     base = list(extra or [])

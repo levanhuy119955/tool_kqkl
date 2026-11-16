@@ -46,7 +46,8 @@ def handle_command(command):
     return False
 
 
-def ask_user(kind, message, timeout=300, options=None):
+def open_prompt(kind, message, timeout=300, options=None):
+    """Mở 1 hộp hỏi trên web, KHÔNG chờ (để chờ song song kênh khác, vd trả lời qua Vala). -> request_id hoặc None"""
     if _message_queue is None:
         return None
     if kind not in {"otp", "confirm", "choice", "text"}:
@@ -62,20 +63,43 @@ def ask_user(kind, message, timeout=300, options=None):
             "options": [str(option)[:200] for option in (options or [])][:50],
         }
     )
+    return request_id
+
+
+_NO_ANSWER = object()
+
+
+def take_answer(request_id, wait=0.0):
+    """Câu trả lời trên web của hộp request_id (lấy ra 1 lần), chưa có -> _NO_ANSWER"""
+    poll()
+    with _answer_condition:
+        if request_id not in _answers and wait > 0:
+            _answer_condition.wait(wait)
+        return _answers.pop(request_id) if request_id in _answers else _NO_ANSWER
+
+
+def close_prompt(request_id, expired=False):
+    """Đóng hộp hỏi trên web (đã có câu trả lời ở kênh khác / hết hạn)"""
+    if _message_queue is not None and request_id:
+        _message_queue.put({"type": "prompt_expired" if expired else "prompt_cancelled", "request_id": request_id})
+
+
+def ask_user(kind, message, timeout=300, options=None):
+    request_id = open_prompt(kind, message, timeout, options)
+    if request_id is None:
+        return None
     deadline = time.monotonic() + max(1, min(int(timeout), 3600))
     while True:
-        poll()
         if _stop_event and _stop_event.is_set():
-            _message_queue.put({"type": "prompt_cancelled", "request_id": request_id})
+            close_prompt(request_id)
             raise InterruptedError("Đã hủy yêu cầu do lượt chạy bị dừng.")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            _message_queue.put({"type": "prompt_expired", "request_id": request_id})
+            close_prompt(request_id, expired=True)
             raise TimeoutError("Hết thời gian chờ người dùng trả lời.")
-        with _answer_condition:
-            if request_id in _answers:
-                return _answers.pop(request_id)
-            _answer_condition.wait(min(0.25, remaining))
+        answer = take_answer(request_id, min(0.25, remaining))
+        if answer is not _NO_ANSWER:
+            return answer
 
 
 def register_page(page):

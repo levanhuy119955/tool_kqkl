@@ -76,6 +76,61 @@ def ccs_login_busy(page, busy: bool):
         page._ppc_keep["busy"] = busy
 
 
+CCS_COOKIE_FILE = "ccs_cookies.json"       # PPC Web: <profiles>/<acc>/ccs_cookies.json
+
+
+def write_cookie_file(path, cookies):
+    """Ghi cookie (chỉ *.bkav.com) ra file – ghi file tạm rồi đổi tên (2 lượt cùng ghi không làm hỏng file)"""
+    import json
+    import os
+    cookies = [c for c in cookies if "bkav.com" in (c.get("domain") or "")]
+    if not cookies:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as stream:
+        json.dump(cookies, stream)
+    os.replace(tmp, path)
+
+
+def read_cookie_file(path) -> list:
+    import json
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            data = json.load(stream)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def restore_ccs_cookies(context):
+    """PPC Web: nạp cookie CCS đã lưu của người chạy (1 lần / Chrome) -> phiên còn sống thì vào thẳng, không đăng nhập
+    lại / không OTP. Desktop: không làm gì"""
+    if getattr(context, "_ppc_ccs_restored", False):
+        return
+    context._ppc_ccs_restored = True
+    from app_config import session_file
+    path = session_file(CCS_COOKIE_FILE)
+    cookies = read_cookie_file(path) if path else []
+    if cookies:
+        try:
+            context.add_cookies(cookies)
+        except Exception:
+            pass        # file hỏng -> đăng nhập như thường
+
+
+def save_ccs_cookies(page):
+    """PPC Web: lưu cookie CCS (gồm cookie phiên) sau khi vào được CCS, cho các lượt sau dùng lại"""
+    from app_config import session_file
+    path = session_file(CCS_COOKIE_FILE)
+    if not path:
+        return
+    try:
+        write_cookie_file(path, page.context.cookies())
+    except Exception:
+        pass
+
+
 def _hosts_in_order():
     active = _state["active"]
     return [active] + [h for h in CCS_HOSTS if h != active]
@@ -87,6 +142,7 @@ def open_ccs(page, log_callback=print, goto_timeout_ms=CCS_GOTO_TIMEOUT_MS):
     Không vào được địa chỉ nào -> RuntimeError.
     """
     errors = []
+    restore_ccs_cookies(page.context)
     hosts = _hosts_in_order()
     for i, host in enumerate(hosts):
         label = host_label(host)

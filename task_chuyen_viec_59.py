@@ -3,7 +3,7 @@ import time
 import math
 from playwright.sync_api import sync_playwright
 from app_config import read_config, chrome_hidden, chrome_args
-from ccs_common import open_ccs, host_label, keep_ccs_session, ccs_login_busy
+from ccs_common import open_ccs, host_label, keep_ccs_session, ccs_login_busy, save_ccs_cookies
 WORK59_OPTION_TEXT = "Gọi HTKT CKS (59)"
 DEPT_AC1_VALUE = "80"               # phòng AC1 trong popup Chuyển ICD (mọi acc đích đều thuộc AC1)
 LOGIN_WAIT_SEC = 180                # chờ đăng nhập (kể cả khi phải nhập OTP tay trên Chrome)
@@ -79,14 +79,42 @@ def login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, m
     Đăng nhập được -> cài tự đăng nhập lại khi bị CCS đá phiên giữa chừng (ccs_common.keep_ccs_session)"""
     ccs_login_busy(page, True)
     try:
-        _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name)
+        if _ccs_logged_in(page, menu_name):
+            log_callback("[CCS] ✔ Còn phiên đăng nhập đã lưu -> vào thẳng (không đăng nhập lại).")
+        else:
+            _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name)
     finally:
         ccs_login_busy(page, False)
+    save_ccs_cookies(page)          # PPC Web: giữ phiên cho lượt sau (không phải đăng nhập / OTP lại)
     keep_ccs_session(page, lambda: _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, None, menu_name),
                      log_callback)
 
 
-def _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name):
+def _ccs_logged_in(page, menu_name, wait_ms=4000) -> bool:
+    """Đã vào CCS sẵn (cookie phiên đã lưu còn sống): không có form đăng nhập và thấy menu"""
+    try:
+        if page.locator("input[type='password']").count():
+            return False
+        page.get_by_role("link", name=menu_name).wait_for(state="visible", timeout=wait_ms)
+        return True
+    except Exception:
+        return False
+
+
+def _ccs_otp_page(page) -> bool:
+    """Sau khi bấm Đăng nhập, CCS chuyển sang trang xác thực OTP (cùng hệ thống OTP với Vala)"""
+    from task_bao_cao_ngay import _OTP_BOX_CSS
+    try:
+        url = (page.url or "").lower()
+        if "authenticationendpoint" in url or "iam.bkav.com" in url or page.locator(_OTP_BOX_CSS).count():
+            return True
+        sms = page.get_by_role("button", name=re.compile(r"Xác thực bằng\s*SMS", re.IGNORECASE))
+        return bool(sms.count() and sms.first.is_visible())
+    except Exception:
+        return False
+
+
+def _submit_ccs_form(page, ccs_user, ccs_pass, log_callback):
     try:
         page.get_by_role("textbox", name="Tên đăng nhập").fill(ccs_user, timeout=10000)
         page.get_by_role("textbox", name="Mật khẩu").fill(ccs_pass)
@@ -98,10 +126,14 @@ def _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, 
     except Exception as e:
         log_callback(f"[Work 59] [!] Không tự điền được form đăng nhập ({str(e).splitlines()[0][:80]}) - hãy đăng nhập tay trên Chrome.")
 
+
+def _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name):
+    _submit_ccs_form(page, ccs_user, ccs_pass, log_callback)
+
     menu = page.get_by_role("link", name=menu_name)
     hidden = chrome_hidden()
     wait_sec = 30 if hidden else LOGIN_WAIT_SEC       # Chrome ẩn: không ai nhập tay / OTP được -> không chờ lâu
-    start, hinted = time.time(), hidden
+    start, hinted, otp_tried = time.time(), hidden, False
     while time.time() - start < wait_sec:
         check_pause_and_stop(stop_event, pause_event)
         try:
@@ -110,6 +142,29 @@ def _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, 
         except Exception:
             if _main_closed(page):
                 raise BrowserClosedError("Cửa sổ Chrome đã bị đóng.")
+        if not otp_tried and _ccs_otp_page(page):
+            # PPC Web: CCS đòi OTP -> hỏi mã trên web + nhắn Vala cho chính người chạy (trả lời bằng điện thoại).
+            # Desktop -> False, nhập tay trên Chrome
+            from vala_otp_relay import otp_via_web_or_vala
+            otp_tried = True
+
+            def _menu_shown():
+                try:
+                    return menu.is_visible()
+                except Exception:
+                    return False
+            def _restart():
+                open_ccs(page, log_callback)
+                _submit_ccs_form(page, ccs_user, ccs_pass, log_callback)
+                page.wait_for_timeout(3000)
+            if otp_via_web_or_vala(page, ccs_user, "CCS", _menu_shown, log_callback, stop_event, pause_event,
+                                   restart=_restart):
+                try:
+                    menu.wait_for(state="visible", timeout=20000)
+                    return
+                except Exception:
+                    pass            # -> kiểm tra trang đăng nhập / báo lỗi như cũ bên dưới
+                break
         if not hinted and time.time() - start > 10:
             log_callback(f"[Work 59] Chưa vào được CCS. Nếu cần OTP / đăng nhập tay, hãy làm trên cửa sổ Chrome (chờ tối đa {LOGIN_WAIT_SEC // 60} phút)...")
             hinted = True

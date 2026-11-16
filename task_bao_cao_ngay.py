@@ -564,7 +564,7 @@ _OTP_BOX_CSS = ("input[autocomplete='one-time-code'], input[name*='otp' i], inpu
                 "input[placeholder*='OTP' i], input[inputmode='numeric'], input[maxlength='1']")
 
 
-def _vala_type_otp(page, code):
+def _vala_type_otp(page, code, done=None):
     """Gõ mã OTP như người dùng: bấm vào ô đầu rồi gõ từng số (hợp cả kiểu 1 ô lẫn 6 ô 1 số tự nhảy ô),
     rồi Enter; nút xác nhận còn hiện và bấm được thì bấm (không chờ nút bị khóa)"""
     box = page.get_by_role("textbox", name=re.compile(r"mã OTP|OTP", re.IGNORECASE))
@@ -578,7 +578,7 @@ def _vala_type_otp(page, code):
     page.wait_for_timeout(800)
     page.keyboard.press("Enter")
     page.wait_for_timeout(1500)
-    if not _vala_on_login(page):
+    if (done() if done else not _vala_on_login(page)):
         return
     for name in ("Tiếp theo", "Xác nhận", "Xác thực", "Đăng nhập", "Tiếp tục"):
         btn = page.get_by_role("button", name=re.compile(name, re.IGNORECASE))
@@ -604,16 +604,19 @@ def _vala_otp_diag(page) -> str:
         return ""
 
 
-def _vala_web_otp(page, log_callback, stop_event, pause_event) -> bool:
+def _vala_web_otp(page, log_callback, stop_event, pause_event, label="Vala", done=None) -> bool:
     """PPC Web: hỏi OTP trên web, điền vào ô 'Nhập mã OTP', bấm Tiếp theo; sai mã -> hỏi lại (tối đa 3 lần).
-    Trả về True nếu đã xử lý (đăng nhập xong), False nếu không chạy trên web."""
+    Trả về True nếu đã xử lý (đăng nhập xong), False nếu không chạy trên web.
+    label / done(): dùng chung cho CCS (cùng hệ thống OTP) – done() = đã vào được hệ thống (mặc định: hết trang đăng nhập Vala)"""
     if not _web_prompt_available():
         return False
+    done = done or (lambda: not _vala_on_login(page))
+    tag = f"[{label.upper()}]"
     # Chỉ hỏi OTP khi trang ĐÚNG là đang chờ mã (có ô nhập OTP) – không thì Vala chưa gửi tin nhắn nào.
     # Bước chọn cách xác thực (SMS / TOTP) có thể hiện chậm sau 'Tiếp theo' -> gặp lúc nào thì bấm SMS lúc đó.
     sms_clicked = False
     for _ in range(40):
-        if not _vala_on_login(page):
+        if done():
             return True
         if page.locator(_OTP_BOX_CSS).count() or page.get_by_role(
                 "textbox", name=re.compile(r"OTP", re.IGNORECASE)).count():
@@ -623,33 +626,33 @@ def _vala_web_otp(page, log_callback, stop_event, pause_event) -> bool:
             if not sms_clicked and btn_sms.count() and btn_sms.first.is_visible():
                 btn_sms.first.click(timeout=5000)
                 sms_clicked = True
-                log_callback("[VALA] Đã chọn 'Xác thực bằng SMS' – Vala gửi mã OTP về điện thoại.")
+                log_callback(f"{tag} Đã chọn 'Xác thực bằng SMS' – mã OTP gửi về điện thoại.")
         except Exception:
             pass
         page.wait_for_timeout(500)
     else:
         # KHÔNG viết cụm 'sai ... mật khẩu' ở đây: web coi đó là mật khẩu Bkav sai và đánh lỗi cả lượt
-        raise RuntimeError(f"Vala chưa chuyển sang bước nhập OTP (giao diện đăng nhập Vala đổi / tải chậm, hoặc tài khoản "
-                           f"đăng nhập Vala chưa đúng). {_vala_otp_diag(page)}")
+        raise RuntimeError(f"{label} chưa chuyển sang bước nhập OTP (giao diện đăng nhập đổi / tải chậm, hoặc tài khoản "
+                           f"đăng nhập chưa đúng). {_vala_otp_diag(page)}")
     for attempt in range(1, 4):
         check_pause_and_stop(stop_event, pause_event)
-        log_callback(f"[VALA] [⚠️ CẦN XÁC THỰC] Nhập mã OTP Vala trên web (chuông 🔔 / hộp yêu cầu của lượt này) – lần {attempt}/3.")
-        code = _ask_web_otp("Nhập mã OTP Vala vừa gửi về điện thoại của bạn" + (" (mã trước không đúng, nhập lại)" if attempt > 1 else ""))
+        log_callback(f"{tag} [⚠️ CẦN XÁC THỰC] Nhập mã OTP {label} trên web (chuông 🔔 / hộp yêu cầu của lượt này) – lần {attempt}/3.")
+        code = _ask_web_otp(f"Nhập mã OTP {label} vừa gửi về điện thoại của bạn" + (" (mã trước không đúng, nhập lại)" if attempt > 1 else ""))
         if code is None:
             return False
         code = re.sub(r"\D", "", str(code))
         try:
-            _vala_type_otp(page, code)
+            _vala_type_otp(page, code, done)
         except Exception as e:
-            log_callback(f"[VALA] [!] Không điền được mã OTP ({_first_line(e)}). {_vala_otp_diag(page)}")
+            log_callback(f"{tag} [!] Không điền được mã OTP ({_first_line(e)}). {_vala_otp_diag(page)}")
         for _ in range(20):
             check_pause_and_stop(stop_event, pause_event)
             page.wait_for_timeout(1000)
-            if not _vala_on_login(page):
-                log_callback("[VALA] [+] Đã đăng nhập Vala.")
+            if done():
+                log_callback(f"{tag} [+] Đã đăng nhập {label}.")
                 return True
-        log_callback(f"[VALA] [!] Vẫn ở trang đăng nhập sau khi nhập OTP – có thể mã sai. {_vala_otp_diag(page)}")
-    raise RuntimeError("Nhập OTP Vala sai / quá hạn 3 lần – chạy lại lượt để nhận mã mới.")
+        log_callback(f"{tag} [!] Vẫn ở trang đăng nhập sau khi nhập OTP – có thể mã sai. {_vala_otp_diag(page)}")
+    raise RuntimeError(f"Nhập OTP {label} sai / quá hạn 3 lần – chạy lại lượt để nhận mã mới.")
 
 
 def _vala_wait_ready(page, stop_event, pause_event, seconds=30):
