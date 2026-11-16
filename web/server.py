@@ -5482,6 +5482,7 @@ _CC_JS = """<script>
     const [t, acc] = td.dataset.tot.split("|");
     if (t === "att") td.textContent = fmt(Object.values(W.cells.att[acc] || {}).filter((v) => v === 1).length);
     else if (t === "fine") td.textContent = ((((W.cells.err[acc] || {}).n) || 0) * D.fine).toLocaleString("vi-VN");
+    else if (t === "ot") td.textContent = fmt(D.days.reduce((a, [k]) => a + (Number((W.cells.ot[acc] || {})[k]) || 0), 0));   // không gồm CN, lễ
     else td.textContent = fmt(sum(W.cells[t][acc]));
   });
   const totCell = (t, acc) => { const td = el("td", "tot"); td.dataset.tot = `${t}|${acc}`; return td; };
@@ -5516,7 +5517,7 @@ _CC_JS = """<script>
     const h = el("tr", "hd"); h.append(el("th", "stt", "STT"), el("th", "nm", "NV"), el("th", "", "Nhóm"));
     D.ot_cols.forEach(([c, l]) => h.append(D.days.some(([k]) => k === c) ? dayHead(c) : el("th", "", c === "le" ? "Lễ" : l)));
     const showErr = D.logged_in || Object.values(W.cells.err).some((r) => r && r.n);
-    h.append(el("th", "", "Tổng"));
+    h.append(Object.assign(el("th", "", "Tổng"), { title: "Không gồm CN và lễ" }));
     if (showErr) ["Số lỗi", "Tiền phạt", "Lý do lỗi"].forEach((x) => h.append(el("th", "", x)));
     h.append(Object.assign(el("th", "", "Ghi chú"), { title: "vd: trực KD 12/11 13h–17h" }));
     const [tw, tb] = table([h]);
@@ -5537,7 +5538,7 @@ _CC_JS = """<script>
       e.append(i); tr.append(e, totCell("fine", s.acc));
       const r1 = el("td", "nt"); r1.append(noteInput("err", s.acc)); tr.append(r1); otNote();
     });
-    pane.append(el("h3", "ccsec", "Giờ làm thêm"), el("p", "hint", "Bấm vào ô để nhập số giờ (lẻ 0,25). Tổng gồm cả CN và lễ."
+    pane.append(el("h3", "ccsec", "Giờ làm thêm"), el("p", "hint", "Bấm vào ô để nhập số giờ (lẻ 0,25). Tổng không gồm CN và lễ (tính riêng)."
       + (showErr ? ` Số lỗi, lý do: người đăng nhập PPC nhập; phạt = lỗi × ${D.fine.toLocaleString("vi-VN")}đ.` : "")), tw);
     drawRota(pane);
   };

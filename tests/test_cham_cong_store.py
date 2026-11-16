@@ -40,7 +40,7 @@ def test_save_cells_totals_and_permissions():
                            {"table": "ot", "acc": "TuanTT", "col": "le", "value": 8},
                            {"table": "ot_note", "acc": "TuanTT", "value": "trực KD 15/11"}], by="TuanTT", ip="10.0.0.5")
     assert cc.att_total(w, "TuanTT") == 4
-    assert cc.ot_total(w, "TuanTT") == 12.5               # gồm cả CN + lễ
+    assert cc.ot_total(w, "TuanTT") == 0.5                # không gồm CN + lễ
     assert w["log"][-1]["by"] == "TuanTT" and w["log"][-1]["ip"] == "10.0.0.5"
     with pytest.raises(ValueError):                       # số lỗi: phải đăng nhập PPC
         cc.save_changes(1, W47, [{"table": "err", "acc": "TuanTT", "col": "n", "value": 2}], by="TuanTT")
@@ -82,7 +82,7 @@ def test_summary_and_excel():
     assert wb.sheetnames == ["Chấm công", "Giờ làm thêm", "Làm thêm 17h", "Care chat"]
     assert "Tuần 47/2026 (13/11 - 19/11)" in wb["Chấm công"]["A1"].value and wb["Chấm công"]["B4"].value == "TuanTT"
     ot = wb["Giờ làm thêm"]
-    assert ot["B3"].value == "TuanTT" and ot["F3"].value == 2.5 and ot["L3"].value == "=SUM(D3:K3)"
+    assert ot["B3"].value == "TuanTT" and ot["F3"].value == 2.5 and ot["L3"].value == "=SUM(D3:I3)"
 
 
 def test_staff_add_rename_delete(tmp_path, monkeypatch):

@@ -248,8 +248,9 @@ def att_total(week, acc) -> float:
 
 
 def ot_total(week, acc) -> float:
-    """Tổng giờ làm thêm = MỌI cột của tuần, gồm CN + làm thêm ngày lễ (sheet cũ sót 2 cột này – anh HuyLV 16/11)"""
-    return sum((week["cells"]["ot"].get(acc) or {}).values())
+    """Tổng giờ làm thêm = Thứ 6 → Thứ 5, KHÔNG gồm CN + làm thêm ngày lễ (2 ngày này tính công thức khác – anh HuyLV 16/11)"""
+    row = week["cells"]["ot"].get(acc) or {}
+    return sum(row.get(k) or 0 for k in DAY_KEYS)
 
 
 def fine(week, acc) -> int:
@@ -342,8 +343,8 @@ def week_xlsx(key, week) -> bytes:
         ot.append([i, a, s.get("group") or ""] + [(cells["ot"].get(a) or {}).get(c) for c in OT_COLS]
                   + [None, n_err, (n_err or 0) * FINE or None, notes["err"].get(a, ""), notes["ot"].get(a, "")])
     _grid(ws, f"Giờ làm thêm – {title}",
-          [["STT", "Account", "Nhóm"] + day_head + ["CN", "Làm thêm\nngày lễ", "Tổng giờ", "Số lỗi", "Tiền phạt", "Lý do lỗi", "Ghi chú"]],
-          ot, [6, 16, 12] + [9] * k + [10, 8, 12, 28, 36], sums={4 + k: (4, 3 + k)}, money=(6 + k,))
+          [["STT", "Account", "Nhóm"] + day_head + ["CN", "Làm thêm\nngày lễ", "Tổng giờ\n(trừ CN, lễ)", "Số lỗi", "Tiền phạt", "Lý do lỗi", "Ghi chú"]],
+          ot, [6, 16, 12] + [9] * k + [10, 8, 12, 28, 36], sums={4 + k: (4, 3 + len(DAYS))}, money=(6 + k,))    # tổng: không gồm CN, lễ
 
     ws = wb.create_sheet("Làm thêm 17h")
     rota = [[x.strip() for x in str(week["rota"].get(d) or "").split(",") if x.strip()] for d, _ in ROTA_DAYS]
