@@ -5081,40 +5081,55 @@ dialog.ns-ed { width:min(1100px, 100vw); }
   font-size:14px; font-weight:600; cursor:pointer; }
 .seg button[aria-pressed="true"] { background:var(--card); box-shadow:var(--shadow); }
 #pane .hint { color:var(--muted); font-size:13px; margin:4px 0 8px; }
-.ccwrap { overflow:auto; max-height:72vh; border:1px solid var(--line); border-radius:12px; background:var(--card); box-shadow:var(--shadow); }
-.ccg { border-collapse:separate; border-spacing:0; font-size:13.5px; min-width:100%; }
-.ccg th, .ccg td { border-bottom:1px solid var(--line); padding:2px 3px; text-align:center; white-space:nowrap; background:var(--card); }
-.ccg tr:nth-child(even) td, .ccg tr:nth-child(even) th.nm { background:var(--bg); }
-.ccg tr.hd th { position:sticky; top:0; z-index:2; background:var(--card); color:var(--muted); font-size:12px; font-weight:600;
-  padding:6px 4px; border-bottom:2px solid var(--line); }
-.ccg tr.hd th small { display:block; font-weight:400; font-size:11px; }
-.ccg tr.hd2 th { top:43px; padding:2px; }
-.ccg .nm { position:sticky; left:0; z-index:1; text-align:left; font-weight:600; padding:4px 10px; border-right:1px solid var(--line); }
+.ccsec { margin:16px 0 6px; font-size:15px; }
+.ccwrap { --grid:#c9d0da; overflow:auto; max-height:72vh; border:1px solid var(--grid); border-radius:8px; background:var(--card);
+  margin-bottom:8px; width:max-content; max-width:100%; }
+@media (prefers-color-scheme: dark) { .ccwrap { --grid:#3b4350; } }
+.ccg { border-collapse:separate; border-spacing:0; font-size:13.5px; }
+.ccg th, .ccg td { border-right:1px solid var(--grid); border-bottom:1px solid var(--grid); padding:0; height:32px;
+  text-align:center; white-space:nowrap; background:var(--card); }
+.ccg tr > :last-child { border-right:0; }
+.ccg tr:last-child > * { border-bottom:0; }
+.ccg tr.hd th { position:sticky; top:0; z-index:2; background:var(--accent-soft); color:var(--fg); font-size:12.5px;
+  font-weight:700; padding:5px 8px; height:auto; }
+.ccg tr.hd th small { display:block; font-weight:400; font-size:11px; color:var(--muted); }
+.ccg tr.hd2 th { top:41px; padding:3px 6px; }
+.ccg .de { border-right:2px solid var(--grid); }
+.ccg .nm { position:sticky; left:0; z-index:1; text-align:left; font-weight:600; padding:0 10px; min-width:110px; }
 .ccg tr.hd th.nm { z-index:3; }
-.ccg tr.mine th, .ccg tr.mine td { background:var(--hit) !important; }
+.ccg .stt { color:var(--muted); min-width:34px; padding:0 6px; }
+.ccg tbody tr:hover > * { background:var(--bg); }
+.ccg tr.mine > * { background:var(--hit) !important; }
 .ccg .you { margin-left:6px; font-size:11px; background:var(--accent); color:var(--card); border-radius:999px; padding:1px 7px; }
-.ccg .grp { color:var(--muted); font-size:12px; }
-.ccg .tot { font-weight:700; color:var(--accent); }
-.ccg .txt { text-align:left; color:var(--muted); font-size:12.5px; }
-.ccg input { width:52px; border:1px solid transparent; border-radius:6px; padding:4px; background:transparent; color:var(--fg);
+.ccg .grp { color:var(--muted); font-size:12.5px; padding:0 8px; text-align:left; }
+.ccg .tot { font-weight:700; color:var(--accent); padding:0 10px; }
+.ccg .txt { text-align:left; color:var(--muted); font-size:12.5px; padding:0 8px; }
+.ccg input { width:56px; height:32px; border:0; border-radius:0; padding:0 4px; background:transparent; color:var(--fg);
   font:inherit; text-align:center; -moz-appearance:textfield; }
 .ccg input::-webkit-inner-spin-button, .ccg input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
-.ccg td:hover input:not(:disabled), .ccg input:focus { border-color:var(--line); background:var(--card); outline:none; }
-.ccg input:focus { border-color:var(--accent); }
-.ccg td.nt input { width:240px; text-align:left; }
+.ccg input:focus { outline:2px solid var(--accent); outline-offset:-2px; background:var(--card); }
+.ccg td.nt input { width:240px; text-align:left; padding:0 8px; }
+.ccg td.wide input { width:170px; text-align:left; padding:0 8px; }
 .ccg input:disabled { cursor:not-allowed; }
-.ck { width:30px; height:26px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--fg);
+.ck { display:block; width:100%; min-width:34px; height:32px; border:0; border-radius:0; background:transparent; color:var(--fg);
   font:inherit; font-weight:700; cursor:pointer; }
-.ck:hover { border-color:var(--line); }
+.ck:hover { background:var(--accent-soft); }
 .ck.v1 { background:var(--now-bg); color:var(--now-fg); }
 .ck.v0 { background:#fde2e1; color:#b42318; }
 .mini { margin-left:8px; border:1px solid var(--line); background:var(--card); color:var(--link); border-radius:6px; font-size:12px;
   padding:2px 8px; cursor:pointer; }
+.del { border:0; background:transparent; color:#d92d20; cursor:pointer; padding:0 12px; height:32px; font:inherit; font-size:13px; }
+.add-btn { border:0; background:var(--accent); color:var(--card); cursor:pointer; padding:0 14px; height:32px; font:inherit; font-weight:600; }
+.ccg tr.addrow > * { background:var(--bg); }
+.ccg.rt td { vertical-align:top; text-align:left; padding:4px 6px; min-width:150px; height:auto; }
+.rn { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:3px 6px; border-radius:6px; }
+.rn:hover { background:var(--accent-soft); }
+.rn button { border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:15px; line-height:1; padding:0 2px; }
+.rn button:hover { color:#d92d20; }
+.ccg.rt select { width:100%; margin-top:4px; border:1px dashed var(--grid); border-radius:6px; background:transparent;
+  color:var(--link); font:inherit; font-size:12.5px; padding:3px 4px; cursor:pointer; }
 .rota { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0 6px; font-size:13.5px; }
-.rota .rv { color:var(--muted); display:flex; flex-wrap:wrap; gap:6px 12px; }
-.rota input, .rota select { border:1px solid var(--line); border-radius:8px; padding:4px 8px; background:var(--card); color:var(--fg);
-  font:inherit; width:150px; }
-.rota select { width:auto; }
+.rota select { border:1px solid var(--line); border-radius:8px; padding:4px 8px; background:var(--card); color:var(--fg); font:inherit; }
 """
 
 _THU7_BODY = """
@@ -5405,7 +5420,7 @@ _CC_JS = """<script>
   const store = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } },
                   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
   let W = D.week, tab = D.view === "tong" ? "tong" : (store.get(TAB_KEY) || "att");
-  if (!["att", "ot", "chat", "tong"].includes(tab)) tab = "att";
+  if (!["att", "ot", "chat", "tong", "nv"].includes(tab)) tab = "att";
 
   // ----- tuần, tôi là -----
   $("wk").append(...D.keys.map(([k, t]) => { const o = el("option", "", t + (k === D.today_key ? " · tuần này" : "")); o.value = k; return o; }));
@@ -5474,18 +5489,19 @@ _CC_JS = """<script>
 
   const drawAtt = (pane) => {
     const h1 = el("tr", "hd"), h2 = el("tr", "hd hd2");
-    h1.append(Object.assign(el("th", "nm", "NV"), { rowSpan: 2 }));
-    D.days.forEach(([k]) => { const th = dayHead(k); th.colSpan = 2; h1.append(th); h2.append(el("th", "", "S"), el("th", "", "C")); });
+    h1.append(Object.assign(el("th", "stt", "STT"), { rowSpan: 2 }), Object.assign(el("th", "nm", "NV"), { rowSpan: 2 }));
+    D.days.forEach(([k]) => { const th = dayHead(k); th.colSpan = 2; th.classList.add("de"); h1.append(th); h2.append(el("th", "", "Sáng"), el("th", "de", "Chiều")); });
     h1.append(Object.assign(el("th", "", "Tổng"), { rowSpan: 2 }));
     const [tw, tb] = table([h1, h2]);
-    rows().forEach((s) => {
+    rows().forEach((s, n) => {
       const tr = el("tr", s.acc === me() ? "mine" : ""); const th = nameCell(s);
+      tr.append(el("td", "stt", n + 1));
       const all = el("button", "mini", "✓ cả tuần"); all.type = "button"; all.title = "Chấm 1 cho cả 12 buổi";
       all.onclick = async () => { if (await save(D.att_cols.map((c) => ({ table: "att", acc: s.acc, col: c, value: 1 })))) render(); };
       if (s.acc === me()) th.append(all);
       tr.append(th);
       D.att_cols.forEach((c) => {
-        const td = el("td"), b = el("button", "ck"); b.type = "button";
+        const td = el("td", c.endsWith("C") ? "de" : ""), b = el("button", "ck"); b.type = "button";
         const show = () => { const v = cell("att", s.acc, c); b.textContent = v == null ? "" : v; b.className = "ck v" + (v == null ? "x" : v);
           b.setAttribute("aria-label", `${s.acc} ${c.slice(0, 2).toUpperCase()} ${c.endsWith("S") ? "sáng" : "chiều"}: ${v == null ? "trống" : v}`); };
         b.onclick = async () => { const v = cell("att", s.acc, c); if (await save([{ table: "att", acc: s.acc, col: c, value: v === 1 ? 0 : 1 }])) show(); };
@@ -5497,23 +5513,15 @@ _CC_JS = """<script>
   };
 
   const drawOt = (pane) => {
-    const rota = el("div", "rota"); rota.append(el("b", "", "Làm thêm 17h00–17h30:"));
-    const view = el("span", "rv", D.rota_days.map(([k, l]) => `${l.replace("Thứ ", "T")}: ${W.rota[k] || "–"}`).join("   ·   "));
-    const ed = el("button", "mini", "✎ Sửa lịch"); ed.type = "button";
-    ed.onclick = () => { view.replaceChildren(...D.rota_days.map(([k, l]) => {
-      const lab = el("label", "", l.replace("Thứ ", "T") + " "); const i = el("input"); i.value = W.rota[k] || "";
-      i.onchange = async () => { if (!(await save([{ table: "rota", acc: "", col: k, value: i.value }]))) i.value = W.rota[k] || ""; };
-      lab.append(i); return lab; })); ed.remove(); };
-    rota.append(view, ed);
-    const h = el("tr", "hd"); h.append(el("th", "nm", "NV"), el("th", "", "Nhóm"));
+    const h = el("tr", "hd"); h.append(el("th", "stt", "STT"), el("th", "nm", "NV"), el("th", "", "Nhóm"));
     D.ot_cols.forEach(([c, l]) => h.append(D.days.some(([k]) => k === c) ? dayHead(c) : el("th", "", c === "le" ? "Lễ" : l)));
     const showErr = D.logged_in || Object.values(W.cells.err).some((r) => r && r.n);
     h.append(el("th", "", "Tổng"));
     if (showErr) ["Số lỗi", "Tiền phạt", "Lý do lỗi"].forEach((x) => h.append(el("th", "", x)));
     h.append(Object.assign(el("th", "", "Ghi chú"), { title: "vd: trực KD 12/11 13h–17h" }));
     const [tw, tb] = table([h]);
-    rows().forEach((s) => {
-      const tr = el("tr", s.acc === me() ? "mine" : ""); tr.append(nameCell(s), el("td", "grp", s.group || ""));
+    rows().forEach((s, n) => {
+      const tr = el("tr", s.acc === me() ? "mine" : ""); tr.append(el("td", "stt", n + 1), nameCell(s), el("td", "grp", s.group || ""));
       D.ot_cols.forEach(([c, l]) => { const td = el("td"); td.append(numInput("ot", s.acc, c, l)); tr.append(td); });
       tr.append(totCell("ot", s.acc));
       const otNote = () => { const r2 = el("td", "nt"); r2.append(noteInput("ot", s.acc)); tr.append(r2); tb.append(tr); };
@@ -5529,22 +5537,77 @@ _CC_JS = """<script>
       e.append(i); tr.append(e, totCell("fine", s.acc));
       const r1 = el("td", "nt"); r1.append(noteInput("err", s.acc)); tr.append(r1); otNote();
     });
-    pane.append(rota, el("p", "hint", "Bấm vào ô để nhập số giờ (lẻ 0,25). Tổng gồm cả CN và lễ."
+    pane.append(el("h3", "ccsec", "Giờ làm thêm"), el("p", "hint", "Bấm vào ô để nhập số giờ (lẻ 0,25). Tổng gồm cả CN và lễ."
       + (showErr ? ` Số lỗi, lý do: người đăng nhập PPC nhập; phạt = lỗi × ${D.fine.toLocaleString("vi-VN")}đ.` : "")), tw);
+    drawRota(pane);
+  };
+
+  // lịch làm thêm 17h00 – 17h30: bảng Thứ 2 → Thứ 6, mỗi ô là danh sách NV (× bỏ, chọn để thêm)
+  const drawRota = (pane) => {
+    const names = (k) => (W.rota[k] || "").split(",").map((x) => x.trim()).filter(Boolean);
+    const h = el("tr", "hd"); h.append(...D.rota_days.map(([, l]) => el("th", "", l)));
+    const tr = el("tr");
+    D.rota_days.forEach(([k, l]) => {
+      const td = el("td"), list = names(k);
+      const put = async (next) => { if (await save([{ table: "rota", acc: "", col: k, value: next.join(", ") }])) drawRota(pane); };
+      list.forEach((nm) => { const r = el("div", "rn"); r.append(el("span", "", nm));
+        const x = el("button", "", "×"); x.type = "button"; x.title = `Bỏ ${nm} khỏi ${l}`; x.setAttribute("aria-label", x.title);
+        x.onclick = () => put(list.filter((y) => y !== nm)); r.append(x); td.append(r); });
+      const sel = el("select"); sel.setAttribute("aria-label", `Thêm NV làm thêm ${l}`);
+      const first = el("option", "", "+ thêm NV"); first.value = "";
+      sel.append(first, ...W.staff.filter((s) => !list.includes(s.acc)).map((s) => { const o = el("option", "", s.acc); o.value = s.acc; return o; }));
+      sel.onchange = () => { if (sel.value) put([...list, sel.value]); };
+      td.append(sel); tr.append(td);
+    });
+    const tb = el("table", "ccg rt"); tb.append(h, tr); const tw = el("div", "ccwrap"); tw.append(tb);
+    const box = el("div"); box.id = "rota-box"; box.append(el("h3", "ccsec", "Làm thêm 17h00 – 17h30"), tw);
+    const old = $("rota-box"); if (old) old.replaceWith(box); else pane.append(box);
   };
 
   const drawChat = (pane) => {
-    const h = el("tr", "hd"); h.append(el("th", "nm", "NV"), el("th", "", "Nhóm"));
+    const h = el("tr", "hd"); h.append(el("th", "stt", "STT"), el("th", "nm", "NV"), el("th", "", "Nhóm"));
     D.days.forEach(([k]) => h.append(dayHead(k)));
     h.append(el("th", "", "Tổng"), el("th", "", "Ghi chú"));
     const [tw, tb] = table([h]);
-    rows().forEach((s) => {
-      const tr = el("tr", s.acc === me() ? "mine" : ""); tr.append(nameCell(s), el("td", "grp", s.group || ""));
+    rows().forEach((s, n) => {
+      const tr = el("tr", s.acc === me() ? "mine" : ""); tr.append(el("td", "stt", n + 1), nameCell(s), el("td", "grp", s.group || ""));
       D.days.forEach(([k, l]) => { const td = el("td"); td.append(numInput("chat", s.acc, k, "care chat " + l)); tr.append(td); });
-      const n = el("td", "nt"); n.append(noteInput("chat", s.acc));
-      tr.append(totCell("chat", s.acc), n); tb.append(tr);
+      const nt = el("td", "nt"); nt.append(noteInput("chat", s.acc));
+      tr.append(totCell("chat", s.acc), nt); tb.append(tr);
     });
     pane.append(el("p", "hint", "Bấm vào ô để nhập số giờ care chat."), tw);
+  };
+
+  const GROUPS = () => [...new Set(["Nghe", "Gọi", "Chat", "XL Mail CA", ...W.staff.map((s) => s.group).filter(Boolean)])];
+  const drawStaff = (pane) => {
+    const dl = el("datalist"); dl.id = "cc-groups"; dl.append(...GROUPS().map((g) => { const o = el("option"); o.value = g; return o; }));
+    const h = el("tr", "hd"); h.append(el("th", "stt", "STT"), el("th", "", "Acc"), el("th", "", "Nhóm"), el("th", "", ""));
+    const [tw, tb] = table([h]);
+    const staffSave = async (changes, after) => { if (await save(changes)) { if (after) after(); fillMe(); render(); return true; } render(); return false; };
+    W.staff.forEach((s, n) => {
+      const tr = el("tr", s.acc === me() ? "mine" : ""); tr.append(el("td", "stt", n + 1));
+      const a = el("td", "wide"), ai = el("input"); ai.value = s.acc; ai.setAttribute("aria-label", `Tên acc dòng ${n + 1}`);
+      ai.onchange = () => { const v = ai.value.trim(), wasMe = s.acc === me();
+        if (!v || v === s.acc) { ai.value = s.acc; return; }
+        staffSave([{ table: "staff", acc: s.acc, col: "rename", value: v }], () => { if (wasMe) store.set(ME_KEY, v); }); };
+      a.append(ai);
+      const g = el("td", "wide"), gi = el("input"); gi.value = s.group || ""; gi.setAttribute("list", "cc-groups");
+      gi.setAttribute("aria-label", `Nhóm của ${s.acc}`);
+      gi.onchange = () => staffSave([{ table: "staff", acc: s.acc, col: "group", value: gi.value }]);
+      g.append(gi);
+      const d = el("td"), x = el("button", "del", "Xóa"); x.type = "button"; x.setAttribute("aria-label", `Xóa ${s.acc}`);
+      x.onclick = () => { if (confirm(`Xóa ${s.acc} khỏi Chấm công từ tuần này? (số đã chấm vẫn được giữ, thêm lại là hiện)`))
+        staffSave([{ table: "staff", acc: s.acc, col: "del", value: "" }]); };
+      d.append(x); tr.append(a, g, d); tb.append(tr);
+    });
+    const tr = el("tr", "addrow"); tr.append(el("td", "stt", "+"));
+    const a = el("td", "wide"), ai = el("input"); ai.placeholder = "Acc mới, vd AnNV"; ai.setAttribute("aria-label", "Acc mới"); a.append(ai);
+    const g = el("td", "wide"), gi = el("input"); gi.placeholder = "Nhóm"; gi.setAttribute("list", "cc-groups"); gi.setAttribute("aria-label", "Nhóm của acc mới"); g.append(gi);
+    const d = el("td"), add = el("button", "add-btn", "Thêm"); add.type = "button"; d.append(add);
+    add.onclick = () => { if (ai.value.trim()) staffSave([{ table: "staff", acc: ai.value.trim(), col: "add", value: gi.value }]); else ai.focus(); };
+    ai.onkeydown = gi.onkeydown = (e) => { if (e.key === "Enter") add.click(); };
+    tr.append(a, g, d); tb.append(tr);
+    pane.append(dl, el("p", "hint", "Sửa tên / nhóm: gõ rồi bấm ra ngoài là lưu. Thay đổi áp dụng cho tuần đang xem và các tuần tạo sau."), tw);
   };
 
   const drawTong = (pane) => {
@@ -5568,7 +5631,7 @@ _CC_JS = """<script>
     pane.append(tw);
   };
 
-  const TABS = [["att", "Chấm công"], ["ot", "Giờ làm thêm"], ["chat", "Care chat"], ["tong", "Tổng giờ làm thêm"]];
+  const TABS = [["att", "Chấm công"], ["ot", "Giờ làm thêm"], ["chat", "Care chat"], ["tong", "Tổng giờ làm thêm"], ["nv", "Danh sách NV"]];
   $("seg").append(...TABS.map(([k, l]) => { const b = el("button", "", l); b.type = "button"; b.dataset.k = k;
     b.onclick = () => { if (k === "tong" && D.view !== "tong") { store.set(TAB_KEY, "tong"); location.search = "?view=tong"; return; }
       if (k !== "tong" && D.view === "tong") { store.set(TAB_KEY, k); location.search = ""; return; }
@@ -5580,7 +5643,7 @@ _CC_JS = """<script>
     $("logbox").hidden = tab === "tong" || !W;
     if (tab === "tong") { drawTong(pane); return; }
     if (!W) { pane.append(el("p", "empty", "Chưa có tuần nào.")); return; }
-    ({ att: drawAtt, ot: drawOt, chat: drawChat })[tab](pane); totals(); drawLog();
+    ({ att: drawAtt, ot: drawOt, chat: drawChat, nv: drawStaff })[tab](pane); totals(); drawLog();
   };
   // người khác vừa sửa: quay lại trang thì tải lại số mới (không làm khi đang gõ dở)
   document.addEventListener("visibilitychange", async () => {

@@ -92,11 +92,13 @@ def ensure_week(group_id, key, active=(), left=()):
         if key in data:
             return data[key]
         prev = data.get(max((k for k in data if k < key), default="")) or {}
-        gone = {a.lower() for a in left}
+        removed = list(prev.get("removed") or [])          # NV bị xóa tay khỏi Chấm công: tuần sau không tự thêm lại
+        gone = {a.lower() for a in (*left, *removed)}
         staff = [s for s in prev.get("staff") or [] if s["acc"].lower() not in gone]
         have = {s["acc"].lower() for s in staff}
         staff += [dict(s) for s in active if s["acc"].lower() not in have]
         data[key] = empty_week(key, staff, prev.get("rota"))
+        data[key]["removed"] = removed
         _write(group_id, data)
         return data[key]
 
@@ -114,6 +116,47 @@ def _num(v, label, step=0.25, hi=24.0):
     return int(x) if x.is_integer() else x
 
 
+ACC_RE = re.compile(r"[\w.\-]{2,40}")
+
+
+def _staff(week, acc, op, value) -> str:
+    """Thêm / đổi tên / đổi nhóm / xóa NV trong tuần. Xóa: số đã chấm vẫn giữ trong file (thêm lại là hiện)"""
+    staff = week["staff"]
+    find = lambda a: next((s for s in staff if s["acc"].lower() == a.lower()), None)    # noqa: E731
+    text = str(value or "").strip()
+    if op == "add":
+        if not ACC_RE.fullmatch(acc):
+            raise ValueError("Tên acc chỉ gồm chữ, số, dấu . _ - (2–40 ký tự).")
+        if find(acc):
+            raise ValueError(f"'{acc}' đã có trong tuần này.")
+        staff.append({"acc": acc, "group": text[:30]})
+        week["removed"] = [x for x in week.get("removed") or [] if x.lower() != acc.lower()]
+        return f"Thêm NV {acc}" + (f" ({text[:30]})" if text else "")
+    s = find(acc)
+    if not s:
+        raise ValueError(f"Không có NV '{acc[:40]}' trong tuần này.")
+    old = s["acc"]
+    if op == "group":
+        before, s["group"] = s.get("group", ""), text[:30]
+        return f"{old} – nhóm: '{before}' → '{s['group']}'"
+    if op == "del":
+        staff.remove(s)
+        week["removed"] = [*(week.get("removed") or []), old]
+        return f"Xóa NV {old} khỏi tuần"
+    if op == "rename":
+        if not ACC_RE.fullmatch(text):
+            raise ValueError("Tên acc chỉ gồm chữ, số, dấu . _ - (2–40 ký tự).")
+        other = find(text)
+        if other and other is not s:
+            raise ValueError(f"'{text}' đã có trong tuần này.")
+        for part in (*week["cells"].values(), *week["notes"].values()):
+            if old in part:
+                part[text] = part.pop(old)
+        s["acc"] = text
+        return f"Đổi tên NV {old} → {text}"
+    raise ValueError("Thao tác NV không hợp lệ.")
+
+
 def _apply(week, ch, logged_in) -> str:
     """1 thay đổi {table, acc, col, value} -> mô tả cho lịch sử. Sai -> ValueError"""
     table, acc, col, value = ch.get("table"), str(ch.get("acc") or ""), str(ch.get("col") or ""), ch.get("value")
@@ -122,6 +165,8 @@ def _apply(week, ch, logged_in) -> str:
             raise ValueError("Ngày lịch làm thêm không hợp lệ.")
         old, week["rota"][col] = week["rota"].get(col, ""), str(value or "").strip()[:100]
         return f"Lịch 17h {dict(ROTA_DAYS)[col]}: '{old}' → '{week['rota'][col]}'"
+    if table == "staff":
+        return _staff(week, acc.strip(), col, value)
     staff = {s["acc"].lower(): s["acc"] for s in week["staff"]}
     if acc.lower() not in staff:
         raise ValueError(f"Không có NV '{acc[:40]}' trong tuần này.")
@@ -222,61 +267,96 @@ def summary(data, from_key, to_key) -> tuple:
 
 
 # ---------- Excel (bố cục như tab tuần của sheet cũ) ----------
-def week_xlsx(key, week) -> bytes:
-    from openpyxl import Workbook
-    from openpyxl.comments import Comment
-    from openpyxl.styles import Alignment, Font
+def _grid(ws, title, heads, rows, widths, head_rows=1, merges=(), sums=None, money=()):
+    """Ghi 1 bảng có khung: dòng 1 tiêu đề, dòng 2.. tiêu đề cột (nền xanh nhạt, đậm, giữa), kẻ khung mọi ô,
+    cố định tiêu đề + 2 cột đầu. sums = {cột tổng: (cột đầu, cột cuối)} -> công thức SUM từng dòng"""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter as L
 
+    thin = Side(style="thin", color="9AA4B2")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    fill = PatternFill("solid", fgColor="DCE9F7")
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    left = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ncol = max(len(h) for h in heads)
+    ws.cell(1, 1, title).font = Font(bold=True, size=13)
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
+    for i, h in enumerate(heads):
+        for c, v in enumerate(h, start=1):
+            ws.cell(2 + i, c, v)
+    for (r1, c1, r2, c2) in merges:
+        ws.merge_cells(start_row=2 + r1, start_column=c1, end_row=2 + r2, end_column=c2)
+    first = 2 + head_rows
+    for i, row in enumerate(rows):
+        r = first + i
+        for c, v in enumerate(row, start=1):
+            ws.cell(r, c, v)
+        for c, (a, b) in (sums or {}).items():
+            ws.cell(r, c, f"=SUM({L(a)}{r}:{L(b)}{r})")
+    last = max(first + len(rows) - 1, first - 1)
+    for r in range(2, last + 1):
+        for c in range(1, ncol + 1):
+            cell = ws.cell(r, c)
+            cell.border = box
+            if r < first:
+                cell.fill, cell.font, cell.alignment = fill, Font(bold=True), center
+            else:
+                cell.alignment = left if widths[c - 1] >= 14 else center
+                if c in money:
+                    cell.number_format = "#,##0"
+                if c in (sums or {}):
+                    cell.font = Font(bold=True)
+    for c, w in enumerate(widths, start=1):
+        ws.column_dimensions[L(c)].width = w
+    ws.freeze_panes = ws.cell(first, 3)
+
+
+def week_xlsx(key, week) -> bytes:
+    """Excel 1 tuần: mỗi bảng 1 sheet (Chấm công, Giờ làm thêm, Làm thêm 17h, Care chat), kẻ khung đầy đủ"""
+    from openpyxl import Workbook
+
+    title = week_title(key)
+    dd = {k: f"{v[8:10]}/{v[5:7]}" for k, v in day_dates(key).items()}
+    day_head = [f"{l}\n{dd[k]}" for k, l, _ in DAYS]
+    staff = week["staff"]
+    cells, notes = week["cells"], week["notes"]
     wb = Workbook()
+
     ws = wb.active
-    ws.title = f"Tuần {int(key[6:])}{key[:4]}"
-    bold, center = Font(bold=True), Alignment(horizontal="center", vertical="center", wrap_text=True)
-    ws.append(["STT", "Account", week_title(key)])
-    ws.append([None, None] + [x for k, _, _ in DAYS for x in (k.upper(), None)] + ["Tổng", None, "Lịch làm thêm từ 17h00 - 17h30 hàng ngày"])
-    ws.append([None, None] + ["S", "C"] * len(DAYS) + [None, None] + [l for _, l in ROTA_DAYS])
-    ws.merge_cells("C1:O1")
-    for i in range(len(DAYS)):
-        ws.merge_cells(start_row=2, start_column=3 + 2 * i, end_row=2, end_column=4 + 2 * i)
+    ws.title = "Chấm công"
+    n = len(DAYS) * 2
+    att = [[i, s["acc"]] + [(cells["att"].get(s["acc"]) or {}).get(c) for c in ATT_COLS] + [None]
+           for i, s in enumerate(staff, start=1)]
+    _grid(ws, f"Chấm công – {title}", [["STT", "Account"] + [x for h in day_head for x in (h, None)] + ["Tổng"],
+                                       [None, None] + ["Sáng", "Chiều"] * len(DAYS) + [None]],
+          att, [6, 16] + [8] * n + [8], head_rows=2,
+          merges=[(0, 1, 1, 1), (0, 2, 1, 2), (0, n + 3, 1, n + 3)] + [(0, 3 + 2 * i, 0, 4 + 2 * i) for i in range(len(DAYS))],
+          sums={n + 3: (3, n + 2)})
+
+    ws = wb.create_sheet("Giờ làm thêm")
+    k = len(OT_COLS)
+    ot = []
+    for i, s in enumerate(staff, start=1):
+        a = s["acc"]
+        n_err = (cells["err"].get(a) or {}).get("n")
+        ot.append([i, a, s.get("group") or ""] + [(cells["ot"].get(a) or {}).get(c) for c in OT_COLS]
+                  + [None, n_err, (n_err or 0) * FINE or None, notes["err"].get(a, ""), notes["ot"].get(a, "")])
+    _grid(ws, f"Giờ làm thêm – {title}",
+          [["STT", "Account", "Nhóm"] + day_head + ["CN", "Làm thêm\nngày lễ", "Tổng giờ", "Số lỗi", "Tiền phạt", "Lý do lỗi", "Ghi chú"]],
+          ot, [6, 16, 12] + [9] * k + [10, 8, 12, 28, 36], sums={4 + k: (4, 3 + k)}, money=(6 + k,))
+
+    ws = wb.create_sheet("Làm thêm 17h")
     rota = [[x.strip() for x in str(week["rota"].get(d) or "").split(",") if x.strip()] for d, _ in ROTA_DAYS]
-    for i, s in enumerate(week["staff"], start=1):
-        r = 3 + i
-        att = week["cells"]["att"].get(s["acc"]) or {}
-        ws.append([i, s["acc"]] + [att.get(c) for c in ATT_COLS] + [f"=SUM(C{r}:N{r})"])
-        for j, names in enumerate(rota):
-            if i <= len(names):
-                ws.cell(r, 17 + j, names[i - 1])
-    r = ws.max_row + 2
-    heads = ["STT", "ACC", "Nhóm"] + [OT_LABELS[c] for c in OT_COLS] + ["Tổng số giờ làm thêm", "Số lỗi", "Số tiền phạt", "Lý do", "Ghi chú"]
-    for c, h in enumerate(heads, start=1):
-        ws.cell(r, c, h).font = bold
-    for i, s in enumerate(week["staff"], start=1):
-        rr, ot = r + i, week["cells"]["ot"].get(s["acc"]) or {}
-        ws.cell(rr, 1, i), ws.cell(rr, 2, s["acc"]), ws.cell(rr, 3, s.get("group") or "")
-        for j, c in enumerate(OT_COLS):
-            ws.cell(rr, 4 + j, ot.get(c))
-        ws.cell(rr, 12, f"=SUM(D{rr}:K{rr})")
-        ws.cell(rr, 13, (week["cells"]["err"].get(s["acc"]) or {}).get("n"))
-        ws.cell(rr, 14, f"=M{rr}*{FINE}")
-        ws.cell(rr, 15, week["notes"]["err"].get(s["acc"], ""))
-        ws.cell(rr, 16, week["notes"]["ot"].get(s["acc"], ""))
-        if week["notes"]["ot"].get(s["acc"]):
-            ws.cell(rr, 12).comment = Comment(week["notes"]["ot"][s["acc"]], "PPC")
-    r = ws.max_row + 2
-    ws.cell(r, 1, "Giờ care chat").font = bold
-    for c, h in enumerate(["STT", "ACC", "Nhóm"] + [l for _, l, _ in DAYS] + ["Ghi chú"], start=1):
-        ws.cell(r + 1, c, h).font = bold
-    for i, s in enumerate(week["staff"], start=1):
-        rr, ch = r + 1 + i, week["cells"]["chat"].get(s["acc"]) or {}
-        ws.cell(rr, 1, i), ws.cell(rr, 2, s["acc"]), ws.cell(rr, 3, s.get("group") or "")
-        for j, d in enumerate(DAY_KEYS):
-            ws.cell(rr, 4 + j, ch.get(d))
-        ws.cell(rr, 10, week["notes"]["chat"].get(s["acc"], ""))
-    for row in ws.iter_rows(min_row=1, max_row=3):
-        for cell in row:
-            cell.alignment, cell.font = center, bold
-    ws.column_dimensions["B"].width = 14
-    for col in ("O", "P"):
-        ws.column_dimensions[col].width = 30
+    depth = max([len(x) for x in rota] + [1])
+    _grid(ws, f"Lịch làm thêm 17h00 – 17h30 – {title}", [["STT"] + [l for _, l in ROTA_DAYS]],
+          [[i + 1] + [x[i] if i < len(x) else None for x in rota] for i in range(depth)], [6] + [16] * len(ROTA_DAYS))
+    ws.freeze_panes = "A3"
+
+    ws = wb.create_sheet("Care chat")
+    chat = [[i, s["acc"], s.get("group") or ""] + [(cells["chat"].get(s["acc"]) or {}).get(d) for d in DAY_KEYS]
+            + [None, notes["chat"].get(s["acc"], "")] for i, s in enumerate(staff, start=1)]
+    _grid(ws, f"Giờ care chat – {title}", [["STT", "Account", "Nhóm"] + day_head + ["Tổng giờ", "Ghi chú"]],
+          chat, [6, 16, 12] + [9] * len(DAYS) + [10, 36], sums={4 + len(DAYS): (4, 3 + len(DAYS))})
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -284,16 +364,15 @@ def week_xlsx(key, week) -> bytes:
 
 def summary_xlsx(data, from_key, to_key) -> bytes:
     from openpyxl import Workbook
-    from openpyxl.utils import get_column_letter
 
     keys, rows = summary(data, from_key, to_key)
     wb = Workbook()
     ws = wb.active
     ws.title = "Tổng giờ làm thêm"
-    ws.append(["Account"] + [f"Tuần {int(k[6:])}/{k[:4]}" for k in keys] + ["Tổng"])
-    for i, (acc, per) in enumerate(rows.items(), start=2):
-        ws.append([acc] + [per.get(k) for k in keys] + [f"=SUM(B{i}:{get_column_letter(len(keys) + 1)}{i})"])
-    ws.column_dimensions["A"].width = 14
+    _grid(ws, f"Tổng giờ làm thêm: {week_title(from_key)} → {week_title(to_key)}",
+          [["STT", "Account"] + [f"Tuần {int(k[6:])}/{k[:4]}" for k in keys] + ["Tổng"]],
+          [[i, acc] + [per.get(k) for k in keys] + [None] for i, (acc, per) in enumerate(rows.items(), start=1)],
+          [6, 16] + [11] * len(keys) + [10], sums={3 + len(keys): (3, 2 + len(keys))})
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

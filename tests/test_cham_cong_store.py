@@ -77,6 +77,27 @@ def test_summary_and_excel():
     keys, rows = cc.summary(cc.load(1), "2026-W46", W47)
     assert keys == ["2026-W46", W47] and rows == {"TuanTT": {"2026-W46": 1, W47: 2.5}}
     ws = load_workbook(io.BytesIO(cc.summary_xlsx(cc.load(1), "2026-W46", W47))).active
-    assert ws["A2"].value == "TuanTT" and ws["D2"].value == "=SUM(B2:C2)"
-    ws = load_workbook(io.BytesIO(cc.week_xlsx(W47, cc.load(1)[W47]))).active
-    assert ws["C1"].value == "Tuần 47/2026 (13/11 - 19/11)" and ws["B4"].value == "TuanTT"
+    assert ws["B3"].value == "TuanTT" and ws["E3"].value == "=SUM(C3:D3)" and ws["E3"].border.left.style == "thin"
+    wb = load_workbook(io.BytesIO(cc.week_xlsx(W47, cc.load(1)[W47])))
+    assert wb.sheetnames == ["Chấm công", "Giờ làm thêm", "Làm thêm 17h", "Care chat"]
+    assert "Tuần 47/2026 (13/11 - 19/11)" in wb["Chấm công"]["A1"].value and wb["Chấm công"]["B4"].value == "TuanTT"
+    ot = wb["Giờ làm thêm"]
+    assert ot["B3"].value == "TuanTT" and ot["F3"].value == 2.5 and ot["L3"].value == "=SUM(D3:K3)"
+
+
+def test_staff_add_rename_delete(tmp_path, monkeypatch):
+    from web import cham_cong_store as cc, settings
+
+    monkeypatch.setattr(settings, "DATA_ROOT", tmp_path)
+    cc.ensure_week(1, "2026-W47", [{"acc": "AnNV", "group": "Nghe"}])
+    cc.save_changes(1, "2026-W47", [{"table": "ot", "acc": "AnNV", "col": "t6", "value": 2}], "AnNV")
+    w = cc.save_changes(1, "2026-W47", [{"table": "staff", "acc": "BinhTT", "col": "add", "value": "Gọi"},
+                                        {"table": "staff", "acc": "AnNV", "col": "rename", "value": "AnNVa"}], "AnNV")
+    assert [s["acc"] for s in w["staff"]] == ["AnNVa", "BinhTT"] and w["cells"]["ot"]["AnNVa"] == {"t6": 2}
+    with pytest.raises(ValueError):
+        cc.save_changes(1, "2026-W47", [{"table": "staff", "acc": "x y", "col": "add"}], "AnNV")
+    w = cc.save_changes(1, "2026-W47", [{"table": "staff", "acc": "BinhTT", "col": "del"}], "AnNV")
+    assert [s["acc"] for s in w["staff"]] == ["AnNVa"]
+    # tuần sau: không tự thêm lại người đã xóa dù vẫn trong bảng Nhân sự
+    nxt = cc.ensure_week(1, "2026-W48", [{"acc": "BinhTT", "group": "Gọi"}])
+    assert [s["acc"] for s in nxt["staff"]] == ["AnNVa"]
