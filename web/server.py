@@ -4934,35 +4934,102 @@ def public_cc_file(group_id: int, name: str, a: str = "", b: str = ""):
                     headers={"Content-Disposition": f'attachment; filename="Cham_cong_{stem}.xlsx"'})
 
 
+# ---------- Tab "Đăng ký trực" (trực lễ / Tết – anh HuyLV 16/11): mỗi danh sách 1 cột acc, tiêu đề tự đặt;
+# người quản lý (đăng nhập PPC, quyền Xếp lịch trực) tạo / Mở / Khóa; NV không cần đăng nhập, điền khi đang Mở ----------
+def _dk_manager(request, group_id, check_csrf=False) -> bool:
+    user = _session(request)
+    if check_csrf:
+        token = request.headers.get("X-CSRF-Token", "")
+        if not (user and token and secrets.compare_digest(user["csrf_token"], token)):
+            return False
+    return _thu7_can_edit(user, group_id, "xep_lich")
+
+
+def _dk_json(data):
+    return {"lists": data["lists"]}      # không gửi lịch sử (có IP) ra trang công khai
+
+
+@app.get("/lich-truc/{group_id}/dang-ky-truc", response_class=HTMLResponse)
+def public_dk_page(request: Request, group_id: int):
+    import json
+
+    from web import truc_le_store as dk
+
+    _thu7_group(group_id)
+    user = _session(request)
+    payload = json.dumps({
+        "data": _dk_json(dk.load(group_id)), "manager": _dk_manager(request, group_id), "csrf": user["csrf_token"] if user else "",
+        "staff": [s["acc"] for s in _cc_staff(group_id)[0]], "base": f"/lich-truc/{group_id}/dang-ky-truc"},
+        ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(_public_roster_page(
+        "Đăng ký trực lễ", _DK_BODY, f'<script id="dk-data" type="application/json">{payload}</script>' + _DK_JS,
+        group_id=group_id, active="dk", sub="Danh sách đang Mở: gõ acc của bạn rồi bấm Đăng ký · đã Khóa thì không đăng ký thêm được"))
+
+
+@app.post("/lich-truc/{group_id}/dang-ky-truc")
+async def public_dk_save(request: Request, group_id: int):
+    from web import truc_le_store as dk
+
+    _thu7_group(group_id)
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Dữ liệu gửi lên không hợp lệ.")
+        list_id = payload.get("id")
+        data = dk.apply(group_id, str(payload.get("op") or ""), list_id if isinstance(list_id, int) else None,
+                        payload.get("value"), _dk_manager(request, group_id, check_csrf=True),
+                        request.client.host if request.client else "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True, "data": _dk_json(data)}
+
+
 def _public_roster_page(title, content, script="", group_id=None, active="lich",
                         sub="Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch") -> str:
     tabs = ""
     if group_id is not None:        # thanh tab: Lịch trực | Số liệu HTKH Thứ 7 (anh HuyLV 16/11)
         links = (("lich", f"/lich-truc/{group_id}", "Lịch trực"), ("thu7", f"/lich-truc/{group_id}/so-lieu-thu7", "Số liệu HTKH Thứ 7"),
                  ("ns", f"/lich-truc/{group_id}/tong-hop-ns", "Tổng hợp NS Phòng 1"),
-                 ("cc", f"/lich-truc/{group_id}/cham-cong", "Chấm công"))
+                 ("cc", f"/lich-truc/{group_id}/cham-cong", "Chấm công"),
+                 ("dk", f"/lich-truc/{group_id}/dang-ky-truc", "Đăng ký trực"))
         tabs = '<nav class="tabs">' + "".join(
             f'<a href="{href}"' + (' aria-current="page"' if key == active else "") + f">{text}</a>"
             for key, href, text in links) + "</nav>"
     return (f'<!doctype html><html lang="vi"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>'
-            f'<style>{_PUBLIC_ROSTER_CSS}</style></head><body><main><header class="top"><h1>{title}</h1>'
-            f'<p class="sub">{sub}</p></header>{tabs}'
+            f'{_THEME_HEAD}<style>{_PUBLIC_ROSTER_CSS}</style></head><body><main><header class="top"><h1>{title}</h1>'
+            f'<p class="sub">{sub}</p>{_THEME_BTN}</header>{tabs}'
             f'{content}</main>{script}</body></html>')
+
+
+_THEME_HEAD = """<script>(function () { var t = "";
+  try { t = localStorage.getItem("ppc-web-theme") || ""; } catch (e) {}
+  if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  document.documentElement.dataset.theme = t; })();</script>"""
+_THEME_BTN = """<button class="theme-tg" type="button" id="theme-tg" aria-label="Đổi giao diện sáng / tối"></button>
+<script>(function () { var b = document.getElementById("theme-tg"), r = document.documentElement;
+  var show = function () { var d = r.dataset.theme === "dark"; b.textContent = d ? "☀ Nền sáng" : "🌙 Nền tối"; b.setAttribute("aria-pressed", String(d)); };
+  b.onclick = function () { r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark";
+    try { localStorage.setItem("ppc-web-theme", r.dataset.theme); } catch (e) {} show(); };
+  show(); })();</script>"""
 
 
 _PUBLIC_ROSTER_CSS = """
 :root { --bg:#f4f6f9; --fg:#1d2330; --muted:#667085; --card:#fff; --line:#e3e6eb; --accent:#0c447c; --accent-soft:#e6f1fb;
   --link:#1a5fd0; --now-bg:#dcfce7; --now-fg:#166534; --next-bg:#dbeafe; --next-fg:#1e40af; --past-bg:#eef0f3; --past-fg:#667085;
   --hit:#fff4cc; --shadow:0 1px 2px rgba(16,24,40,.06),0 2px 8px rgba(16,24,40,.05); }
-@media (prefers-color-scheme: dark) { :root { --bg:#14171c; --fg:#e7eaf0; --muted:#98a2b3; --card:#1d2128; --line:#2c323c;
+:root[data-theme="dark"] { color-scheme:dark; --bg:#14171c; --fg:#e7eaf0; --muted:#98a2b3; --card:#1d2128; --line:#2c323c;
   --accent:#9cc3f0; --accent-soft:#1f2c3d; --link:#7fb0ff; --now-bg:#173d27; --now-fg:#86efac; --next-bg:#1b2c4d; --next-fg:#93c5fd;
-  --past-bg:#262b33; --past-fg:#98a2b3; --hit:#3d3418; --shadow:none; } }
+  --past-bg:#262b33; --past-fg:#98a2b3; --hit:#3d3418; --shadow:none; }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }
 main { max-width:1180px; margin:0 auto; padding:16px; }
 a { color:var(--link); }
+.top { position:relative; padding-right:130px; }
 .top h1 { font-size:24px; margin:4px 0 0; color:var(--accent); }
+.theme-tg { position:absolute; top:6px; right:0; border:1px solid var(--line); background:var(--card); color:var(--fg);
+  border-radius:999px; padding:5px 12px; font:inherit; font-size:13px; cursor:pointer; }
+.theme-tg:hover { border-color:var(--accent); }
 .sub { margin:0 0 12px; color:var(--muted); font-size:13.5px; }
 .weeks li { margin:4px 0; }
 .bar { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 0; display:flex; flex-wrap:wrap; gap:8px 12px;
@@ -5084,7 +5151,7 @@ dialog.ns-ed { width:min(1100px, 100vw); }
 .ccsec { margin:16px 0 6px; font-size:15px; }
 .ccwrap { --grid:#c9d0da; overflow:auto; max-height:72vh; border:1px solid var(--grid); border-radius:8px; background:var(--card);
   margin-bottom:8px; width:max-content; max-width:100%; }
-@media (prefers-color-scheme: dark) { .ccwrap { --grid:#3b4350; } }
+:root[data-theme="dark"] .ccwrap { --grid:#3b4350; }
 .ccg { border-collapse:separate; border-spacing:0; font-size:13.5px; }
 .ccg th, .ccg td { border-right:1px solid var(--grid); border-bottom:1px solid var(--grid); padding:0; height:32px;
   text-align:center; white-space:nowrap; background:var(--card); }
@@ -5128,6 +5195,18 @@ dialog.ns-ed { width:min(1100px, 100vw); }
 .rn button:hover { color:#d92d20; }
 .ccg.rt select { width:100%; margin-top:4px; border:1px dashed var(--grid); border-radius:6px; background:transparent;
   color:var(--link); font:inherit; font-size:12.5px; padding:3px 4px; cursor:pointer; }
+#dk-new[hidden] { display:none; }
+.dkcard { margin:14px 0 22px; }
+.dkhead { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:6px; }
+.dkgap { flex:1; }
+.dkbadge { border-radius:999px; padding:2px 10px; font-size:12.5px; font-weight:700; }
+.dkbadge.on { background:var(--now-bg); color:var(--now-fg); } .dkbadge.off { background:var(--past-bg); color:var(--past-fg); }
+.dkcount { color:var(--muted); font-size:13px; }
+.dkdel { color:#d92d20; }
+.ccg th.dktt { min-width:260px; font-size:14px; }
+.ccg input.dkti { width:100%; min-width:240px; font-weight:700; text-align:center; background:var(--card); border:1px dashed var(--grid); border-radius:6px; height:30px; }
+.ccg td.dkacc { text-align:left; padding:0 12px; } .ccg td.dkacc small { color:var(--muted); margin-left:10px; font-size:11.5px; }
+#dk-new input { border:1px solid var(--line); border-radius:8px; padding:7px 10px; background:var(--card); color:var(--fg); font:inherit; min-width:260px; }
 .rota { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0 6px; font-size:13.5px; }
 .rota select { border:1px solid var(--line); border-radius:8px; padding:4px 8px; background:var(--card); color:var(--fg); font:inherit; }
 """
@@ -5652,6 +5731,90 @@ _CC_JS = """<script>
     try { const r = await fetch(`${D.base}/${D.key}.json`); if (r.ok) { W = await r.json(); render(); } } catch (e) {}
   });
   fillMe(); render();
+})();
+</script>"""
+
+_DK_BODY = """
+<div class="bar" id="dk-new" hidden><input id="dk-title" maxlength="80" placeholder="Tiêu đề, vd Trực Tết 2027" aria-label="Tiêu đề danh sách mới">
+  <button class="btn primary" type="button" id="dk-create">+ Tạo danh sách</button>
+  <span class="ccst" id="dk-st" role="status" aria-live="polite"></span></div>
+<p class="ccst" id="dk-st2" role="status" aria-live="polite"></p>
+<datalist id="dk-staff"></datalist>
+<section id="dk"></section>
+"""
+
+_DK_JS = """<script>
+(() => {
+  const D = JSON.parse(document.getElementById("dk-data").textContent);
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  let data = D.data;
+  const stEl = D.manager ? $("dk-st") : $("dk-st2");
+  const status = (t, bad) => { stEl.textContent = t; stEl.classList.toggle("bad", !!bad); };
+  $("dk-staff").append(...D.staff.map((a) => { const o = el("option"); o.value = a; return o; }));
+  const call = async (op, id, value) => {
+    status("Đang lưu…");
+    try {
+      const r = await fetch(D.base, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
+        body: JSON.stringify({ op, id, value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || `Lỗi ${r.status}`);
+      data = j.data; status("Đã lưu ✓"); render(); return true;
+    } catch (err) { status(err.message, true); return false; }
+  };
+  if (D.manager) {
+    $("dk-new").hidden = false;
+    const create = async () => { if (await call("create", null, $("dk-title").value)) $("dk-title").value = ""; };
+    $("dk-create").onclick = create;
+    $("dk-title").onkeydown = (e) => { if (e.key === "Enter") create(); };
+  }
+  const card = (l) => {
+    const sec = el("section", "dkcard");
+    const head = el("div", "dkhead");
+    head.append(el("span", "dkbadge " + (l.open ? "on" : "off"), l.open ? "Đang mở" : "Đã khóa"), el("span", "dkcount", `${l.names.length} người`));
+    if (D.manager) {
+      const op = el("button", "btn" + (l.open ? "" : " primary"), "🔓 Mở đăng ký"); op.type = "button"; op.disabled = l.open;
+      const lk = el("button", "btn" + (l.open ? " primary" : ""), "🔒 Khóa"); lk.type = "button"; lk.disabled = !l.open;
+      op.onclick = () => call("open", l.id); lk.onclick = () => call("lock", l.id);
+      const del = el("button", "btn dkdel", "Xóa danh sách"); del.type = "button";
+      del.onclick = () => { if (confirm(`Xóa hẳn danh sách '${l.title}' (${l.names.length} người)?`)) call("delete", l.id); };
+      head.append(el("span", "dkgap"), op, lk, del);
+    }
+    const th = el("tr", "hd"); th.append(el("th", "stt", "STT"));
+    const tt = el("th", "dktt");
+    if (D.manager) { const i = el("input", "dkti"); i.value = l.title; i.maxLength = 80; i.setAttribute("aria-label", "Tiêu đề cột");
+      i.title = "Sửa tiêu đề rồi bấm ra ngoài"; i.onchange = async () => { if (!(await call("title", l.id, i.value))) i.value = l.title; }; tt.append(i);
+    } else tt.textContent = l.title;
+    th.append(tt);
+    const canEdit = l.open || D.manager;
+    if (canEdit) th.append(el("th", "", ""));
+    const tb = el("table", "ccg"); tb.append(th);
+    l.names.forEach((n, i) => {
+      const tr = el("tr"); tr.append(el("td", "stt", i + 1));
+      const td = el("td", "dkacc"); td.append(el("b", "", n.acc), el("small", "", n.at)); tr.append(td);
+      if (canEdit) { const x = el("button", "del", "Bỏ"); x.type = "button"; x.setAttribute("aria-label", `Bỏ ${n.acc}`);
+        x.onclick = () => { if (confirm(`Bỏ ${n.acc} khỏi '${l.title}'?`)) call("remove", l.id, n.acc); };
+        const c = el("td"); c.append(x); tr.append(c); }
+      tb.append(tr);
+    });
+    if (canEdit) {
+      const tr = el("tr", "addrow"); tr.append(el("td", "stt", "+"));
+      const td = el("td", "wide"), i = el("input"); i.placeholder = "Acc của bạn, vd TuanTT"; i.setAttribute("list", "dk-staff");
+      i.setAttribute("aria-label", `Acc đăng ký ${l.title}`); td.append(i);
+      const c = el("td"), b = el("button", "add-btn", "Đăng ký"); b.type = "button"; c.append(b);
+      b.onclick = () => { if (i.value.trim()) call("add", l.id, i.value.trim()); else i.focus(); };
+      i.onkeydown = (e) => { if (e.key === "Enter") b.click(); };
+      tr.append(td, c); tb.append(tr);
+    }
+    const tw = el("div", "ccwrap"); tw.append(tb);
+    sec.append(head, tw);
+    return sec;
+  };
+  const render = () => {
+    $("dk").replaceChildren(...(data.lists.length ? data.lists.map(card)
+      : [el("p", "empty", D.manager ? "Chưa có danh sách nào – nhập tiêu đề rồi bấm + Tạo danh sách." : "Chưa có đợt đăng ký trực nào.")]));
+  };
+  render();
 })();
 </script>"""
 
