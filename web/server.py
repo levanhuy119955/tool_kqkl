@@ -4903,6 +4903,21 @@ def _cc_staff(group_id):
     return active, [str(p["acc"]).strip() for p in people if p.get("status") == "left"]
 
 
+def cc_prepare_weeks(group_id, day=None) -> list:
+    """Tạo tuần Chấm công hiện tại + từ Thứ 5: tạo sẵn tuần mới (bắt đầu Thứ 6 hôm sau) để NV chấm ngay sáng Thứ 6
+    (anh HuyLV 16/11). Gọi khi mở tab + hẹn giờ 06:00 Thứ 5 (web/scheduler.py) -> [khóa tuần]"""
+    from web import cham_cong_store as cc
+
+    day = day or datetime.now().date()
+    keys = [cc.week_key(day)]
+    if day.weekday() == 3:
+        keys.append(cc.week_key(day + timedelta(days=1)))
+    active, left = _cc_staff(group_id)
+    for key in keys:
+        cc.ensure_week(group_id, key, active, left)
+    return keys
+
+
 def _cc_week_json(week):
     if not week:
         return None
@@ -4920,8 +4935,7 @@ def public_cc_page(request: Request, group_id: int, w: str = "", view: str = "",
     note = _sheet_import_note("cc", group_id)
     today_key = cc.week_key(datetime.now().date())
     if not note:            # đang nhập dữ liệu cũ thì chưa tạo tuần mới (kẻo tuần này trên Sheet bị bỏ qua)
-        active, left = _cc_staff(group_id)
-        cc.ensure_week(group_id, today_key, active, left)
+        cc_prepare_weeks(group_id)
     data = cc.load(group_id)
     keys = sorted(data, reverse=True)
     key = w if w in data else (today_key if today_key in data else (keys[0] if keys else ""))
@@ -4934,13 +4948,31 @@ def public_cc_page(request: Request, group_id: int, w: str = "", view: str = "",
     payload = json.dumps({
         "keys": [[k, cc.week_title(k)] for k in keys], "key": key, "today_key": today_key, "week": _cc_week_json(data.get(key)),
         "view": view, "a": a, "b": b, "summary": summary, "logged_in": bool(user), "csrf": user["csrf_token"] if user else "",
-        "user_acc": user["acc"] if user else "", "days": cc.DAYS, "att_cols": cc.ATT_COLS,
+        "user_acc": user["acc"] if user else "", "is_admin": bool(user and user["is_admin"]), "days": cc.DAYS, "att_cols": cc.ATT_COLS,
         "ot_cols": [[c, cc.OT_LABELS[c]] for c in cc.OT_COLS], "rota_days": cc.ROTA_DAYS, "fine": cc.FINE,
         "base": f"/lich-truc/{group_id}/cham-cong"}, ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Chấm công Phòng 1", _CC_BODY, f'<script id="cc-data" type="application/json">{payload}</script>' + _CC_JS,
         group_id=group_id, active="cc", sub=" · ".join(filter(None, (
             "Chấm công, giờ làm thêm, care chat theo tuần (Thứ 6 → Thứ 5) · mọi NV tự sửa, lưu ngay từng ô", note)))))
+
+
+@app.post("/lich-truc/{group_id}/cham-cong-tuan-moi")
+def public_cc_new_week(request: Request, group_id: int):
+    """Nút '+ Tạo tuần mới' (chỉ Quản trị, đúng mã CSRF): tạo tuần kế tiếp tuần mới nhất đã có (tối đa 4 tuần tới)"""
+    from web import cham_cong_store as cc
+
+    _thu7_group(group_id)
+    user = _session(request)
+    token = request.headers.get("X-CSRF-Token", "")
+    if not (user and user["is_admin"] and token and secrets.compare_digest(user["csrf_token"], token)):
+        raise HTTPException(status_code=403, detail="Chỉ Quản trị (đăng nhập PPC) được tạo tuần mới.")
+    key = cc.next_key(cc.load(group_id))
+    if cc.week_start(key) > datetime.now().date() + timedelta(days=28):
+        raise HTTPException(status_code=400, detail=f"Đã có tuần tới {cc.week_title(max(cc.load(group_id)))} – không tạo trước quá 4 tuần.")
+    active, left = _cc_staff(group_id)
+    cc.ensure_week(group_id, key, active, left)
+    return {"ok": True, "key": key, "title": cc.week_title(key)}
 
 
 @app.post("/lich-truc/{group_id}/cham-cong/{key}")
@@ -5559,6 +5591,7 @@ _CC_BODY = """
   <select id="wk" aria-label="Tuần"></select><button class="btn" type="button" id="wk-next" aria-label="Tuần sau">▶</button>
   <label class="me-pick">Tôi là <select id="me" aria-label="Tôi là"><option value="">– chọn tên –</option></select></label>
   <span class="ccst" id="st" role="status" aria-live="polite"></span><span style="flex:1"></span>
+  <button class="btn" type="button" id="wk-new" hidden>+ Tạo tuần mới</button>
   <a class="btn" id="wk-xlsx" download>⬇ Excel tuần</a></div>
 <nav class="seg" id="seg" aria-label="Bảng"></nav>
 <section id="pane"></section>
@@ -5586,6 +5619,18 @@ _CC_JS = """<script>
   $("wk-prev").disabled = idx < 0 || idx >= D.keys.length - 1; $("wk-next").disabled = idx <= 0;
   $("wk-prev").onclick = () => go((D.keys[idx + 1] || [])[0]); $("wk-next").onclick = () => go((D.keys[idx - 1] || [])[0]);
   $("wk-xlsx").href = `${D.base}/${D.key}.xlsx`;
+  if (D.is_admin) {           // chỉ Quản trị: tạo tay tuần kế tiếp tuần mới nhất
+    $("wk-new").hidden = false;
+    $("wk-new").onclick = async () => {
+      if (!confirm("Tạo tuần kế tiếp tuần mới nhất? (chép danh sách NV + lịch 17h từ tuần trước, các ô để trống)")) return;
+      try {
+        const r = await fetch(`${D.base}-tuan-moi`, { method: "POST", headers: { "X-CSRF-Token": D.csrf } });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || `Lỗi ${r.status}`);
+        go(j.key);
+      } catch (err) { $("st").textContent = err.message; $("st").classList.add("bad"); }
+    };
+  }
   $("wk-xlsx").hidden = !D.key;
   const fillMe = () => {
     const cur = $("me").value || store.get(ME_KEY) || D.user_acc;

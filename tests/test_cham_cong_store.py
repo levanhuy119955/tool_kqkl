@@ -101,3 +101,18 @@ def test_staff_add_rename_delete(tmp_path, monkeypatch):
     # tuần sau: không tự thêm lại người đã xóa dù vẫn trong bảng Nhân sự
     nxt = cc.ensure_week(1, "2026-W48", [{"acc": "BinhTT", "group": "Gọi"}])
     assert [s["acc"] for s in nxt["staff"]] == ["AnNVa"]
+
+
+def test_thursday_creates_next_week(monkeypatch):
+    from web import server
+
+    monkeypatch.setattr(server, "_cc_staff", lambda gid: ([{"acc": "AnNV", "group": "Nghe"}], []))
+    assert server.cc_prepare_weeks(1, datetime.date(2026, 11, 18)) == [W47]                # Thứ 4: chỉ tuần này
+    assert server.cc_prepare_weeks(1, datetime.date(2026, 11, 19)) == [W47, "2026-W48"]    # Thứ 5: tạo sẵn tuần mới
+    assert sorted(cc.load(1)) == [W47, "2026-W48"] and cc.load(1)["2026-W48"]["start"] == "2026-11-20"
+
+
+def test_next_key_for_manual_new_week():
+    assert cc.next_key({}, datetime.date(2026, 11, 16)) == W47
+    assert cc.next_key({W47: {}, "2026-W46": {}}) == "2026-W48"
+    assert cc.next_key({"2026-W53": {}}) == "2027-W01"

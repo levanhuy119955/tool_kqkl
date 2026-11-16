@@ -572,7 +572,8 @@ class Scheduler:
 
     def _ns_daily(self, now):
         """Từ 06:00 mỗi ngày (1 lần / ngày): tạo bảng Tổng hợp NS Phòng 1 hôm nay cho mọi nhóm đã có bảng (copy ngày trước;
-        Thứ 7 theo lịch đã chốt; CN / lễ bỏ qua) – có trước Báo cáo đầu ngày. Lỗi không ảnh hưởng hẹn giờ"""
+        Thứ 7 theo lịch đã chốt; CN / lễ bỏ qua) – có trước Báo cáo đầu ngày. Thứ 5: tạo sẵn tuần Chấm công mới.
+        Lỗi không ảnh hưởng hẹn giờ"""
         if now.hour < NS_DAILY_HOUR or getattr(self, "_ns_day", None) == now.date():
             return
         self._ns_day = now.date()
@@ -586,6 +587,15 @@ class Scheduler:
                     ns_store.ensure_day(group_id, now.date(), by="tool")
             except Exception:
                 logger.exception("Không tạo được bảng nhân sự ngày %s (nhóm %s)", now.date(), group_id)
+        if now.weekday() == 3:      # Thứ 5: tạo sẵn tuần Chấm công mới (Thứ 6 -> Thứ 5) cho nhóm đã dùng tab Chấm công
+            from web import cham_cong_store, server
+
+            for group_id in group_ids:
+                try:
+                    if cham_cong_store.load(group_id):
+                        server.cc_prepare_weeks(group_id, now.date())
+                except Exception:
+                    logger.exception("Không tạo được tuần Chấm công mới (nhóm %s)", group_id)
 
     def _heartbeat(self, now: datetime | None = None):
         """Lần kiểm tra gần nhất của vòng hẹn giờ (giờ server). now -> ghi; không truyền -> đọc (None nếu chưa có)"""

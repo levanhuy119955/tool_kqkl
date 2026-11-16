@@ -46,6 +46,13 @@ def week_start(key: str) -> datetime.date:
     return datetime.date.fromisocalendar(int(m.group(1)), int(m.group(2)), 4) - datetime.timedelta(days=6)
 
 
+def next_key(data: dict, today: datetime.date = None) -> str:
+    """Tuần kế tiếp tuần mới nhất đã có (chưa có tuần nào -> tuần hiện tại)"""
+    if not data:
+        return week_key(today or datetime.date.today())
+    return week_key(week_start(max(data)) + datetime.timedelta(days=7))
+
+
 def week_title(key: str) -> str:
     start = week_start(key)
     end = start + datetime.timedelta(days=6)
