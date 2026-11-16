@@ -214,8 +214,9 @@
       + "Acc đó phải từng đăng nhập web và có quyền dùng task."));
     who.append(el("p", "sch-hint", `→ Lịch đang chạy bằng: ${data.run_as_effective || "?"}`
       + (s.run_as_acc ? "." : " (ô trên để trống nên lấy người lưu lịch gần nhất).")));
-    who.append(el("p", "sch-hint", "Ai NHẬN tin Vala: ô 'Gửi tới' ở Tham số chạy → nếu trống thì 'Người nhận Vala' ở tab Cấu hình "
-      + "→ cả 2 trống thì gửi cho chính acc chạy."));
+    if ((data.task.params || []).some((p) => p.id === "vala_to"))     // task không gửi Vala (vd Giữ phiên) thì bỏ dòng này
+      who.append(el("p", "sch-hint", "Ai NHẬN tin Vala: ô 'Gửi tới' ở Tham số chạy → nếu trống thì 'Người nhận Vala' ở tab Cấu hình "
+        + "→ cả 2 trống thì gửi cho chính acc chạy."));
     const notify = el("input"); notify.type = "text"; notify.value = (s.notify_accs || []).join("; "); notify.placeholder = "vd: HuyLV; DatNVc";
     who.append(row("Gửi file cho", notify,
       "Chạy xong, các acc này nhận 🔔 kèm nút ⬇ tải file kết quả (máy nào cũng tải được). Nhiều acc cách nhau dấu ;"));
