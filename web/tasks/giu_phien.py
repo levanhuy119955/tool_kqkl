@@ -59,6 +59,29 @@ def update_status(status, acc, kind, alive, now):
             f"(từ {st.get('first_ok', '?')[:16]}, còn sống lần cuối {st.get('last_ok', '?')[:16]}).")
 
 
+def overview(root) -> list:
+    """Bảng cho Quản trị → Phiên đăng nhập: mỗi tài khoản có cookie lưu -> trạng thái CCS / Vala theo lượt kiểm tra gần nhất"""
+    root = Path(root)
+    try:
+        status = json.loads((root / STATUS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        status = {}
+    folders = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith("_")) if root.is_dir() else []
+    rows = []
+    for acc in sorted(set(folders) | set(status), key=str.casefold):
+        row = {"acc": acc}
+        for kind, rel in (("ccs", "ccs_cookies.json"), ("vala", VALA_COOKIE)):
+            st = status.get(acc, {}).get(kind, {})
+            saved = (root / acc / rel).is_file()
+            state = ("alive" if st.get("alive") else "dead") if "alive" in st else ("unchecked" if saved else "none")
+            row[kind] = {"state": state, "last_ok": (st.get("last_ok") or "")[:16].replace("T", " "),
+                         "dead_at": (st.get("dead_at") or "")[:16].replace("T", " "),
+                         "lifetimes": st.get("lifetimes_h", [])[-3:]}
+        if any(row[k]["state"] != "none" for k in KINDS):
+            rows.append(row)
+    return rows
+
+
 def in_work_hours(now) -> bool:
     return now.weekday() in WORK_DAYS and WORK_FROM <= now.time() <= WORK_TO
 
@@ -122,8 +145,8 @@ def _notify_dead(acc, kind, run_id):
         return False
     notifications.notify(
         [row["id"]], "schedule_note", f"⚠ Phiên đăng nhập {KINDS[kind]} đã hết",
-        f"Lượt chạy ngoài giờ có {KINDS[kind]} sẽ bị đòi OTP. Vào task 'Giữ phiên đăng nhập', chạy chế độ "
-        f"'{MODE_ME}' và nhập OTP trên web.", f"/tasks/{TASK_ID}", ref=("run", run_id))
+        f"Lượt chạy ngoài giờ có {KINDS[kind]} sẽ bị đòi OTP. Bấm vào đây (hoặc menu tài khoản → 🔑 Đăng nhập lại "
+        f"CCS / Vala), bấm Chạy rồi nhập OTP.", f"/tasks/{TASK_ID}", ref=("run", run_id))
     return True
 
 

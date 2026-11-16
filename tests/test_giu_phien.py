@@ -51,3 +51,18 @@ def test_cookie_file_roundtrip(tmp_path):
     assert ccs_common.read_cookie_file(path) == []
     assert ccs_common.read_cookie_file(tmp_path / "khong_co.json") == []
     json.dumps(gp.KINDS)
+
+
+def test_overview_states(tmp_path):
+    import json
+    from web.tasks import giu_phien
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "ccs_cookies.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "b").mkdir()                       # không có cookie -> không hiện
+    (tmp_path / giu_phien.STATUS_FILE).write_text(json.dumps(
+        {"a": {"vala": {"alive": False, "dead_at": "2026-11-16T02:00:00", "lifetimes_h": ["5.0-7.0"]}}}), encoding="utf-8")
+    rows = giu_phien.overview(tmp_path)
+    assert [r["acc"] for r in rows] == ["a"]
+    assert rows[0]["ccs"]["state"] == "unchecked"
+    assert rows[0]["vala"]["state"] == "dead" and rows[0]["vala"]["dead_at"] == "2026-11-16 02:00"
+    assert giu_phien.overview(tmp_path / "missing") == []

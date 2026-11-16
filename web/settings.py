@@ -74,8 +74,11 @@ TASK_CATALOG = (
     ("xep_lich", "Xếp lịch trực Phòng 1", "Lịch trực"),
     ("cau_hinh_truc", "Tự động cấu hình trực (tổng đài, ca chiều, Work 59)", "Lịch trực"),
     ("vala_relay", "Tiếp nhận chat Vala -> chuyển hồ sơ cho NV", "Vala"),
-    ("giu_phien", "Giữ phiên đăng nhập CCS / Vala", "Hệ thống"),
 )
+
+# Task KHÔNG hiện ở menu trái, ai đăng nhập web cũng dùng được (không cần cấp quyền):
+# giu_phien mở từ menu tài khoản (🔑 Đăng nhập lại CCS / Vala) và Quản trị → Phiên đăng nhập
+OPEN_TASKS = {"giu_phien"}
 
 TASK_PHASES = {
     "cau_hinh_truc": 1,

@@ -5,6 +5,7 @@
   ('users', 'Người dùng', '#icon-admin-users'),
   ('groups', 'Nhóm và quyền', '#icon-admin-groups'),
   ('settings', 'Cấu hình hệ thống', '#icon-admin-settings'),
+  ('sessions', 'Phiên đăng nhập', '#icon-admin-users'),
   ('runs', 'Lượt chạy', '#icon-admin-runs'),
   ('audit', 'Nhật ký', '#icon-admin-audit')
 ] %}
@@ -33,7 +34,7 @@
     </div>
     <div class="admin-heading-actions">
       <button type="button" class="help-button" data-admin-help="{{ section }}"
-              title="Mở hướng dẫn mục {{ dict(users='Người dùng', groups='Nhóm và quyền', settings='Cấu hình hệ thống', runs='Lượt chạy', audit='Nhật ký')[section] }}.">? Hướng dẫn</button>
+              title="Mở hướng dẫn mục {{ dict(users='Người dùng', groups='Nhóm và quyền', settings='Cấu hình hệ thống', sessions='Phiên đăng nhập', runs='Lượt chạy', audit='Nhật ký')[section] }}.">? Hướng dẫn</button>
     </div>
   </div>
 
@@ -422,6 +423,48 @@
     </dialog>
   </section>
 
+  {% elif section == 'sessions' %}
+  <section class="admin-panel" aria-labelledby="sessions-title">
+    <div class="admin-panel-heading">
+      <div><h2 id="sessions-title">Phiên đăng nhập CCS / Vala</h2>
+        <p>Giữ phiên đã lưu của mọi người còn sống để task chạy ngoài giờ không bị đòi OTP. Phiên hết → người đó nhận 🔔 (trong giờ làm việc) và tự đăng nhập lại ở menu tài khoản → 🔑.</p></div>
+    </div>
+    <div class="filter-row">
+      <span>Lịch tự làm mới (00:00 rồi mỗi 2 giờ, cả cuối tuần / lễ):
+        {% set on = session_schedules | selectattr('enabled') | list %}
+        {% if on %}<span class="status-badge is-active">Đang bật</span> ({{ on | map(attribute='group_name') | join(', ') }}){% if on | length > 1 %} – chỉ cần bật ở 1 nhóm{% endif %}
+        {% else %}<span class="status-badge is-locked">Chưa bật</span>{% endif %}
+      </span>
+      <a class="button-secondary" href="/tasks/giu_phien?tab=schedule" title="Bật / tắt lịch giữ phiên (ô 'Chạy bằng tài khoản' phải là quản trị)">⏰ Bật / tắt lịch</a>
+      <a class="button-secondary" href="/tasks/giu_phien" title="Chạy tay: chọn chế độ 'Làm mới phiên đã lưu của mọi người' để kiểm tra ngay">▶ Kiểm tra ngay</a>
+      <a class="button-secondary" href="/tasks/giu_phien?tab=history" title="Các lượt giữ phiên đã chạy và log">📄 Lượt đã chạy</a>
+    </div>
+    {% if session_rows %}
+    <div class="admin-table-wrap">
+      <table class="admin-table">
+        <thead><tr><th scope="col">Tài khoản</th><th scope="col">CCS</th><th scope="col">Vala</th></tr></thead>
+        <tbody>
+          {% for row in session_rows %}
+          <tr>
+            <td><strong>{{ row.acc }}</strong></td>
+            {% for kind in ('ccs', 'vala') %}{% set st = row[kind] %}
+            <td>
+              {% if st.state == 'alive' %}<span class="status-badge is-active">Còn sống</span> <small>kiểm tra {{ st.last_ok }}</small>
+              {% elif st.state == 'dead' %}<span class="status-badge is-locked">Đã hết</span> <small>từ {{ st.dead_at }}</small>
+              {% elif st.state == 'unchecked' %}<span class="status-badge is-pending">Đã lưu, chưa kiểm tra</span>
+              {% else %}<small>Chưa có phiên lưu</small>{% endif %}
+              {% if st.lifetimes %}<br><small title="Thời gian phiên sống được ở các lần hết gần nhất (giờ)">Sống: {{ st.lifetimes | join(' · ') }} giờ</small>{% endif %}
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="admin-empty-state"><svg class="icon"><use href="#icon-admin-users"></use></svg><h3>Chưa có phiên nào được lưu</h3><p>Phiên được lưu khi một người chạy task có CCS / Vala trên web, hoặc bấm 🔑 Đăng nhập lại CCS / Vala ở menu tài khoản.</p></div>
+    {% endif %}
+  </section>
   {% elif section == 'runs' %}
   <section class="admin-panel" aria-labelledby="runs-title">
     <div class="admin-panel-heading">

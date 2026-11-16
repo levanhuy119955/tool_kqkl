@@ -95,7 +95,7 @@ def _ccs_logged_in(page, menu_name, wait_ms=4000) -> bool:
     try:
         if page.locator("input[type='password']").count():
             return False
-        page.get_by_role("link", name=menu_name).wait_for(state="visible", timeout=wait_ms)
+        page.get_by_role("link", name=menu_name).first.wait_for(state="visible", timeout=wait_ms)
         return True
     except Exception:
         return False
@@ -130,7 +130,7 @@ def _submit_ccs_form(page, ccs_user, ccs_pass, log_callback):
 def _login_ccs(page, ccs_user, ccs_pass, log_callback, stop_event, pause_event, menu_name):
     _submit_ccs_form(page, ccs_user, ccs_pass, log_callback)
 
-    menu = page.get_by_role("link", name=menu_name)
+    menu = page.get_by_role("link", name=menu_name).first      # regex nhiều menu -> khớp >1 link, tránh lỗi strict mode
     hidden = chrome_hidden()
     wait_sec = 30 if hidden else LOGIN_WAIT_SEC       # Chrome ẩn: không ai nhập tay / OTP được -> không chờ lâu
     start, hinted, otp_tried = time.time(), hidden, False

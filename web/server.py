@@ -294,7 +294,7 @@ def _allowed_task(user, task_id):
         raise HTTPException(status_code=404, detail="Task chưa được triển khai.")
     if task.admin_only and not user["is_admin"]:
         raise HTTPException(status_code=403, detail="Task chỉ dành cho quản trị.")
-    if user["is_admin"]:
+    if user["is_admin"] or task_id in settings.OPEN_TASKS:
         return task
     with db.connect() as conn:
         granted = conn.execute(
@@ -305,6 +305,18 @@ def _allowed_task(user, task_id):
     if not granted:
         raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền sử dụng task này.")
     return task
+
+
+def _menu_entry(user, task_id):
+    """Mục menu của task (None = không được xem). Task trong OPEN_TASKS không ở menu nhưng ai cũng mở được"""
+    statuses = run_manager.task_statuses(user["id"])
+    entry = next((task for category in permissions.task_menu(user["id"], bool(user["is_admin"]), statuses)
+                  for task in category["tasks"] if task["id"] == task_id), None)
+    spec = task_catalog().get(task_id)
+    if not entry and spec and task_id in settings.OPEN_TASKS:
+        entry = {"id": task_id, "name": spec.name, "phase": 1, "available": True,
+                 "status": statuses.get(task_id, "idle"), "supports_pause": spec.supports_pause}
+    return entry
 
 
 def _task_json(task):
@@ -1340,17 +1352,7 @@ def task_page(request: Request, task_id: str, tab: str = ""):
             or (tab == "relaylog" and task_id != "vala_relay") or (tab == "today" and task_id != "cau_hinh_truc") \
             or (tab == "gtxsum" and task_id != "gan_thu_chua_xac_dinh") or (tab == "maisum" and task_id != "xu_ly_mail_ai"):
         tab = "run"
-    entry = next(
-        (
-            task
-            for category in permissions.task_menu(
-                user["id"], bool(user["is_admin"]), run_manager.task_statuses(user["id"])
-            )
-            for task in category["tasks"]
-            if task["id"] == task_id
-        ),
-        None,
-    )
+    entry = _menu_entry(user, task_id)
     if not entry:
         raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền xem task này.")
     spec = task_catalog().get(task_id)
@@ -1388,7 +1390,7 @@ def task_page(request: Request, task_id: str, tab: str = ""):
                     (user["id"], task_id),
                 ).fetchall()
             config_groups = [dict(group) for group in editable_groups]
-    if spec and not user["is_admin"]:
+    if spec and not user["is_admin"] and task_id not in settings.OPEN_TASKS:
         with db.connect() as conn:
             permitted_groups = conn.execute(
                 """SELECT g.id, g.name FROM groups g
@@ -1478,17 +1480,7 @@ def api_tasks(request: Request):
 @app.get("/api/tasks/{task_id}")
 def api_task(request: Request, task_id: str):
     user = _require_api_user(request)
-    entry = next(
-        (
-            task
-            for category in permissions.task_menu(
-                user["id"], bool(user["is_admin"]), run_manager.task_statuses(user["id"])
-            )
-            for task in category["tasks"]
-            if task["id"] == task_id
-        ),
-        None,
-    )
+    entry = _menu_entry(user, task_id)
     if not entry:
         raise HTTPException(status_code=403, detail="Bạn chưa được cấp quyền xem task này.")
     spec = task_catalog().get(task_id)
@@ -1869,7 +1861,7 @@ async def api_create_run(request: Request, task_id: str):
             raise HTTPException(status_code=400, detail="Hãy chọn nhóm dùng cho lượt chạy.")
     elif type(group_id) is not int or not any(group["id"] == group_id for group in available_groups):
         raise HTTPException(status_code=400, detail="Nhóm không hợp lệ.")
-    if group_id is not None and not user["is_admin"]:
+    if group_id is not None and not user["is_admin"] and task_id not in settings.OPEN_TASKS:
         with db.connect() as conn:
             permission = conn.execute(
                 """SELECT can_use FROM member_task_perms
@@ -6243,8 +6235,17 @@ def admin_page(
 ):
     user = _require_login(request)
     permissions.require_admin(user)
-    sections = {"users", "groups", "settings", "runs", "audit"}
+    sections = {"users", "groups", "settings", "sessions", "runs", "audit"}
     section = section if section in sections else "users"
+    session_rows, session_schedules = [], []
+    if section == "sessions":
+        from web.tasks import giu_phien
+
+        session_rows = giu_phien.overview(settings.DATA_ROOT / "profiles")
+        with db.connect() as conn:
+            session_schedules = [dict(r) for r in conn.execute(
+                """SELECT s.group_id, g.name AS group_name, s.enabled, s.last_note FROM schedules s
+                   LEFT JOIN groups g ON g.id = s.group_id WHERE s.task_id = ?""", (giu_phien.TASK_ID,)).fetchall()]
     groups = permissions.list_groups()
     selected_group = next(
         (group for group in groups if group["id"] == group_id),
@@ -6263,6 +6264,8 @@ def admin_page(
         tasks=settings.TASK_CATALOG,
         task_phases=settings.TASK_PHASES,
         section=section,
+        session_rows=session_rows,
+        session_schedules=session_schedules,
         selected_group=selected_group,
         selected_group_id=selected_group["id"] if selected_group else None,
         run_data=run_data,
