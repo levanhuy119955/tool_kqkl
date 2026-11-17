@@ -92,6 +92,13 @@ def _run(ctx):
     # Lưu nội dung báo cáo ra file để tải / copy (desktop copy vào clipboard)
     output = Path(get_output_dir()) / f"Bao_cao_ngay_{report_date:%d_%m_%Y}.txt"
     output.write_text(report or "", encoding="utf-8")
+    if ctx.group_id is not None:        # tab Số liệu đầu ngày (Lịch trực) – task KPI tháng đọc ở đây thay vì Vala
+        try:
+            from web import ngay_store
+
+            ngay_store.save_from_task(ctx.group_id, report_date, report, by=ctx.user_acc, log=ctx.log)
+        except Exception as exc:
+            ctx.log(f"[!] Cần kiểm tra: chưa lưu được lên tab Số liệu đầu ngày ({str(exc).splitlines()[0][:150]}).")
     ctx.log("[Báo cáo ngày] 📋 Nội dung báo cáo:")
     for line in str(report or "").splitlines():
         ctx.log(f"    {line}")

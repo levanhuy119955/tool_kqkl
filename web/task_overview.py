@@ -40,7 +40,8 @@ OVERVIEW = {
                    ("cc:le", "Ngưỡng tỷ lệ đáp ứng, ngày lễ, giờ SQL")],
         "outputs": [("task:kiem_tra_tldu", "Kiểm tra tỷ lệ đáp ứng thấp – tự gọi khi tỷ lệ hôm qua dưới ngưỡng"),
                     (None, "Vala – tin báo cáo đầu ngày"),
-                    ("task:bao_cao_kpi", "Báo cáo KPI tháng – đọc lại các tin này cuối tháng")],
+                    (None, "Tab Số liệu đầu ngày (Lịch trực, chỉ Quản trị)"),
+                    ("task:bao_cao_kpi", "Báo cáo KPI tháng – đọc tab Số liệu đầu ngày")],
     },
     "thong_ke_thu7": {
         "what": "Điền khối Số liệu HTKH Thứ 7 trên Google Sheets: cuộc gọi 2 ca (MySQL), tổng xử lý / tồn việc (CCS), NV Nghe / Gọi; "
@@ -51,7 +52,7 @@ OVERVIEW = {
                    ("cc:le", "Ngưỡng tỷ lệ đáp ứng – ô Nhận xét")],
         "outputs": [("task:kiem_tra_tldu", "Kiểm tra tỷ lệ đáp ứng thấp – tự gọi khi tỷ lệ Thứ 7 dưới ngưỡng"),
                     (None, "Google Sheets + ảnh gửi Vala"),
-                    ("task:bao_cao_kpi", "Báo cáo KPI tháng – đọc ảnh Thứ 7")],
+                    ("task:bao_cao_kpi", "Báo cáo KPI tháng – đọc ô Nhận xét tab Số liệu HTKH Thứ 7")],
     },
     "kiem_tra_tldu": {
         "what": "Tìm nguyên nhân tỷ lệ đáp ứng thấp của 1 ngày: đối chiếu cuộc gọi tổng đài (MySQL) với lịch trực CCS – ai vắng, "
@@ -138,10 +139,10 @@ OVERVIEW = {
         "outputs": [(None, "Excel thống kê")],
     },
     "bao_cao_kpi": {
-        "what": "Lập báo cáo KPI tháng: đọc tỷ lệ đáp ứng & tồn việc từng ngày trong nhóm chat Vala (đọc cả ảnh Thứ 7) → Excel.",
+        "what": "Lập báo cáo KPI tháng: đọc tỷ lệ đáp ứng & tồn việc từng ngày ở tab Số liệu đầu ngày + Số liệu HTKH Thứ 7 (Lịch trực) → Excel.",
         "run": "Chạy tay đầu tháng cho tháng trước (vd đầu tháng 11 lập KPI tháng 10).",
-        "inputs": [("task:bao_cao_ngay", "Báo cáo đầu ngày – tin số liệu hằng ngày trên Vala"),
-                   ("task:thong_ke_thu7", "Số liệu HTKH Thứ 7 – ảnh Thứ 7 trên Vala"),
+        "inputs": [("task:bao_cao_ngay", "Báo cáo đầu ngày – tab Số liệu đầu ngày"),
+                   ("task:thong_ke_thu7", "Số liệu HTKH Thứ 7 – tab Số liệu HTKH Thứ 7"),
                    ("cc:le", "Ngưỡng tỷ lệ đáp ứng")],
         "outputs": [(None, "Excel KPI tháng")],
     },

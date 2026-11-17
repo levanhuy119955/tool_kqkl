@@ -4620,7 +4620,7 @@ def public_roster_home():
 
 
 @app.get("/lich-truc/{group_id}", response_class=HTMLResponse)
-def public_roster_page(group_id: int, k: str = ""):
+def public_roster_page(request: Request, group_id: int, k: str = ""):
     """Kho ảnh lịch đã chốt (T7–CN, ca ngày thường, lễ): lọc loại / thời gian, tìm theo tên NV (lọc ở trình duyệt).
     ?k=<mã> mở thẳng 1 lịch (link cũ)"""
     import json
@@ -4657,7 +4657,7 @@ def public_roster_page(group_id: int, k: str = ""):
                       ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Lịch trực Phòng 1", _PUBLIC_ROSTER_BODY, f'<script id="roster-data" type="application/json">{data}</script>'
-        + _PUBLIC_ROSTER_JS, group_id=group_id))
+        + _PUBLIC_ROSTER_JS, group_id=group_id, request=request))
 
 
 @app.get("/lich-truc/{group_id}/anh/{name}")
@@ -4723,7 +4723,7 @@ def public_thu7_page(request: Request, group_id: int):
                        "base": f"/lich-truc/{group_id}/so-lieu-thu7"}, ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Số liệu HTKH Thứ 7", _THU7_BODY, f'<script id="thu7-data" type="application/json">{data}</script>' + _THU7_JS,
-        group_id=group_id, active="thu7", sub=" · ".join(filter(None, (
+        group_id=group_id, active="thu7", request=request, sub=" · ".join(filter(None, (
             "Số liệu hỗ trợ khách hàng ngày Thứ 7 · tool tự lưu sáng Thứ 2, sửa tay được", _sheet_import_note("thu7", group_id))))))
 
 
@@ -4770,6 +4770,66 @@ def public_thu7_file(group_id: int, name: str):
                         headers={"Content-Disposition": f'attachment; filename="{filename}"'})
     return FileResponse(thu7_store.cached_png(group_id, stem), media_type="image/png", filename=filename,
                         headers={"Cache-Control": "no-cache"})
+
+
+# ---------- Tab "Số liệu đầu ngày" (anh HuyLV 17/11): nội dung tin Báo cáo đầu ngày từng ngày – task Báo cáo đầu ngày tự
+# lưu, task KPI tháng đọc ở đây thay vì Vala. Chỉ Quản trị (admin web) xem / sửa ----------
+_WEEKDAY_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
+
+
+def _ngay_admin(user):
+    if not user or not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Tab Số liệu đầu ngày chỉ dành cho Quản trị.")
+    return user
+
+
+@app.get("/lich-truc/{group_id}/so-lieu-dau-ngay", response_class=HTMLResponse)
+def public_ngay_page(request: Request, group_id: int):
+    import json
+
+    from web import ngay_store
+
+    _thu7_group(group_id)
+    user = _session(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    _ngay_admin(user)
+    try:
+        note = ngay_store.backfill_from_runs(group_id)      # lần đầu: lấy các lượt Báo cáo đầu ngày cũ trên máy chủ
+    except Exception:
+        logging.getLogger("ppc_web").exception("Không lấy được số liệu đầu ngày từ lượt cũ (nhóm %s)", group_id)
+        note = "⚠ Chưa lấy được số liệu từ các lượt cũ (xem server.log)"
+    items = []
+    for day_iso, rec in sorted(ngay_store.load(group_id).items(), reverse=True):
+        day = datetime.fromisoformat(day_iso).date()
+        items.append({"day": day_iso, "title": f"{_WEEKDAY_VI[day.weekday()]} {day:%d/%m/%Y}", "text": rec.get("text") or "",
+                      "edited": bool(rec.get("edited")),
+                      "meta": f"Cập nhật {rec.get('updated_at', '')}" + (f" · {rec['updated_by']}" if rec.get("updated_by") else ""),
+                      "log": (rec.get("log") or [])[-10:][::-1]})
+    data = json.dumps({"items": items, "csrf": user["csrf_token"], "base": f"/lich-truc/{group_id}/so-lieu-dau-ngay"},
+                      ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(_public_roster_page(
+        "Số liệu đầu ngày", _NGAY_BODY, f'<script id="ngay-data" type="application/json">{data}</script>' + _NGAY_JS,
+        group_id=group_id, active="ngay", request=request, sub=" · ".join(filter(None, (
+            "Nội dung tin Báo cáo số liệu HTKH đầu ngày · tool tự lưu mỗi lượt · Báo cáo KPI tháng đọc ở đây · chỉ Quản trị thấy", note)))))
+
+
+@app.post("/lich-truc/{group_id}/so-lieu-dau-ngay/{day}")
+async def public_ngay_save(request: Request, group_id: int, day: str):
+    from web import ngay_store
+
+    _thu7_group(group_id)
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    _ngay_admin(user)
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Dữ liệu gửi lên không hợp lệ.")
+        ngay_store.apply_edit(group_id, day, payload.get("text"), user["acc"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True}
 
 
 # ---------- Tab "Tổng hợp NS Phòng 1" (thay Google Sheet 'TH NS PHONG 1' – anh HuyLV 16/11): ai cũng xem / tải ảnh / Excel,
@@ -4824,7 +4884,7 @@ def public_ns_page(request: Request, group_id: int, m: str = ""):
                          ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Tổng hợp NS Phòng 1", _NS_BODY, f'<script id="ns-data" type="application/json">{payload}</script>' + _NS_JS,
-        group_id=group_id, active="ns",
+        group_id=group_id, active="ns", request=request,
         sub=" · ".join(filter(None, ("Nhân sự Phòng 1 theo ngày · tool tự tạo bảng mỗi ngày làm việc (Thứ 7 theo lịch đã chốt), "
                                      "sửa tay được", _sheet_import_note("ns", group_id))))))
 
@@ -4945,7 +5005,7 @@ def public_cc_page(request: Request, group_id: int, w: str = "", view: str = "",
         "base": f"/lich-truc/{group_id}/cham-cong"}, ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Chấm công Phòng 1", _CC_BODY, f'<script id="cc-data" type="application/json">{payload}</script>' + _CC_JS,
-        group_id=group_id, active="cc", sub=" · ".join(filter(None, (
+        group_id=group_id, active="cc", request=request, sub=" · ".join(filter(None, (
             "Chấm công, giờ làm thêm, care chat theo tuần (Thứ 6 → Thứ 5) · mọi NV tự sửa, lưu ngay từng ô", note)))))
 
 
@@ -5041,7 +5101,7 @@ def public_dk_page(request: Request, group_id: int):
         ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Đăng ký trực lễ", _DK_BODY, f'<script id="dk-data" type="application/json">{payload}</script>' + _DK_JS,
-        group_id=group_id, active="dk", sub="Danh sách đang Mở: gõ acc của bạn rồi bấm Đăng ký · đã Khóa thì không đăng ký thêm được · dữ liệu được giữ để xếp lịch trực Lễ"))
+        group_id=group_id, active="dk", request=request, sub="Danh sách đang Mở: gõ acc của bạn rồi bấm Đăng ký · đã Khóa thì không đăng ký thêm được · dữ liệu được giữ để xếp lịch trực Lễ"))
 
 
 @app.post("/lich-truc/{group_id}/dang-ky-truc")
@@ -5063,13 +5123,16 @@ async def public_dk_save(request: Request, group_id: int):
 
 
 def _public_roster_page(title, content, script="", group_id=None, active="lich",
-                        sub="Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch") -> str:
+                        sub="Ảnh lịch trực đã chốt · tự cập nhật mỗi lần chốt lịch", request=None) -> str:
     tabs = ""
     if group_id is not None:        # thanh tab: Lịch trực | Số liệu HTKH Thứ 7 (anh HuyLV 16/11)
         links = (("lich", f"/lich-truc/{group_id}", "Lịch trực"), ("thu7", f"/lich-truc/{group_id}/so-lieu-thu7", "Số liệu HTKH Thứ 7"),
                  ("ns", f"/lich-truc/{group_id}/tong-hop-ns", "Tổng hợp NS Phòng 1"),
                  ("cc", f"/lich-truc/{group_id}/cham-cong", "Chấm công"),
                  ("dk", f"/lich-truc/{group_id}/dang-ky-truc", "Đăng ký trực"))
+        user = _session(request) if request is not None else None
+        if user and user["is_admin"]:     # tab Số liệu đầu ngày: chỉ Quản trị (anh HuyLV 17/11)
+            links += (("ngay", f"/lich-truc/{group_id}/so-lieu-dau-ngay", "Số liệu đầu ngày"),)
         tabs = '<nav class="tabs">' + "".join(
             f'<a href="{href}"' + (' aria-current="page"' if key == active else "") + f">{text}</a>"
             for key, href, text in links) + "</nav>"
@@ -5409,6 +5472,72 @@ _THU7_JS = """<script>
     try {
       const r = await fetch(`${D.base}/${day}`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
         body: JSON.stringify({ shifts, note: $("ed-note").value }) });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.detail || `Lỗi ${r.status}`); }
+      location.reload();
+    } catch (err) { $("ed-err").textContent = err.message; }
+    finally { $("ed-save").disabled = false; }
+  });
+})();
+</script>"""
+
+_NGAY_BODY = """
+<div class="bar"><span class="count" id="count"></span><span style="flex:1"></span><span id="acts"></span></div>
+<div class="t7list" id="list"></div>
+<dialog class="edit" id="ed" aria-labelledby="ed-title"><form id="ed-form" method="dialog">
+  <h2 id="ed-title"></h2>
+  <label id="ed-day-row" hidden>Ngày báo cáo <input type="date" id="ed-day"></label>
+  <label>Nội dung báo cáo<textarea id="ed-text" maxlength="8000" rows="16"></textarea></label>
+  <p class="sub">Báo cáo KPI tháng đọc dòng "- Tỷ lệ đáp ứng: x%", giải trình ngay dưới và dòng "- Xử lý DSKH". Đã sửa tay thì lượt task sau không ghi đè.</p>
+  <div class="eact"><span class="eerr" id="ed-err" role="alert"></span>
+    <button class="btn" type="button" id="ed-cancel">Hủy</button><button class="btn primary" type="submit" id="ed-save">Lưu</button></div>
+</form></dialog>
+"""
+
+_NGAY_JS = """<script>
+(() => {
+  const D = JSON.parse(document.getElementById("ngay-data").textContent);
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  $("count").textContent = `${D.items.length} ngày`;
+  const add = el("button", "btn", "+ Thêm ngày"); add.type = "button"; add.onclick = () => openEd(null);
+  $("acts").append(add);
+  const list = $("list");
+  if (!D.items.length) list.append(el("p", "empty", "Chưa có số liệu ngày nào."));
+  D.items.forEach((x) => {
+    const card = el("article", "card");
+    const head = el("header");
+    head.append(el("h3", "", x.title));
+    if (x.edited) head.append(el("span", "tag t-type", "Đã sửa tay"));
+    head.append(el("span", "meta", x.meta));
+    const pre = el("pre", "", x.text); pre.style.cssText = "white-space:pre-wrap;margin:8px 0;font:inherit";
+    const more = el("details", "t7more");
+    more.append(el("summary", "", "Lịch sử sửa"));
+    const ul = el("ul"); x.log.forEach((l) => ul.append(el("li", "", `${l.at} · ${l.by || "tool"} · ${l.what}`)));
+    more.append(ul);
+    const foot = el("footer");
+    const b = el("button", "btn", "✎ Sửa"); b.type = "button"; b.onclick = () => openEd(x); foot.append(b);
+    card.append(head, pre, more, foot);
+    list.append(card);
+  });
+  let cur = null;
+  const openEd = (x) => {
+    cur = x;
+    $("ed-title").textContent = x ? "Sửa báo cáo " + x.title : "Thêm báo cáo 1 ngày";
+    $("ed-day-row").hidden = !!x;
+    $("ed-day").value = "";
+    $("ed-text").value = x ? x.text : "";
+    $("ed-err").textContent = "";
+    $("ed").showModal();
+  };
+  $("ed-cancel").onclick = () => $("ed").close();
+  $("ed-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const day = cur ? cur.day : $("ed-day").value;
+    if (!day) { $("ed-err").textContent = "Chọn ngày báo cáo."; return; }
+    $("ed-save").disabled = true;
+    try {
+      const r = await fetch(`${D.base}/${day}`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
+        body: JSON.stringify({ text: $("ed-text").value }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.detail || `Lỗi ${r.status}`); }
       location.reload();
     } catch (err) { $("ed-err").textContent = err.message; }

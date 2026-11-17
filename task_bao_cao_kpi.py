@@ -823,8 +823,31 @@ def _process_collected(texts, images, weekday_needed, saturday_needed, problems,
     return collected, problems
 
 
+def collect_from_store(weeks, day_text, log_callback):
+    """PPC Web: lấy nội dung báo cáo từng ngày từ tab Số liệu đầu ngày / Số liệu HTKH Thứ 7 (trang Lịch trực) thay vì Vala.
+    day_text(date) -> (nội dung | None, tên nguồn). Tách số bằng đúng parse_report_text như tin Vala."""
+    collected, problems = {}, []
+    for w in weeks:
+        for d in w["days"]:
+            d_str = d.strftime("%d/%m/%Y")
+            text, source = day_text(d)
+            if not text:
+                collected[d_str] = {"missing": True}
+                problems.append(f"{d_str}: chưa có số liệu trên tab {source} (Lịch trực)")
+                log_callback(f"[DATA] [-] Chưa có {d_str} trên tab {source} -> để trống.")
+                continue
+            info = parse_report_text(text)
+            info["source"] = source
+            collected[d_str] = info
+            for warn in info["warnings"]:
+                problems.append(f"{d_str}: {warn}")
+            log_callback(f"[DATA] [+] {d_str}: tỷ lệ {info['rate']}% | tồn việc {info['violation']} NV ({source})")
+    return collected, problems
+
+
 # ==================== LUỒNG CHÍNH ====================
-def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, vala_pass=None, log_callback=print, stop_event=None, pause_event=None):
+def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, vala_pass=None, log_callback=print, stop_event=None, pause_event=None,
+                        day_text=None):
     """Trả về số mục cần kiểm tra (ngày thiếu dữ liệu / đọc không chắc chắn). Lỗi nặng -> raise."""
     today = datetime.date.today()
     if not target_month:
@@ -847,9 +870,14 @@ def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, val
     tong_nv, tong_nv_src = find_total_staff(ws, so_tuan)
     log_callback(f"[KPI] Tổng NV dùng để tính tỷ lệ vi phạm: {tong_nv:g} (lấy từ {tong_nv_src})")
 
-    vala_data, problems = crawl_vala_data(weeks, vala_user, vala_pass, log_callback, stop_event, pause_event)
+    if day_text:            # PPC Web: đọc tab Lịch trực, không vào Vala
+        vala_data, problems = collect_from_store(weeks, day_text, log_callback)
+        src = "tab Số liệu đầu ngày / Số liệu HTKH Thứ 7"
+    else:
+        vala_data, problems = crawl_vala_data(weeks, vala_user, vala_pass, log_callback, stop_event, pause_event)
+        src = "Vala"
     if all(info.get("missing") for info in vala_data.values()):
-        raise RuntimeError("Không lấy được dữ liệu ngày nào trên Vala (xem log phía trên).")
+        raise RuntimeError(f"Không lấy được dữ liệu ngày nào trên {src} (xem log phía trên).")
 
     # ==================== 1. GHI BẢNG CHI TIẾT ====================
     log_callback("[KPI] Ghi dữ liệu vào Bảng Chi Tiết...")
@@ -875,7 +903,7 @@ def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, val
             rate_val = info.get("rate")
             if info.get("missing"):
                 # Đánh dấu ngay trong Excel để người xem biết ô trống là do THIẾU dữ liệu
-                safe_write_cell(ws, r_rate, col, None, comment_text="⚠ Không lấy được số liệu ngày này trên Vala - cần nhập tay.")
+                safe_write_cell(ws, r_rate, col, None, comment_text="⚠ Không lấy được số liệu ngày này - cần nhập tay.")
             elif rate_val is not None:
                 notes = [info.get("rate_comment", "")] + [f"⚠ {x}" for x in info.get("warnings", [])]
                 safe_write_cell(ws, r_rate, col, rate_val / 100.0, num_format='0.00%',

@@ -64,7 +64,7 @@ TASK_CATALOG = (
     ("tong_ket_mail", "Tổng kết xử lý mail gửi phụ trách", "Báo cáo"),
     ("ra_soat_tvan_ivan", "Rà soát TVAN / IVAN", "Báo cáo"),
     ("thong_ke_loi", "Thống kê lỗi CKS, IVAN, TVAN theo tháng", "Báo cáo"),
-    ("bao_cao_kpi", "Tự động lập Báo cáo KPI tháng (Vala & OCR Thứ 7)", "Báo cáo"),
+    ("bao_cao_kpi", "Tự động lập Báo cáo KPI tháng", "Báo cáo"),
     ("hau_kiem_icd", "Hậu kiểm trạng thái/tình huống KT ICD HTKH Phòng 1", "CCS"),
     ("chuyen_viec_59", "Tự động mở nhận việc & phân chia hồ sơ Work 59", "CCS"),
     ("gan_thu_chua_xac_dinh", "Gán thư chưa xác định", "CCS"),
