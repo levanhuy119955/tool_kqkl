@@ -46,18 +46,20 @@ def _counts(gtx, mai) -> dict:
         r = e.get("result", "")
         c["manual" if r in MANUAL else r if r in c else "error"] += 1
     k = {"done": 0, "nv": 0, "wait": 0, "error": 0, "dry": 0, "skip": 0}
-    reasons = {}
     for e in mai:
-        kind = e.get("kind") if e.get("kind") in k else "error"
-        k[kind] += 1
-        if kind in ("nv", "wait"):
-            # cùng cách gom lý do với tab 📊 Tổng kết (server.api_mail_ai_summary)
-            why = reason_key(e.get("result", ""))
-            reasons[why] = reasons.get(why, 0) + 1
+        k[e.get("kind") if e.get("kind") in k else "error"] += 1
     return {"g": c, "g_total": c["assigned"] + c["created"] + c["manual"] + c["error"], "g_done": c["assigned"] + c["created"],
-            "m": k, "m_total": k["done"] + k["nv"] + k["wait"] + k["error"], "m_nv": k["nv"] + k["wait"],
-            "top": sorted(reasons.items(), key=lambda x: -x[1])[:3],
-            "other": sum(sorted(reasons.values(), reverse=True)[3:])}      # lý do ngoài top 3 -> 1 dòng, tổng đủ 100%
+            "m": k, "m_total": k["done"] + k["nv"] + k["wait"] + k["error"], "m_nv": k["nv"] + k["wait"]}
+
+
+def report_days(day, n=10) -> list:
+    """n ngày liền trước (bỏ Chủ nhật, Thứ 7 vẫn tính – phụ trách 17/11) + ngày day ở cuối"""
+    out, d = [], day
+    while len(out) < n:
+        d -= datetime.timedelta(days=1)
+        if d.weekday() != 6:
+            out.append(d)
+    return out[::-1] + [day]
 
 
 def build_message(day, now_hm, gtx, mai) -> str:
@@ -82,64 +84,75 @@ def build_message(day, now_hm, gtx, mai) -> str:
         lines.append(f"   - Lỗi: {k['error']}")
     if k["dry"]:
         lines.append(f"   - Chạy thử (chưa làm thật): {k['dry']}")
-    if s["top"]:
-        lines.append("   - Lý do chuyển NV nhiều nhất: " + "; ".join(f"{why} ({n})" for why, n in s["top"])
-                     + (f"; lý do khác ({s['other']})" if s["other"] else ""))
     return "\n".join(lines)
 
 
-def build_html(day, now_hm, gtx, mai) -> str:
-    """Cùng số liệu với build_message, dạng bảng (phụ trách đọc tin chữ khó – anh HuyLV 09/11) -> chụp ảnh gửi Vala"""
+def build_html(day, now_hm, gtx_all, mai_all) -> str:
+    """Bảng so sánh theo ngày: 10 ngày liền trước (bỏ CN) + ngày day ở cột cuối; phần SỐ LƯỢNG rồi phần TỶ LỆ
+    (phụ trách 17/11). gtx_all / mai_all: toàn bộ nhật ký, tự lọc theo từng ngày -> chụp ảnh gửi Vala"""
     import html
-    s = _counts(gtx, mai)
-    c, k, handled, done, total = s["g"], s["m"], s["g_total"], s["g_done"], s["m_total"]
-    rows = []                                        # (nhãn đã escape, số, tỉ lệ, kiểu dòng)
+    days = report_days(day)
+    stats = [_counts(_today(gtx_all, d), _today(mai_all, d)) for d in days]
+    rows = []                                        # (nhãn, [ô từng ngày] | None = dòng tiêu đề mục, kiểu dòng)
 
     def sec(title):
-        rows.append((html.escape(title), "", "", "sec"))
+        rows.append((title, None, "sec"))
 
-    def row(label, n, whole=None, kind="", indent=False, show_zero=True):
-        if n or show_zero:
-            rows.append((("&nbsp;" * 6 if indent else "") + html.escape(label), str(n),
-                         _pct(n, whole) if whole is not None else "", kind))
+    def num(label, get, kind="", hide_zero=False):
+        vals = [get(s) for s in stats]
+        if any(vals) or not hide_zero:
+            rows.append((label, [str(v) for v in vals], kind))
 
-    sec("1. Gán thư chưa xác định")
-    row("Tổng thư đã xét", handled, kind="total")
-    row("Tool gán được", done, handled, "good")
-    row("trong đó tạo hồ sơ mới", c["created"], indent=True, show_zero=False)
-    row("Cần NV gán tay", c["manual"], handled, "warn")
-    row("Lỗi (thử lại lượt sau)", c["error"], handled, "bad", show_zero=False)
-    row("Thư rác bỏ qua (không tính)", c["spam"], show_zero=False)
-    row("Chạy thử (chưa gán thật)", c["dry"], show_zero=False)
-    sec("2. Xử lý mail tự động (AI)")
-    row("Tổng hồ sơ", total, kind="total")
-    row("AI xử lý xong", k["done"], total, "good")
-    row("Chuyển NV", s["m_nv"], total, "warn")
-    row("Lỗi", k["error"], total, "bad", show_zero=False)
-    row("Chạy thử (chưa làm thật)", k["dry"], show_zero=False)
-    if s["top"]:
-        sec("Lý do chuyển NV nhiều nhất")
-        for why, n in s["top"]:
-            row(why, n, s["m_nv"])
-        row("Lý do khác", s["other"], s["m_nv"], show_zero=False)
+    def pct(label, part, whole, kind="", hide_zero=False):
+        if any(part(s) for s in stats) or not hide_zero:
+            rows.append((label, [_pct(part(s), whole(s)) for s in stats], kind))
+
+    g_total, m_total = (lambda s: s["g_total"]), (lambda s: s["m_total"])
+    sec("SỐ LƯỢNG – 1. Gán thư chưa xác định")
+    num("Tổng thư đã xét", g_total, "total")
+    num("Tool gán được", lambda s: s["g_done"], "good")
+    num("Cần NV gán tay", lambda s: s["g"]["manual"], "warn")
+    num("Lỗi (thử lại lượt sau)", lambda s: s["g"]["error"], "bad", hide_zero=True)
+    num("Thư rác bỏ qua (không tính)", lambda s: s["g"]["spam"], hide_zero=True)
+    num("Chạy thử (chưa gán thật)", lambda s: s["g"]["dry"], hide_zero=True)
+    sec("SỐ LƯỢNG – 2. Xử lý mail tự động (AI)")
+    num("Tổng hồ sơ", m_total, "total")
+    num("AI xử lý xong", lambda s: s["m"]["done"], "good")
+    num("Chuyển NV", lambda s: s["m_nv"], "warn")
+    num("Lỗi", lambda s: s["m"]["error"], "bad", hide_zero=True)
+    num("Chạy thử (chưa làm thật)", lambda s: s["m"]["dry"], hide_zero=True)
+    sec("TỶ LỆ – 1. Gán thư chưa xác định")
+    pct("Tool gán được", lambda s: s["g_done"], g_total, "good")
+    pct("Cần NV gán tay", lambda s: s["g"]["manual"], g_total, "warn")
+    pct("Lỗi", lambda s: s["g"]["error"], g_total, "bad", hide_zero=True)
+    sec("TỶ LỆ – 2. Xử lý mail tự động (AI)")
+    pct("AI xử lý xong", lambda s: s["m"]["done"], m_total, "good")
+    pct("Chuyển NV", lambda s: s["m_nv"], m_total, "warn")
+    pct("Lỗi", lambda s: s["m"]["error"], m_total, "bad", hide_zero=True)
+
     color = {"good": "#1b7f3b", "warn": "#b26a00", "bad": "#c62828", "total": "#000"}
+    wd = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+    head = "".join(f"<th class='{'cur' if d == day else ''}'>{wd[d.weekday()]}<br>{d:%d/%m}</th>" for d in days)
     body = []
-    for label, n, pct, kind in rows:
-        if kind == "sec":
-            body.append(f'<tr class="sec"><td colspan="3">{label}</td></tr>')
-        else:
-            st = f' style="color:{color[kind]};font-weight:bold"' if kind in color else ""
-            body.append(f'<tr><td>{label}</td><td class="n"{st}>{n}</td><td class="n"{st}>{pct}</td></tr>')
+    for label, cells, kind in rows:
+        if cells is None:
+            body.append(f'<tr class="sec"><td colspan="{len(days) + 1}">{html.escape(label)}</td></tr>')
+            continue
+        st = f"color:{color[kind]};font-weight:bold;" if kind in color else ""
+        tds = "".join(f'<td class="n{" cur" if d == day else ""}" style="{st}">{v}</td>' for d, v in zip(days, cells))
+        body.append(f"<tr><td>{html.escape(label)}</td>{tds}</tr>")
     return ("<!doctype html><html><head><meta charset='utf-8'><style>"
             "body{margin:0;padding:12px;background:#fff;font:15px Arial,'Segoe UI',sans-serif;color:#000}"
-            "table{border-collapse:collapse;min-width:460px}"
-            "td,th{border:1px solid #c9c9c9;padding:5px 10px}"
-            "th{background:#1f4e79;color:#fff;text-align:left}"
+            "table{border-collapse:collapse}"
+            "td,th{border:1px solid #c9c9c9;padding:5px 8px}"
+            "th{background:#1f4e79;color:#fff;text-align:center;font-weight:normal}th.cur{font-weight:bold;background:#0d3357}"
+            "td.cur{background:#fff7d6}"
             ".cap td{background:#1f4e79;color:#fff;font-weight:bold;font-size:16px}"
             ".sec td{background:#dde8f3;font-weight:bold}.n{text-align:right;white-space:nowrap}"
             "</style></head><body><table id='tbl'>"
-            f"<tr class='cap'><td colspan='3'>TỔNG KẾT XỬ LÝ MAIL {day:%d/%m/%Y} (tính tới {html.escape(now_hm)})</td></tr>"
-            "<tr><th>Hạng mục</th><th>Số lượng</th><th>Tỷ lệ</th></tr>" + "".join(body) + "</table></body></html>")
+            f"<tr class='cap'><td colspan='{len(days) + 1}'>TỔNG KẾT XỬ LÝ MAIL {day:%d/%m/%Y} (tính tới {html.escape(now_hm)})"
+            f" – so với {len(days) - 1} ngày trước</td></tr>"
+            "<tr><th style='text-align:left'>Hạng mục</th>" + head + "</tr>" + "".join(body) + "</table></body></html>")
 
 
 def render_image(html_text, out_path) -> str:
@@ -148,7 +161,7 @@ def render_image(html_text, out_path) -> str:
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True)
         try:
-            page = browser.new_page(viewport={"width": 900, "height": 900}, device_scale_factor=1.5)
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, device_scale_factor=1.5)
             page.set_content(html_text, wait_until="load")
             page.locator("#tbl").screenshot(path=str(out_path))
         finally:
@@ -165,9 +178,9 @@ def _run(ctx):
     now = datetime.datetime.now()
     day = ctx.params.get("day") or now.date()           # bấm tay chọn ngày cũ để gửi lại báo cáo ngày đó
     upto = now.strftime("%H:%M") if day >= now.date() else "hết ngày"
-    gtx = _today(g.read_journal(_group_dir(ctx.group_id, "gan_thu_chua_xac_dinh") / g.JOURNAL_FILE), day)
-    mai = _today(g.read_journal(_group_dir(ctx.group_id, "xu_ly_mail_ai") / JOURNAL_FILE), day)
-    message = build_message(day, upto, gtx, mai)
+    gtx_all = g.read_journal(_group_dir(ctx.group_id, "gan_thu_chua_xac_dinh") / g.JOURNAL_FILE)
+    mai_all = g.read_journal(_group_dir(ctx.group_id, "xu_ly_mail_ai") / JOURNAL_FILE)
+    message = build_message(day, upto, _today(gtx_all, day), _today(mai_all, day))
     ctx.log("[Tổng kết] 📋 Nội dung:")
     for line in message.splitlines():
         ctx.log(f"    {line}")
@@ -180,7 +193,7 @@ def _run(ctx):
         image = Path(get_output_dir()) / f"Tong_ket_mail_{day:%d_%m_%Y}_{now:%H%M}.png"
         text = f"Tổng kết xử lý mail {day:%d/%m/%Y} (tính tới {upto}) – chi tiết trong bảng"
         try:
-            render_image(build_html(day, upto, gtx, mai), image)
+            render_image(build_html(day, upto, gtx_all, mai_all), image)
             ctx.log(f"[Tổng kết] Đã chụp ảnh bảng: {image.name}")
         except Exception as exc:
             ctx.log(f"[Tổng kết] [!] Không chụp được ảnh bảng ({str(exc).splitlines()[0][:150]}) -> gửi tin chữ.")

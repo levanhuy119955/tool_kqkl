@@ -18,7 +18,7 @@ def test_build_message_counts():
     assert "Xử lý mail tự động (AI): 5 hồ sơ" in msg
     assert "AI xử lý xong: 3 (60%)" in msg
     assert "Chuyển NV: 2 (40%)" in msg
-    assert "Độ tin cậy thấp (1)" in msg
+    assert "Lý do" not in msg and "Độ tin cậy" not in msg     # bỏ phần lý do (phụ trách 17/11)
 
 
 def test_empty_day_and_filter():
@@ -28,23 +28,28 @@ def test_empty_day_and_filter():
     assert _today(rows, datetime.date(2026, 11, 9)) == rows[:1]
 
 
+def test_report_days_skip_sunday():
+    from web.tasks.tong_ket_mail import report_days
+    days = report_days(datetime.date(2026, 11, 17))          # T3
+    assert len(days) == 11 and days[-1] == datetime.date(2026, 11, 17)
+    assert all(d.weekday() != 6 for d in days)               # bỏ CN
+    assert datetime.date(2026, 11, 14) in days               # T7 vẫn tính
+    assert days[0] == datetime.date(2026, 11, 5)
+
+
 def test_build_html_table():
     from web.tasks.tong_ket_mail import build_html
-    gtx = [{"result": "assigned"}, {"result": "created"}, {"result": "low_score"}, {"result": "spam"}]
-    mai = [{"kind": "done"}, {"kind": "nv", "result": "Chuyển NV A: AI chưa chắc <x>"}, {"kind": "error"}]
+    at, old = "2026-11-09T10:00:00", "2026-11-07T10:00:00"   # 07/11 = T7
+    gtx = [{"at": at, "result": r} for r in ("assigned", "created", "low_score", "spam")] + [{"at": old, "result": "assigned"}]
+    mai = [{"at": at, "kind": "done"}, {"at": at, "kind": "nv", "result": "Chuyển NV A: AI chưa chắc <x>"},
+           {"at": at, "kind": "error"}, {"at": "2026-11-08T10:00:00", "kind": "done"}]   # 08/11 = CN -> không có cột
     h = build_html(datetime.date(2026, 11, 9), "16:47", gtx, mai)
-    assert "TỔNG KẾT XỬ LÝ MAIL 09/11/2026 (tính tới 16:47)" in h
-    assert ">Tool gán được</td>" in h and ">67%</td>" in h          # 2/3 thư
-    assert "Lý do chuyển NV nhiều nhất" in h and "AI chưa chắc &lt;x&gt;" in h   # lý do được escape
-    assert "Chạy thử" not in h                                       # dòng 0 ẩn
-
-
-def test_reasons_other_row_sums_to_total():
-    from web.tasks.tong_ket_mail import build_html
-    mai = [{"kind": "nv", "result": f"Chuyển NV A: lý do {c}"} for c in "aaaaabbbcdef"]   # 12 hồ sơ, 6 lý do
-    h = build_html(datetime.date(2026, 11, 9), "16:47", [], mai)
-    assert ">Lý do khác</td>" in h and ">25%</td>" in h                 # d, e, f = 3/12 ngoài top 3
-    assert "lý do khác (3)" in build_message(datetime.date(2026, 11, 9), "16:47", [], mai)
+    assert "TỔNG KẾT XỬ LÝ MAIL 09/11/2026 (tính tới 16:47) – so với 10 ngày trước" in h
+    assert "T7<br>07/11" in h and "08/11" not in h and "T2<br>09/11" in h
+    assert h.index("SỐ LƯỢNG") < h.index("TỶ LỆ")
+    assert ">67%</td>" in h                                   # tool gán được 2/3 thư hôm nay
+    assert "Lý do" not in h and "AI chưa chắc" not in h
+    assert "Chạy thử" not in h                                # dòng toàn 0 ẩn
 
 
 def test_reason_key_keeps_full_department():
