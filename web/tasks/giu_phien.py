@@ -189,6 +189,9 @@ def refresh_all(ctx):
                 change = update_status(status, acc, kind, alive, now)
                 if change:
                     ctx.log(f"[!] {change}")
+                elif not alive:         # đã báo ở lượt trước: vẫn ghi 1 dòng để ô "cần lưu ý" đếm đúng
+                    ctx.log(f"[!] {acc} – {KINDS[kind]}: vẫn hết phiên từ {(status[acc][kind].get('dead_at') or '?')[:16].replace('T', ' ')}"
+                            " – chạy 'Đăng nhập lại' để lưu phiên mới.")
                 if not alive:
                     dead.append(f"{acc} {KINDS[kind]}")
                     st = status[acc][kind]
