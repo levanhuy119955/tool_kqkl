@@ -5598,6 +5598,7 @@ _CC_BODY = """
   <label class="me-pick">Tôi là <select id="me" aria-label="Tôi là"><option value="">– chọn tên –</option></select></label>
   <span class="ccst" id="st" role="status" aria-live="polite"></span><span style="flex:1"></span>
   <button class="btn" type="button" id="wk-new" hidden>+ Tạo tuần mới</button>
+  <button class="btn" type="button" id="cc-copy" title="Chép bảng đang xem để dán (Ctrl+V) vào Excel">📋 Copy</button>
   <a class="btn" id="wk-xlsx" download>⬇ Excel tuần</a></div>
 <nav class="seg" id="seg" aria-label="Bảng"></nav>
 <section id="pane"></section>
@@ -5857,6 +5858,36 @@ _CC_JS = """<script>
     if (document.hidden || !W || tab === "tong" || document.activeElement?.tagName === "INPUT") return;
     try { const r = await fetch(`${D.base}/${D.key}.json`); if (r.ok) { W = await r.json(); render(); } } catch (e) {}
   });
+  // 📋 Copy: chép các bảng đang xem (giá trị ô, bỏ nút / ô chọn) dạng HTML + TSV để dán vào Excel
+  $("cc-copy").onclick = async () => {
+    const src = [...$("pane").querySelectorAll("table")];
+    if (!src.length) { status("Không có bảng để copy.", true); return; }
+    const html = [], text = [];
+    src.forEach((t) => {
+      const c = t.cloneNode(true), oi = t.querySelectorAll("input");
+      c.querySelectorAll("input").forEach((i, k) => { const v = oi[k].value;      // clone không giữ giá trị đang gõ -> lấy từ bảng gốc
+        i.replaceWith(oi[k].type === "number" && v !== "" ? fmt(Number(v)) : v); });
+      c.querySelectorAll("td").forEach((td) => { const nm = td.querySelectorAll(".rn span");
+        if (nm.length) td.textContent = [...nm].map((x) => x.textContent).join(", "); });   // lịch 17h: gộp tên trong 1 ô
+      c.querySelectorAll("select, button.mini, .you").forEach((x) => x.remove());
+      c.querySelectorAll("button").forEach((x) => x.replaceWith(x.textContent));
+      c.querySelectorAll("small").forEach((x) => x.prepend(" "));
+      c.setAttribute("border", "1");
+      html.push(c.outerHTML);
+      text.push([...c.rows].map((r) => [...r.cells].map((x) => x.textContent.trim() + "\\t".repeat(x.colSpan - 1)).join("\\t")).join("\\n"));
+    });
+    const h = html.join("<br>"), tx = text.join("\\n\\n");
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([h], { type: "text/html" }),
+        "text/plain": new Blob([tx], { type: "text/plain" }) })]);
+    } catch (e) {        // trình duyệt chặn Clipboard API: chọn bảng tạm rồi execCommand
+      const box = el("div"); box.innerHTML = h; box.style.cssText = "position:fixed;left:-9999px;top:0"; document.body.append(box);
+      const r = document.createRange(), sel = getSelection(); r.selectNodeContents(box); sel.removeAllRanges(); sel.addRange(r);
+      const ok = document.execCommand("copy"); sel.removeAllRanges(); box.remove();
+      if (!ok) { status("Trình duyệt chặn copy – dùng ⬇ Excel tuần.", true); return; }
+    }
+    status("Đã copy bảng – dán (Ctrl+V) vào Excel ✓");
+  };
   fillMe(); render();
 })();
 </script>"""
