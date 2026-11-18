@@ -2362,7 +2362,7 @@ def parse_holiday_file(path: str) -> list:
                 days.append({"date": dates[cc].isoformat(), "lunar": lunar.get(cc, ""), "ca1": ca1, "ca2": ca2,
                              "shared": shared})
             d0, d1 = datetime.date.fromisoformat(days[0]["date"]), datetime.date.fromisoformat(days[-1]["date"])
-            blocks.append({"title": f"{d0:%d/%m/%Y} → {d1:%d/%m/%Y} ({len(days)} ngày)", "sheet": ws.title, "days": days,
+            blocks.append({"title": _hol_span(d0, d1, len(days)), "sheet": ws.title, "days": days,
                            "mode": "count", "notes": fixes})
         blocks += _parse_assigned_blocks(ws, heads, rng_of, val)
     blocks.sort(key=lambda b: b["days"][0]["date"], reverse=True)
@@ -2517,7 +2517,7 @@ def _parse_assigned_blocks(ws, v1_heads, rng_of, val) -> list:
                 title_txt = t
         d0, d1 = datetime.date.fromisoformat(days[0]["date"]), datetime.date.fromisoformat(days[-1]["date"])
         notes = list(fixes) + [f"bỏ qua dòng không rõ ca: '{x}'" for x in sorted(unknown_labels) if x]
-        blocks.append({"title": f"{d0:%d/%m/%Y} → {d1:%d/%m/%Y} ({len(days)} ngày)"
+        blocks.append({"title": _hol_span(d0, d1, len(days))
                                 + (" · ĐÃ XẾP TÊN" if has_names else "") + (f" · {title_txt}" if title_txt else ""),
                        "sheet": ws.title, "days": days, "mode": "assigned" if has_names else "count", "notes": notes})
     return blocks
@@ -2621,6 +2621,11 @@ def load_holiday_finalized(plan: dict):
     return (cells, at, work) if found else None
 
 
+def _hol_span(d0, d1, n) -> str:
+    """Tiêu đề đợt lễ: 1 ngày -> 'dd/mm/yyyy (1 ngày)', nhiều ngày -> 'dd/mm/yyyy → dd/mm/yyyy (n ngày)'"""
+    return f"{d0:%d/%m/%Y} (1 ngày)" if d0 == d1 else f"{d0:%d/%m/%Y} → {d1:%d/%m/%Y} ({n} ngày)"
+
+
 def holiday_push_items(cfg: dict, cells: dict) -> tuple:
     """Bảng nháp lịch lễ -> các ô cần nhập CCS (dòng ca CCS + ca bộ chia việc theo cấu hình 2 ca ngày lễ)"""
     by_id = {s["id"]: s for s in cfg["shifts"]}
@@ -2698,7 +2703,7 @@ th.c0{{width:130px}} .al{{font-weight:400;font-size:11.5px;opacity:.9}} .sh{{fon
 .full{{background:#eaf3de;color:#27500a}} .ex{{background:#eeedfe;color:#3c3489}}
 .legend{{font-size:12px;color:#475569;margin-top:10px;line-height:1.8}}
 </style></head><body><div id="roster">
-<h1>Lịch trực Lễ · {d0:%d/%m} – {d1:%d/%m/%Y} · Phòng 1</h1>
+<h1>Lịch trực Lễ · {f'{d0:%d/%m/%Y}' if d0 == d1 else f'{d0:%d/%m} – {d1:%d/%m/%Y}'} · Phòng 1</h1>
 <p class="sub">{_esc(plan.get('title', ''))}</p>
 <table><thead><tr><th class="c0">Ca / việc</th>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>
 <div class="legend"><span class="tag full">cả ngày 8h–21h</span> làm cả Ca 3 và Ca 4 · <span class="tag ex">+ chat</span> kiêm thêm việc ·
