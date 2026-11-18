@@ -1244,7 +1244,13 @@
           hol.data = {...hol.data, ...res};
           hol.cells = null; hol.work = {}; hol.warnings = (res.notes || []).map((n) => `Import: ${n} – kiểm tra lại.`);
           hol.viewing = "";
-          if (res.finalized) { hol.cells = res.finalized.cells; hol.work = res.finalized.work || {}; hol.viewing = "finalized"; }
+          // file mới -> không mở lịch đã chốt cũ (vẫn có nút 📂); file đã xếp tên -> lấy luôn tên trong file vào bản nháp
+          if (res.plan?.mode === "assigned") {
+            const s = await api(groupPath("/holiday/schedule"), {method: "POST", body: {counts: {}}});
+            hol.cells = s.cells; hol.work = s.work; hol.warnings = [...hol.warnings, ...(s.warnings || [])];
+            hol.dirty = true; hol.viewing = "new"; hol.data.plan = s.plan;
+            holCheck();
+          }
           toast(`Đã import ${block.title}.${res.added_holidays?.length ? ` Thêm ngày lễ: ${res.added_holidays.join(", ")}.` : ""}`);
           await loadState();
           renderPlan();
