@@ -26,7 +26,7 @@ GROUP_LABEL = dict(GROUPS)
 DAY_KINDS = [("wd", "Thứ 2-6"), ("sat", "Thứ 7"), ("sun", "Chủ nhật"), ("hol", "Ngày lễ")]
 DAY_LABEL = dict(DAY_KINDS)
 # Loại ca: quyết định dải hiển thị trên ảnh + cách xếp thứ 7 (cả ngày = ca chiều)
-KINDS = [("early", "Trực sớm"), ("am", "Sáng"), ("pm", "Chiều 13h-17h"), ("ca4", "Ca 4 / trực 12h-20h"),
+KINDS = [("early", "Trực sớm"), ("am", "Sáng"), ("pm", "Chiều 13h-17h"), ("ca4", "Ca 4 (ca ngày từ 12h – giờ theo dòng ca CCS)"),
          ("evening", "Tối"), ("other", "Khác")]
 KIND_LABEL = dict(KINDS)
 PARITY_LABEL = {"chan": "Tuần chẵn", "le": "Tuần lẻ", "": "–"}
@@ -2619,6 +2619,20 @@ def load_holiday_finalized(plan: dict):
                 work[work_key(a, x["date"], sid)] = _saved_work(w)
         at = at or rec.get("_at", "")
     return (cells, at, work) if found else None
+
+
+def weekly_on_holidays(cfg: dict, cells: dict, holidays=None) -> list:
+    """Ca lịch tuần (không phải ca lễ) có người vào ngày lễ – ngày lễ phải xếp ở tab 'Lịch trực Lễ' (anh HuyLV 18/11)
+    cells: {(ngày ISO, id ca): [acc]} -> ['T7 21/11 · Ca ...: A, B']"""
+    import task_kiem_tra_tldu as tl
+
+    holidays = tl.load_holidays() if holidays is None else holidays
+    by_id, out = {s["id"]: s for s in cfg["shifts"]}, []
+    for (d_iso, sid), accs in sorted(cells.items()):
+        shift = by_id.get(sid)
+        if accs and shift and shift.get("days") != "hol" and tl.is_holiday(datetime.date.fromisoformat(d_iso), holidays):
+            out.append(f"{fmt_day(datetime.date.fromisoformat(d_iso))} · {shift['name']}: {', '.join(accs)}")
+    return out
 
 
 def _hol_span(d0, d1, n) -> str:

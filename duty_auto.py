@@ -249,6 +249,16 @@ def extended_shifts(ccs_roster: list, normal_rows: dict, day: datetime.date, sta
     return out
 
 
+def p2_on_duty(ccs_roster: list, at_hm: str, staff_master) -> list:
+    """Người Phòng 2 (Nhân sự dept p2) đang trong ca lúc at_hm theo lịch trực CCS – ngày lễ thêm SML vào hàng đợi tràn
+    (anh HuyLV 18/11). shortcut: chỉ xét tại các mốc của lịch lễ Phòng 1; ca P2 bắt đầu giờ khác thì vào ở mốc kế tiếp"""
+    people, t, out = staff_index(staff_master), _minutes(at_hm), []
+    for r in ccs_roster or []:
+        if _minutes(r["start"]) <= t < _minutes(r["end"]):
+            out += [a for a in r.get("accs") or [] if (people.get(a.lower()) or {}).get("dept") == "p2" and a not in out]
+    return out
+
+
 WEEKDAY_NAMES = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
 
 

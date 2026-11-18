@@ -507,6 +507,16 @@ def read_journal(path) -> list:
     return out
 
 
+def latest_per_day(entries) -> list:
+    """Mỗi thư chỉ đếm 1 lần / ngày theo kết quả MỚI NHẤT trong ngày đó (thư lỗi rồi lượt sau gán được -> chỉ tính Đã gán;
+    lỗi hôm qua, hôm nay gán được -> hôm qua Lỗi, hôm nay Đã gán – anh HuyLV 18/11). Giữ thứ tự nhật ký"""
+    last = {}
+    for i, e in enumerate(entries):
+        last[(str(e.get("at", ""))[:10], e.get("mail_id") or f"#{i}")] = i
+    keep = set(last.values())
+    return [e for i, e in enumerate(entries) if i in keep]
+
+
 def acquire_lock(run_id, is_alive=None) -> str:
     """'' = lấy được khóa; còn lại = lượt khác đang chạy (mô tả). is_alive(run_id) -> bool: lượt giữ khóa có thật còn chạy
     không (server khởi động lại / lượt bị xóa -> khóa bỏ quên, lấy luôn, không phải đợi LOCK_STALE_MIN phút)"""

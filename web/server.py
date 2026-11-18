@@ -2846,9 +2846,12 @@ async def api_roster_finalize(request: Request, group_id: int):
         with roster.runtime(user["id"], group_id, f"Chốt lịch tuần {monday:%d/%m/%Y}"):
             cfg = xl.load_cfg()
             conflicts = xl.find_conflicts(cfg, draft["cells"])
-            if conflicts and not payload.get("force"):
-                raise HTTPException(status_code=409, detail={"message": "Bản nháp còn người trùng ca.", "errors": [
-                    f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts]})
+            on_hol = xl.weekly_on_holidays(cfg, draft["cells"])
+            if (conflicts or on_hol) and not payload.get("force"):
+                raise HTTPException(status_code=409, detail={"message": " ".join(x for x in (
+                    "Bản nháp còn người trùng ca." if conflicts else "",
+                    "Bản nháp có người xếp vào ngày lễ (ngày lễ nên xếp ở tab Lịch trực Lễ)." if on_hol else "") if x),
+                    "errors": [f"{acc} ngày {d_iso}: {a} + {b}" for acc, d_iso, a, b in conflicts] + on_hol})
             boost = {draft["dates"]["sat"].isoformat()} if draft["boost"] else set()
             xl.save_done(draft["cells"], work, boost_dates=boost)
             sessions = xl.staff_by_session(cfg, draft["cells"], work, draft["dates"]["sat"].isoformat())
@@ -3254,6 +3257,11 @@ def _holiday_view(cfg, plan, finalized=None):
     if finalized:
         cells, at, work = finalized
         view["finalized"] = {"cells": roster.cells_to_json(cells), "work": roster.work_to_json(work), "at": at}
+    # ngày lễ mà Lịch đã chốt còn ca lịch tuần (chốt lịch tuần trước khi biết là lễ) -> cảnh báo ở tab Lịch trực Lễ
+    done = xl.load_done()
+    view["stale"] = xl.weekly_on_holidays(cfg, {
+        (x["date"], sid): v for x in (plan or {}).get("days", [])
+        for sid, v in (done.get(x["date"]) or {}).items() if not sid.startswith("_") and isinstance(v, list)})
     return view
 
 
@@ -3704,11 +3712,10 @@ def api_gan_thu_summary(request: Request, group_id: int, date_from: str = "", da
         return r if r in kinds else "error"
 
     totals = {k: 0 for k in kinds}
-    by_day, runs = {}, set()
-    for e in picked:
+    by_day, runs = {}, {e.get("run") for e in picked}
+    for e in g.latest_per_day(picked):      # số liệu: mỗi thư 1 lần / ngày theo kết quả mới nhất; bảng chi tiết giữ mọi lượt
         k = kind(e)
         totals[k] += 1
-        runs.add(e.get("run"))
         day = e.get("at", "")[:10]
         by_day.setdefault(day, {k2: 0 for k2 in kinds})[k] += 1
     rows = []

@@ -1014,7 +1014,7 @@
       try {
         res = await api(groupPath("/finalize"), {method: "POST", body: draftPayload()});
       } catch (error) {
-        if (!String(error.message).includes("trùng ca") || !window.confirm(`${error.message}\n\nVẫn chốt?`)) throw error;
+        if (!/trùng ca|ngày lễ/.test(String(error.message)) || !window.confirm(`${error.message}\n\nVẫn chốt?`)) throw error;
         res = await api(groupPath("/finalize"), {method: "POST", body: {...draftPayload(), force: true}});
       }
       toast(res.notice);
@@ -1275,6 +1275,13 @@
       return;
     }
     const assigned = plan.mode === "assigned";
+    if (h.stale?.length) {
+      const w = el("div", "rs-warn");
+      w.append(el("div", "", "⚠ Lịch đã chốt còn ca của LỊCH TUẦN vào ngày lễ (có thể do chốt lịch tuần trước khi biết là lễ). "
+        + "Rà soát có thể đẩy những người này lên CCS – mở tuần đó ở Xếp lịch, bỏ người khỏi các ca dưới rồi ✔ Chốt lại:"));
+      h.stale.forEach((t) => w.append(el("div", "", `• ${t}`)));
+      s1.append(w);
+    }
     s1.append(el("div", "rs-chip", `Đợt lễ: ${plan.title} · file: ${plan.source || "?"}${assigned ? " · FILE ĐÃ XẾP TÊN: tool lấy đúng tên trong file" : ""}`));
     const tbl = el("table", "rs-table");
     const hr = el("tr");

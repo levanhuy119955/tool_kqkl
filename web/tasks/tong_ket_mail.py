@@ -41,8 +41,10 @@ def _pct(part, whole):
 
 def _counts(gtx, mai) -> dict:
     """gtx / mai: các dòng nhật ký CỦA NGÀY -> số liệu dùng chung cho tin chữ và ảnh bảng"""
+    import task_gan_thu as g
+
     c = {"assigned": 0, "created": 0, "manual": 0, "error": 0, "dry": 0, "spam": 0}
-    for e in gtx:
+    for e in g.latest_per_day(gtx):         # thư lỗi rồi lượt sau gán được -> chỉ đếm 1 lần theo kết quả mới nhất
         r = e.get("result", "")
         c["manual" if r in MANUAL else r if r in c else "error"] += 1
     k = {"done": 0, "nv": 0, "wait": 0, "error": 0, "dry": 0, "skip": 0}

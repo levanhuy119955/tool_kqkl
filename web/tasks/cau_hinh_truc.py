@@ -391,6 +391,8 @@ def _session_actions(ctx, p, plan, key, baseline, staff) -> list:
         no_sml = [a for a in plan["nghe"] + plan["not_nghe_p1"] if not duty_auto.smls_of([a], staff)]
         if no_sml:
             out.append(f"Bỏ qua (chưa có SML trong Nhân sự): {', '.join(no_sml)}")
+        if plan.get("hol") and p["queues"][1:2]:
+            out.append(f"Hàng đợi {p['queues'][1]}: ➕ SML Phòng 2 đang trực lễ lúc {plan['start']} (đọc lịch CCS lúc chạy mốc)")
     else:
         out.append("Hàng đợi: mục 1 đang Tắt – không đổi")
     if _on(steps, "ccs"):
@@ -1771,6 +1773,22 @@ def _session(ctx, p, steps, day, key) -> tuple:
         ctx.log(f"   • Bỏ qua (chưa có SML trong Nhân sự – chỉ ghi log): {', '.join(missing)}")
     remove_smls = duty_auto.smls_of(plan["not_nghe_p1"], staff)
     tally = {"add": set(), "remove": set()}
+    # Ngày lễ (anh HuyLV 18/11): đọc CCS ở từng mốc -> SML Phòng 2 đang trực lễ vào hàng đợi tràn (6803); hết ca không gỡ,
+    # sáng hôm sau mục 5 trả về bình thường (hôm sau vẫn lễ -> mốc đầu ngày thêm lại theo CCS)
+    p2_smls, ovf = [], p["queues"][1:2]
+    if plan.get("hol") and ovf and _on(steps, "ss"):
+        try:
+            p2 = duty_auto.p2_on_duty(_ccs_roster(ctx, day), plan["start"], staff)
+            p2_smls = duty_auto.smls_of(p2, staff)
+            ctx.log(f"   • Phòng 2 đang trực lễ lúc {plan['start']} theo lịch CCS: {_who(p2, staff) if p2 else 'không có'}"
+                    + (f" → thêm vào hàng đợi {ovf[0]} nếu chưa có" if p2_smls else ""))
+            if [a for a in p2 if not duty_auto.smls_of([a], staff)]:
+                ctx.log(f"   • Phòng 2 chưa có SML trong Nhân sự (bỏ qua): "
+                        f"{', '.join(a for a in p2 if not duty_auto.smls_of([a], staff))}")
+        except Exception as exc:
+            problems.append(f"Mốc {plan['start']} lễ: không đọc được lịch CCS để thêm Phòng 2 vào {ovf[0]}: "
+                            f"{(str(exc).splitlines() or ['?'])[0][:150]}")
+            ctx.log(f"   [!] {problems[-1]}")
     ctx.log(f"Bước 2/{n_steps} – Hàng đợi {' + '.join(p['queues'])} trên {len(p['servers'])} server tổng đài"
             + (f" + hàng đợi Phòng 2 {' + '.join(x['q'] for x in p['p2_queues'])} (chỉ SML Phòng 1: gỡ ở cả hai, thêm người "
                f"Nghe chỉ vào {' + '.join(x['q'] for x in p['p2_queues'] if x['add']) or 'không hàng đợi nào'})"
@@ -1784,6 +1802,8 @@ def _session(ctx, p, steps, day, key) -> tuple:
             for q in p["queues"]:
                 current = s.read_queue(q)
                 target = duty_auto.queue_target(current, nghe_smls, remove_smls, p1, mode, nghe_smls)
+                if q in ovf:
+                    target += [x for x in p2_smls if x not in target]
                 tally["add"].update(x for x in target if x not in current)
                 tally["remove"].update(x for x in current if x not in target)
                 s.write_queue(q, target)
