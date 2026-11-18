@@ -99,7 +99,8 @@ def session_plan(roster_cfg, draft_cells, work, day: datetime.date, staff_master
             continue
         roles = {acc: xl._work_of(work or {}, roster_cfg, acc, iso, s["id"])["primary"] for acc in cell}
         entries.append({"shift": s, "start": hours[0], "end": hours[1], "roles": roles,
-                        "evening": s.get("kind") == "evening", "name": s.get("name") or s["id"]})
+                        # loại 'Tối' mà bắt đầu trước 17h (vd Ca 4 lễ 12h-21h bị đặt Tối) vẫn là ca ngày (anh HuyLV 18/11)
+                        "evening": s.get("kind") == "evening" and hours[0] >= 17 * 60, "name": s.get("name") or s["id"]})
     day_entries = [e for e in entries if not e["evening"]]
     all_accs = uniq(a for e in entries for a in e["roles"])
     if not day_entries:

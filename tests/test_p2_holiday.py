@@ -36,3 +36,22 @@ def test_gan_thu_latest_per_day():
     out = g.latest_per_day(e)
     assert [(x["at"][:10], x["mail_id"], x["result"]) for x in out] == [
         ("2026-11-17", "A", "error"), ("2026-11-18", "B", "spam"), ("2026-11-18", "A", "assigned")]
+
+
+def test_holiday_ca4_evening_kind_still_day_shift():
+    """Ca 4 lễ 12h-21h bị đặt loại 'Tối' vẫn phải có mốc 12h + 17h (log chạy thử 18/11 thiếu 2 mốc)"""
+    import datetime
+    cfg = {"shifts": [
+        {"id": "le_ca3", "name": "Ngày lễ - Ca 3 (8h-17h)", "kind": "other", "days": "hol", "ccs_row": "Ca 3 (8h - 17h00)"},
+        {"id": "le_ca4", "name": "Ngày lễ - Ca 4 (12h-21h)", "kind": "evening", "days": "hol",
+         "ccs_row": "Ca 4 (Từ thứ 2 - 6: 12h - 21h00)"}]}
+    iso = "2026-11-24"
+    cells = {(iso, "le_ca3"): ["DungNgTP", "VuNTe"], (iso, "le_ca4"): ["AnhLVb"]}
+    work = {("dungngtp", iso, "le_ca3"): {"primary": "nghe", "extras": []},
+            ("vunte", iso, "le_ca3"): {"primary": "goi", "extras": []},
+            ("anhlvb", iso, "le_ca4"): {"primary": "nghe", "extras": []}}
+    staff = [{"acc": a, "dept": "p1", "sml": str(i)} for i, a in enumerate(["DungNgTP", "VuNTe", "AnhLVb"])]
+    plan = duty_auto.session_plan(cfg, cells, work, datetime.date(2026, 11, 24), staff)
+    assert sorted(plan) == ["m0800", "m1200", "m1700"]
+    assert "AnhLVb" in plan["m1200"]["nghe"]
+    assert plan["m1700"]["lone"] and plan["m1700"]["w59"] == ["AnhLVb"] and plan["m1700"]["w59_close"] == ["VuNTe"]

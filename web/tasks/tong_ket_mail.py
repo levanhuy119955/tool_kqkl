@@ -42,13 +42,16 @@ def _pct(part, whole):
 def _counts(gtx, mai) -> dict:
     """gtx / mai: các dòng nhật ký CỦA NGÀY -> số liệu dùng chung cho tin chữ và ảnh bảng"""
     import task_gan_thu as g
+    from web.tasks.gan_thu_chua_xac_dinh import MAX_ATTEMPTS
 
     c = {"assigned": 0, "created": 0, "manual": 0, "error": 0, "dry": 0, "spam": 0}
     for e in g.latest_per_day(gtx):         # thư lỗi rồi lượt sau gán được -> chỉ đếm 1 lần theo kết quả mới nhất
         r = e.get("result", "")
+        if r == "error" and e.get("attempts", 1) >= MAX_ATTEMPTS:
+            r = "no_info"                   # lỗi hết lượt thử -> đã nhắn NV xử lý tay
         c["manual" if r in MANUAL else r if r in c else "error"] += 1
     k = {"done": 0, "nv": 0, "wait": 0, "error": 0, "dry": 0, "skip": 0}
-    for e in mai:
+    for e in g.latest_per_day(mai, "incident"):
         k[e.get("kind") if e.get("kind") in k else "error"] += 1
     return {"g": c, "g_total": c["assigned"] + c["created"] + c["manual"] + c["error"], "g_done": c["assigned"] + c["created"],
             "m": k, "m_total": k["done"] + k["nv"] + k["wait"] + k["error"], "m_nv": k["nv"] + k["wait"]}

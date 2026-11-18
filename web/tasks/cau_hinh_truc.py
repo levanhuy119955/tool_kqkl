@@ -1402,7 +1402,10 @@ def _expected_now(ctx, p, day, now) -> dict:
     weekend = bool(roster) and (day.weekday() >= 5 or hol)
     fin_day = set()
     if weekend:
-        evening = {x["id"] for x in roster[0].get("shifts", []) if x.get("kind") == "evening"}
+        import task_xep_lich as xl
+        # như duty_auto.session_plan: loại 'Tối' mà bắt đầu trước 17h (Ca 4 lễ 12h-21h) vẫn là ca ngày
+        evening = {x["id"] for x in roster[0].get("shifts", []) if x.get("kind") == "evening"
+                   and ((xl.shift_hours(x) or xl.BAND_HOURS["evening"])[0] >= 17 * 60)}
         fin_day = {a.lower() for (d, sid), accs in roster[1].items() if d == iso and sid not in evening for a in accs or []}
     on_row = {}
     for r in ccs:

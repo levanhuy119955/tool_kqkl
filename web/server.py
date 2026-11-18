@@ -3707,8 +3707,8 @@ def api_gan_thu_summary(request: Request, group_id: int, date_from: str = "", da
 
     def kind(entry):
         r = entry.get("result", "")
-        if r in ("no_info", "ambiguous", "low_score"):
-            return "manual"
+        if r in ("no_info", "ambiguous", "low_score") or (r == "error" and entry.get("attempts", 1) >= MAX_ATTEMPTS):
+            return "manual"                 # lỗi hết lượt thử -> đã nhắn NV xử lý tay
         return r if r in kinds else "error"
 
     totals = {k: 0 for k in kinds}
@@ -3802,11 +3802,10 @@ def api_mail_ai_summary(request: Request, group_id: int, date_from: str = "", da
 
     picked = [e for e in entries if in_range(e)]
     totals = {k: 0 for k in KINDS}
-    by_day, runs, nv_reasons = {}, set(), {}
-    for e in picked:
+    by_day, runs, nv_reasons = {}, {e.get("run") for e in picked}, {}
+    for e in g.latest_per_day(picked, "incident"):    # mỗi hồ sơ 1 lần / ngày theo kết quả mới nhất; bảng chi tiết giữ mọi lượt
         k = e.get("kind") if e.get("kind") in KINDS else "error"
         totals[k] += 1
-        runs.add(e.get("run"))
         by_day.setdefault(e.get("at", "")[:10], {k2: 0 for k2 in KINDS})[k] += 1
         if k in ("nv", "wait"):
             from web.tasks.tong_ket_mail import reason_key

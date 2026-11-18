@@ -507,12 +507,12 @@ def read_journal(path) -> list:
     return out
 
 
-def latest_per_day(entries) -> list:
-    """Mỗi thư chỉ đếm 1 lần / ngày theo kết quả MỚI NHẤT trong ngày đó (thư lỗi rồi lượt sau gán được -> chỉ tính Đã gán;
-    lỗi hôm qua, hôm nay gán được -> hôm qua Lỗi, hôm nay Đã gán – anh HuyLV 18/11). Giữ thứ tự nhật ký"""
+def latest_per_day(entries, key="mail_id") -> list:
+    """Mỗi thư (key: mail_id Gán thư / incident Mail AI) chỉ đếm 1 lần / ngày theo kết quả MỚI NHẤT trong ngày đó (lỗi rồi
+    lượt sau xử lý được -> chỉ tính kết quả sau; lỗi hôm qua, hôm nay xong -> hôm qua Lỗi, hôm nay xong – anh HuyLV 18/11)"""
     last = {}
     for i, e in enumerate(entries):
-        last[(str(e.get("at", ""))[:10], e.get("mail_id") or f"#{i}")] = i
+        last[(str(e.get("at", ""))[:10], e.get(key) or f"#{i}")] = i
     keep = set(last.values())
     return [e for i, e in enumerate(entries) if i in keep]
 
