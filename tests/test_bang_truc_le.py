@@ -69,3 +69,28 @@ def test_xlsx_imports_into_holiday_tab(tmp_path):
     assert blocks[0]["days"][0]["date"] == "2026-11-24"
     assert names[xl.HOL_CA1_ID] == ["DungNgTP", "VuNTe"] and names[xl.HOL_CA2_ID] == ["AnhLVb"]
     assert names[xl.HOL_RESERVE_ID] == ["TaoDV"]
+
+
+def test_columns_sorted_by_date():
+    """Cột lộn thứ tự (vd thêm lại ngày đã xóa) -> lưu theo thứ tự ngày, tên đi theo cột"""
+    lid = _list_with_dates()
+    tb = dk.apply_table(1, "t_create", lid)["lists"][0]["table"]
+    tb["days"] = ["2026-11-26", "2026-11-24", "2026-11-25"]
+    for s in tb["shifts"]:
+        s["rows"] = [["", "", ""] for _ in s["rows"]]
+    tb["shifts"][0]["rows"][0] = ["C26", "A24", "B25"]
+    tb = dk.apply_table(1, "t_save", lid, tb)["lists"][0]["table"]
+    assert tb["days"] == ["2026-11-24", "2026-11-25", "2026-11-26"]
+    assert tb["shifts"][0]["rows"][0] == ["A24", "B25", "C26"]
+
+
+def test_title_dates():
+    assert dk.title_dates("Trực lễ ngày văn hóa 24/11/2026") == ("2026-11-24", "2026-11-24")
+    assert dk.title_dates("Trực lễ văn hóa 2025 từ 24/11 - 26/11/2026") == ("2026-11-24", "2026-11-26")
+    assert dk.title_dates("Trực 24 – 26/11/2026") == ("2026-11-24", "2026-11-26")
+    assert dk.title_dates("Trực Tết 30/12 đến 02/01/2027") == ("2026-12-30", "2027-01-02")
+    assert dk.title_dates("Trực Tết 2027") is None
+    assert dk.title_dates("Sai 31/02/2026") is None
+    lid = dk.apply(1, "create", value="Trực lễ 24/11/2026", manager=True)["lists"][0]["id"]
+    lst = dk.apply(1, "title", lid, "Trực lễ từ 24/11 - 26/11/2026", manager=True)["lists"][0]
+    assert (lst["from"], lst["to"]) == ("2026-11-24", "2026-11-26")

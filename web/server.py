@@ -5489,7 +5489,7 @@ dialog.ns-ed { width:min(1100px, 100vw); }
 .ccg th.dktt { min-width:260px; font-size:14px; }
 .ccg input.dkti { width:100%; min-width:240px; font-weight:700; text-align:center; background:var(--card); border:1px dashed var(--grid); border-radius:6px; height:30px; }
 .ccg td.dkacc { text-align:left; padding:0 12px; } .ccg td.dkacc small { color:var(--muted); margin-left:10px; font-size:11.5px; }
-#dk-new input { border:1px solid var(--line); border-radius:8px; padding:7px 10px; background:var(--card); color:var(--fg); font:inherit; min-width:260px; }
+#dk-new input { border:1px solid var(--line); border-radius:8px; padding:7px 10px; background:var(--card); color:var(--fg); font:inherit; min-width:min(540px, 100%); }
 .bt { margin-top:10px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--card); }
 .bt .dkhead b { font-size:14.5px; }
 .bt table { border-collapse:collapse; font-size:14px; }
@@ -6164,7 +6164,7 @@ _CC_JS = """<script>
 </script>"""
 
 _DK_BODY = """
-<div class="bar" id="dk-new" hidden><input id="dk-title" maxlength="80" placeholder="Tiêu đề, vd Trực Tết 2027" aria-label="Tiêu đề danh sách mới">
+<div class="bar" id="dk-new" hidden><input id="dk-title" maxlength="80" placeholder="vd Trực lễ 24/11/2026 hoặc Trực Tết từ 14/02 - 20/02/2027 (tự điền Ngày trực)" aria-label="Tiêu đề danh sách mới">
   <button class="btn primary" type="button" id="dk-create">+ Tạo danh sách</button>
   <span class="ccst" id="dk-st" role="status" aria-live="polite"></span></div>
 <p class="ccst" id="dk-st2" role="status" aria-live="polite"></p>
@@ -6200,6 +6200,11 @@ _DK_JS = """<script>
   const dayHead = (iso) => { const d = new Date(iso + "T00:00:00"); return [WD[d.getDay()], dmy(iso)]; };
   const nextDay = (iso) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const sortCols = (t) => {          // sắp cột theo ngày, ô trong các dòng đi theo cột
+    const order = t.days.map((_, k) => k).sort((a, b) => t.days[a].localeCompare(t.days[b]));
+    t.days = order.map((k) => t.days[k]);
+    t.shifts.forEach((s) => { s.rows = s.rows.map((r) => order.map((k) => r[k])); });
+  };
   window.addEventListener("beforeunload", (e) => { if (Object.values(drafts).some((d) => d.dirty)) { e.preventDefault(); e.returnValue = ""; } });
   const btn = (text, cls, fn, title) => { const b = el("button", "btn" + (cls ? " " + cls : ""), text); b.type = "button";
     if (title) b.title = title; b.onclick = fn; return b; };
@@ -6251,7 +6256,9 @@ _DK_JS = """<script>
       const th = el("th");
       if (edit) {
         const i = el("input"); i.type = "date"; i.value = iso; i.setAttribute("aria-label", `Ngày cột ${k + 1}`);
-        i.onchange = () => { if (i.value) { t.days[k] = i.value; redraw(); } else i.value = t.days[k]; };
+        i.onchange = () => { if (!i.value) { i.value = t.days[k]; return; }
+          if (t.days.includes(i.value) && t.days[k] !== i.value) { i.value = t.days[k]; return status(`Ngày ${dmy(i.value)} đã có cột.`, true); }
+          t.days[k] = i.value; sortCols(t); redraw(); };
         const x = el("button", "x", "✕"); x.type = "button"; x.title = "Xóa cột ngày này"; x.setAttribute("aria-label", `Xóa cột ${dmy(iso)}`);
         x.onclick = () => { if (t.days.length < 2) return status("Bảng cần ít nhất 1 cột ngày.", true);
           t.days.splice(k, 1); t.shifts.forEach((s) => s.rows.forEach((r) => r.splice(k, 1))); redraw(); };
@@ -6259,8 +6266,7 @@ _DK_JS = """<script>
       } else { const [a, b] = dayHead(iso); th.append(a, el("br"), b); }
       r2.append(th);
     });
-    if (edit) { const th = el("th"); th.append(btn("+ Cột", "", () => {
-      t.days.push(nextDay(t.days[t.days.length - 1])); t.shifts.forEach((s) => s.rows.forEach((r) => r.push(""))); redraw(); }, "Thêm cột ngày")); r2.append(th); }
+    if (edit) r2.append(el("th"));                 // cột chứa nút ✕ xóa dòng
     thead.append(r1, r2);
     t.shifts.forEach((s, si) => s.rows.forEach((row, ri) => {
       const tr = el("tr");
@@ -6270,9 +6276,14 @@ _DK_JS = """<script>
           const i = el("input"); i.value = s.name; i.maxLength = 60; i.style.textAlign = "left"; i.setAttribute("aria-label", "Tên ca");
           i.oninput = () => { s.name = i.value; mark(); };
           const add = btn("+ dòng", "", () => { s.rows.push(t.days.map(() => "")); redraw(); });
+          const rm = btn("− dòng", "", () => {         // bỏ dòng cuối của ca (nút ✕ từng dòng ở mép phải bảng)
+            if (s.rows.length < 2) return status("Mỗi ca cần ít nhất 1 dòng – xóa cả ca bằng ✕ ca.", true);
+            const last = s.rows[s.rows.length - 1];
+            if (last.some((v) => v.trim()) && !confirm(`Dòng cuối của '${s.name}' có tên: ${last.filter((v) => v.trim()).join(", ")} – vẫn xóa?`)) return;
+            s.rows.pop(); redraw(); }, "Xóa dòng cuối của ca này");
           const xs = btn("✕ ca", "", () => { if (t.shifts.length < 2) return status("Bảng cần ít nhất 1 ca.", true);
             if (confirm(`Xóa ca '${s.name}'?`)) { t.shifts.splice(si, 1); redraw(); } });
-          lab.append(i, add, xs);
+          lab.append(i, add, rm, xs);
         } else lab.textContent = s.name;
         tr.append(lab);
       }
@@ -6307,7 +6318,13 @@ _DK_JS = """<script>
     };
     refresh();
     box.append(head, wrap, warn, note, dl);
-    if (edit) box.append(btn("+ Ca", "", () => { t.shifts.push({ name: "Ca mới", rows: [t.days.map(() => "")] }); redraw(); }, "Thêm 1 ca (dải dòng mới)"));
+    if (edit) box.append(btn("+ Cột ngày", "", () => {
+      // lấp ngày còn thiếu ở giữa trước (vd vừa xóa nhầm), không có thì thêm sau ngày cuối
+      let day = t.days[0];
+      while (t.days.includes(day)) day = nextDay(day);
+      t.days.push(day); t.shifts.forEach((s) => s.rows.forEach((r) => r.push(""))); sortCols(t); redraw();
+    }, "Thêm 1 cột ngày – cột luôn xếp theo thứ tự ngày"), " ",
+      btn("+ Ca", "", () => { t.shifts.push({ name: "Ca mới", rows: [t.days.map(() => "")] }); redraw(); }, "Thêm 1 ca (dải dòng mới)"));
     return box;
   };
   if (D.manager) {
@@ -6324,11 +6341,14 @@ _DK_JS = """<script>
       el("span", "dkcount", `${l.names.length} người`));
     if (D.manager) {
       const lab = el("label", "dkdates", "Ngày trực "), a = el("input"), b = el("input");
-      a.type = b.type = "date"; a.value = l.from || ""; b.value = l.to || "";
-      a.setAttribute("aria-label", "Trực từ ngày"); b.setAttribute("aria-label", "Trực đến ngày");
-      const put = async () => { if (!b.value && a.value) b.value = a.value;
-        if (!(await call("dates", l.id, `${a.value}|${b.value}`))) { a.value = l.from || ""; b.value = l.to || ""; } };
-      a.onchange = b.onchange = put; lab.append(a, " → ", b); head.append(lab);
+      // trực 1 ngày: ô 'đến ngày' để trống (không ghi 24/11 → 24/11)
+      const toVal = () => (l.to && l.to !== l.from ? l.to : "");
+      a.type = b.type = "date"; a.value = l.from || ""; b.value = toVal();
+      a.setAttribute("aria-label", "Trực từ ngày"); b.setAttribute("aria-label", "Trực đến ngày (trống = 1 ngày)");
+      b.title = "Bỏ trống nếu chỉ trực 1 ngày";
+      const put = async () => {
+        if (!(await call("dates", l.id, `${a.value}|${b.value || a.value}`))) { a.value = l.from || ""; b.value = toVal(); } };
+      a.onchange = b.onchange = put; lab.append(a, " đến ", b, el("small", "", "(trống = 1 ngày)")); head.append(lab);
     } else if (l.from) head.append(el("span", "dkcount", `Ngày trực: ${dmy(l.from)}${l.to !== l.from ? " – " + dmy(l.to) : ""}`));
     if (D.manager && l.archived) {
       const rs = el("button", "btn", "↩ Khôi phục"); rs.type = "button"; rs.onclick = () => call("restore", l.id);

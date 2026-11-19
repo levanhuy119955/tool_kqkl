@@ -108,6 +108,41 @@ def _dates(value):
     return da.isoformat(), db.isoformat()
 
 
+_RANGE_RE = re.compile(r"(\d{1,2})(?:/(\d{1,2}))?(?:/(\d{4}))?\s*(?:[-–—]|đến)\s*(\d{1,2})/(\d{1,2})/(\d{4})", re.I)
+_DAY_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
+
+
+def span_text(a, b) -> str:
+    """'2026-11-24','2026-11-24' -> '24/11/2026' (1 ngày không ghi 'đến'); khác ngày -> '24/11 – 26/11/2026'"""
+    if not a:
+        return ""
+    d0, d1 = datetime.date.fromisoformat(a), datetime.date.fromisoformat(b or a)
+    if d0 == d1:
+        return f"{d0:%d/%m/%Y}"
+    return f"{d0:%d/%m}{'' if d0.year == d1.year else f'/{d0.year}'} – {d1:%d/%m/%Y}"
+
+
+def title_dates(title):
+    """Ngày trực đọc từ tiêu đề (anh HuyLV 19/11): '… 24/11/2026' -> 1 ngày; '… từ 24/11 - 26/11/2026' (hoặc '24 - 26/11/2026',
+    '30/12/2026 đến 02/01/2027') -> khoảng. Không đọc được -> None"""
+    t = str(title or "")
+    try:
+        m = _RANGE_RE.search(t)
+        if m:
+            d1 = datetime.date(int(m.group(6)), int(m.group(5)), int(m.group(4)))
+            d0 = datetime.date(int(m.group(3) or d1.year), int(m.group(2) or d1.month), int(m.group(1)))
+            if d0 > d1 and not m.group(3):                 # '30/12 - 02/01/2027' -> 30/12/2026
+                d0 = d0.replace(year=d0.year - 1)
+            return _dates(f"{d0}|{d1}")
+        m = _DAY_RE.search(t)
+        if m:
+            d = datetime.date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            return d.isoformat(), d.isoformat()
+    except ValueError:
+        pass
+    return None
+
+
 def apply(group_id, op, list_id=None, value="", manager=False, ip="") -> dict:
     """1 thao tác -> dữ liệu sau khi lưu. Sai / không đủ quyền -> ValueError
     op: create(value=tiêu đề), title, dates(value='từ|đến'), open, lock, archive, restore (người quản lý);
@@ -122,9 +157,10 @@ def apply(group_id, op, list_id=None, value="", manager=False, ip="") -> dict:
             if not value:
                 raise ValueError("Nhập tiêu đề, vd 'Trực Tết 2027'.")
             new_id = max((x["id"] for x in lists), default=0) + 1
-            lists.insert(0, {"id": new_id, "title": value[:80], "from": "", "to": "", "open": True, "archived": False,
+            a, b = title_dates(value) or ("", "")
+            lists.insert(0, {"id": new_id, "title": value[:80], "from": a, "to": b, "open": True, "archived": False,
                              "created": _now(), "names": []})
-            what = f"Tạo danh sách '{value[:80]}' (đang mở)"
+            what = f"Tạo danh sách '{value[:80]}' (đang mở)" + (f", ngày trực {span_text(a, b)} (đọc từ tiêu đề)" if a else "")
         else:
             lst = next((x for x in lists if x["id"] == list_id), None)
             if not lst:
@@ -137,9 +173,13 @@ def apply(group_id, op, list_id=None, value="", manager=False, ip="") -> dict:
                 if not value:
                     raise ValueError("Tiêu đề không được trống.")
                 what, lst["title"] = f"Đổi tiêu đề '{lst['title']}' → '{value[:80]}'", value[:80]
+                got = title_dates(value)
+                if got:                                    # tiêu đề có ngày -> cập nhật Ngày trực theo tiêu đề
+                    lst["from"], lst["to"] = got
+                    what += f", ngày trực {span_text(*got)}"
             elif op == "dates":
                 lst["from"], lst["to"] = _dates(value)
-                what = f"'{lst['title']}': ngày trực {lst['from'] or '–'} → {lst['to'] or '–'}"
+                what = f"'{lst['title']}': ngày trực {span_text(lst['from'], lst['to']) or '(bỏ)'}"
             elif op in ("open", "lock"):
                 lst["open"] = op == "open"
                 what = f"{'Mở' if lst['open'] else 'Khóa'} đăng ký '{lst['title']}'"
@@ -213,6 +253,10 @@ def _clean_table(raw, old) -> dict:
         shifts.append({"name": name, "rows": clean})
     if not 1 <= len(shifts) <= 12:
         raise ValueError("Bảng cần 1–12 ca.")
+    order = sorted(range(len(days)), key=days.__getitem__)      # cột luôn theo thứ tự ngày (ô đi theo cột)
+    days = [days[k] for k in order]
+    for s in shifts:
+        s["rows"] = [[r[k] for k in order] for r in s["rows"]]
     return {**(old or {}), "title": title, "days": days, "shifts": shifts, "updated": _now()}
 
 
