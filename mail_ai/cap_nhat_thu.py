@@ -14,6 +14,8 @@ DRY_RUN (RPA_DRY_RUN=1): chỉ ĐỌC (mở hồ sơ, đọc thư, phân loại 
 Tắt riêng luồng này: set RPA_CAP_NHAT_THU=0.
 
 """
+import datetime
+import html as _html
 import json
 import os
 import re
@@ -472,6 +474,33 @@ def _screenshot(page, incident_id: str, tag: str):
         pass
 
 
+_NKXL_RE = re.compile(r'_lblUserName">(.*?)</span>.*?_lblProcessDate">(.*?)</span>.*?_lblProcessContent">(.*?)</span>', re.S)
+
+
+def parse_copy_nkxl(page_html: str) -> list[tuple[str, datetime.datetime | None, str]]:
+    """HTML trang CopyIncidentProcess.aspx -> [(tài khoản, giờ ghi, nội dung NKXL)], mới nhất trước"""
+    out = []
+    for user, when, content in _NKXL_RE.findall(page_html or ""):
+        text = _html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<br\s*/?>", "\n", content, flags=re.I))).strip()
+        try:
+            at = datetime.datetime.strptime(_html.unescape(when).strip(), "%d/%m/%Y %H:%M:%S")
+        except ValueError:
+            at = None
+        out.append((_html.unescape(user).strip(), at, text))
+    return out
+
+
+def _nkxl_light(page, base_url: str, incident_id) -> list | None:
+    """Nhật ký xử lý của ICD qua trang CopyIncidentProcess.aspx (~50 KB, CHỈ ĐỌC, 1 request – không dựng trang hồ sơ
+    1,1 MB ~27s). Lỗi / không đọc được -> None (người gọi mở lại hồ sơ như cũ)."""
+    try:
+        r = page.request.get(f"{base_url}/Managements/Common/CopyIncidentProcess.aspx?Incident_Id={incident_id}",
+                             timeout=20000)
+        return (parse_copy_nkxl(r.text()) or None) if r.ok else None
+    except PlaywrightError:
+        return None
+
+
 def _log_entries(page) -> list[str]:
     """Nội dung các dòng trong khung 'Nhật ký xử lý' (mới nhất ở trên). Lấy MỌI dòng của bảng có cột 'Nội dung xử lý' (ô cuối
     mỗi dòng) — có dòng NKXL dài hiển thị không có số thứ tự (STT trống) nên không lọc theo STT. Không thấy bảng đó thì
@@ -662,6 +691,7 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
             return text
 
         step = "bấm Ghi lại"
+        nkxl_before = _nkxl_light(page, base_url, incident_id)   # để sau Ghi lại chỉ xét dòng NKXL MỚI (1 request nhẹ)
         msg = save_once("ccs_tu_choi_ghi_lai")
         if msg and "xác minh số điện thoại" in msg.lower():
             step = "xác minh SĐT của KH"
@@ -695,38 +725,47 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
                           and len(_log_entries(page)) > entries_before)
         except PlaywrightError:
             fresh_page = False
-        if not fresh_page:
-            # chẩn đoán 19/11: bước này tốn ~30s/hồ sơ ('còn lại' trong dòng [t]) – ghi lý do để tìm cách bỏ
-            # không in URL: log web che đường dẫn -> in các dấu hiệu cần để biết vì sao không dùng được trang hiện tại
-            try:
-                now_entries = len(_log_entries(page))
-            except PlaywrightError:
-                now_entries = "?"
-            url = page.url or ""
-            print(f"  (Mở lại hồ sơ để kiểm tra NKXL – sau Ghi lại: trang {url.split('?')[0].rsplit('/', 1)[-1] or '?'}, "
-                  f"{'có' if f'Incident_Id={incident_id}' in url else 'KHÔNG có'} mã ICD trên URL, "
-                  f"NKXL trước {entries_before} dòng / nay {now_entries} dòng)")
-            _open_profile(page, base_url, customer_id, incident_id)
-        left = _unprocessed_mail_ids(page, wait_ms=3000)
-        if left:
-            reason = f"đã Ghi lại nhưng hồ sơ vẫn còn thư chưa xử lý ({', '.join(left)}) — NV kiểm tra, đóng tay"
-            print(f"  [CẬP NHẬT THƯ - LỖI] {reason}")
-            return res("CAP_NHAT_THU_LOI", reason)
-        # Bằng chứng hồ sơ đã được ghi: trong các dòng MỚI của Nhật ký xử lý phải có dòng NKXL của mình — kết thúc bằng
-        # mã trạng thái (CCS tự thêm mã vào cuối) hoặc chứa tiêu đề thư. Không chỉ xét dòng trên cùng: khi chuyển hồ sơ
-        # sang work khác, hệ thống tự thêm dòng "Chia: ..." lên trên dòng NKXL. Nhật ký chỉ hiện 50 dòng cuối, đầy 50 thì
-        # đếm số dòng không tăng được → xét 6 dòng trên cùng.
-        entries = _log_entries(page)
-        n_new = len(entries) - entries_before if entries_before < 50 else 6
-        fresh = entries[:max(n_new, 0)]
         subject = _header(plan["main_text"], "Tiêu đề")[:40]
 
         def last_code(text: str) -> str:
             parts = text.split()
             return re.sub(r"^[^\w]+|[^\w]+$", "", parts[-1], flags=re.UNICODE) if parts else ""
 
-        saved = next((e for e in fresh if last_code(e).lower() == status_code.lower()
-                      or (subject and norm(subject) in norm(e))), None)
+        def is_mine(e: str) -> bool:
+            return last_code(e).lower() == status_code.lower() or bool(subject and norm(subject) in norm(e))
+
+        saved = None
+        if not fresh_page:
+            # 19/11: sau Ghi lại trang hồ sơ không tự cập nhật Nhật ký (log: trước 2 / nay 2 dòng) -> đọc NKXL qua trang
+            # CopyIncidentProcess (1 request) thay vì mở lại hồ sơ (~30s). Chỉ xét dòng CHƯA có lúc trước khi bấm Ghi lại
+            # (dòng 'cập nhật thư' ghi trước đó không tính). Không đọc được / không khớp -> mở lại hồ sơ kiểm tra như cũ.
+            # Đường nhanh bỏ bước đọc lại danh sách thư sau Ghi lại: thư đã đọc lại ngay TRƯỚC Ghi lại (12/11) và từng
+            # thư đã báo cập nhật thành công.
+            light = _nkxl_light(page, base_url, incident_id) if nkxl_before is not None else None
+            old = set(nkxl_before or [])
+            fresh = [c for row in (light or []) if row not in old for c in [row[2]]]
+            saved = next((e for e in fresh if is_mine(e)), None)
+            if saved is None:
+                print(f"  (Mở lại hồ sơ để kiểm tra NKXL – trang Copy ICD: "
+                      f"{'không đọc được' if light is None else f'{len(fresh)} dòng mới, chưa thấy dòng của tool'})")
+                _open_profile(page, base_url, customer_id, incident_id)
+        if saved is None:
+            left = _unprocessed_mail_ids(page, wait_ms=3000)
+            if left:
+                reason = f"đã Ghi lại nhưng hồ sơ vẫn còn thư chưa xử lý ({', '.join(left)}) — NV kiểm tra, đóng tay"
+                print(f"  [CẬP NHẬT THƯ - LỖI] {reason}")
+                return res("CAP_NHAT_THU_LOI", reason)
+            # Bằng chứng hồ sơ đã được ghi: trong các dòng MỚI của Nhật ký xử lý phải có dòng NKXL của mình — kết thúc bằng
+            # mã trạng thái (CCS tự thêm mã vào cuối) hoặc chứa tiêu đề thư. Không chỉ xét dòng trên cùng: khi chuyển hồ sơ
+            # sang work khác, hệ thống tự thêm dòng "Chia: ..." lên trên dòng NKXL. Nhật ký chỉ hiện 50 dòng cuối, đầy 50 thì
+            # đếm số dòng không tăng được → xét 6 dòng trên cùng.
+            entries = _log_entries(page)
+            n_new = len(entries) - entries_before if entries_before < 50 else 6
+            fresh = entries[:max(n_new, 0)]
+            saved = next((e for e in fresh if is_mine(e)), None)
+        else:
+            entries = fresh
+            print("  (Đã kiểm tra NKXL qua trang Copy ICD – không mở lại hồ sơ)")
         if saved is None:
             reason = (f"đã bấm Ghi lại nhưng Nhật ký xử lý chưa thấy dòng NKXL mới '{status_code}' "
                       f"(trước {entries_before} dòng, nay {len(entries)}; các dòng mới kết thúc bằng "
