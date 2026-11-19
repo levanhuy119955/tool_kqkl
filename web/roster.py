@@ -261,6 +261,22 @@ def load_published(group_id) -> dict:
         return {}
 
 
+def unpublish(group_id, key) -> bool:
+    """Gỡ 1 mục (vd ảnh lịch lễ 'le20261123') khỏi trang /lich-truc + xóa file ảnh"""
+    folder = publish_dir(group_id)
+    with _PUB_LOCK:
+        index = load_published(group_id)
+        item = index.pop(key, None)
+        if item is None:
+            return False
+        for name in item.get("files") or []:
+            (folder / name).unlink(missing_ok=True)
+        tmp = folder / f"{PUBLISH_INDEX}.tmp"
+        tmp.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(folder / PUBLISH_INDEX)
+    return True
+
+
 def publish_images(group_id, key, kind, label, sort, end, images, render, keep_days=400, parts=None):
     """✔ Chốt -> vẽ ảnh lịch (images: [(tên file, html, rộng)]) vào thư mục published + ghi mục lục.
     parts: mô tả từng ảnh (loại, ngày đầu / cuối, tiêu đề) cho lọc trên trang /lich-truc.

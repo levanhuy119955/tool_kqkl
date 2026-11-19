@@ -3329,6 +3329,32 @@ async def api_roster_holiday_import(request: Request, group_id: int):
     return {"source": name, "blocks": json.loads(json.dumps(blocks, ensure_ascii=False, default=str))}
 
 
+def _holiday_drop(user, group_id, cfg, plan, dates) -> str:
+    """(Trong roster.runtime) Bỏ chốt các ngày của 1 đợt lễ: ca lễ khỏi Lịch đã chốt, ảnh /lich-truc của đợt, ngày khỏi
+    danh sách ngày lễ, mốc Tự động cấu hình trực đã lập -> câu thông báo"""
+    import task_xep_lich as xl
+    from web import roster
+    from web.tasks import cau_hinh_truc
+
+    res = xl.unfinalize_holiday(dates)
+    first = min(datetime.strptime(x["date"], "%Y-%m-%d").date() for x in plan["days"])
+    gone = roster.unpublish(group_id, f"le{first:%Y%m%d}")
+    try:                # rosters rỗng -> các ngày này không còn mốc ngày lễ (ss / hol)
+        dcfg = config_store.get_effective_config(user["id"], group_id, cau_hinh_truc.TASK_ID)["config"]
+        cau_hinh_truc.resync_sessions(group_id, {d.isoformat(): {} for d in dates}, dcfg,
+                                      rosters={d.isoformat(): (cfg, {}, {}) for d in dates})
+    except Exception:
+        logging.getLogger("ppc_web").exception("Bỏ chốt đợt lễ: chưa xóa được mốc Tự động cấu hình trực")
+    db.audit(user["id"], "roster_holiday_unfinalize", str(group_id),
+             f"Bỏ chốt đợt lễ {plan.get('title', '')}: {', '.join(d.isoformat() for d in dates)}")
+    return (f"Đã bỏ chốt đợt lễ {plan.get('title', '')}: "
+            + (f"xóa ca lễ ngày {', '.join(res['removed'])} khỏi Lịch đã chốt" if res["removed"]
+               else "Lịch đã chốt không có ca lễ của đợt này")
+            + (" · gỡ ảnh ở trang /lich-truc" if gone else "")
+            + (f" · bỏ khỏi danh sách ngày lễ: {', '.join(res['holidays'])}" if res["holidays"] else "")
+            + " · xóa các mốc ngày lễ đã lập cho các ngày này.")
+
+
 @app.post("/api/roster/groups/{group_id}/holiday/use")
 async def api_roster_holiday_use(request: Request, group_id: int):
     """Chọn 1 đợt trong file vừa import làm kế hoạch trực lễ đang dùng (+ thêm các ngày vào danh sách ngày lễ)"""
@@ -3350,12 +3376,22 @@ async def api_roster_holiday_use(request: Request, group_id: int):
         plan = {"title": str(block.get("title") or ""), "source": str(payload.get("source") or "")[:200],
                 "days": block["days"], "mode": "assigned" if block.get("mode") == "assigned" else "count"}
         with roster.runtime(user["id"], group_id, f"Import kế hoạch trực lễ {plan['title']}"):
+            dropped = ""
+            old = xl.load_holiday_plan()
+            if payload.get("replace_old") and old and old.get("days"):
+                # file mới THAY đợt đang mở (chốt nhầm, vd sai ngày): bỏ chốt các ngày cũ chưa qua mà đợt mới không có
+                new_days = {d.isoformat() for d in dates}
+                stale = sorted(d for d in (datetime.strptime(x["date"], "%Y-%m-%d").date() for x in old["days"])
+                               if d.isoformat() not in new_days and d >= datetime.now().date())
+                if stale:
+                    dropped = _holiday_drop(user, group_id, xl.load_cfg(), old, stale)
             xl.save_holiday_plan(plan)
             added = xl.sync_holidays(dates)
             cfg = xl.load_cfg()
             plan = xl.load_holiday_plan()
             view = _holiday_view(cfg, plan, xl.load_holiday_finalized(plan))
         view["added_holidays"] = added
+        view["dropped"] = dropped
         view["notes"] = [str(n) for n in block.get("notes") or []]
         return view
 
@@ -3424,7 +3460,7 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
     import task_xep_lich as xl
     from web import roster
 
-    if action not in {"work", "check", "finalize", "suggest", "push-preview", "push", "image", "queues"}:
+    if action not in {"work", "check", "finalize", "suggest", "push-preview", "push", "image", "queues", "unfinalize"}:
         raise HTTPException(status_code=404, detail="Không có thao tác này.")
     user = _require_api_user(request)
     await _require_api_csrf(request, user)
@@ -3439,6 +3475,10 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
                 raise HTTPException(status_code=400, detail="Chưa có kế hoạch trực lễ – import file trước.")
             days = {x["date"] for x in plan["days"]}
             cells = {k: v for k, v in cells.items() if k[0] in days}
+            if action == "unfinalize":
+                # 🗑 Bỏ chốt đợt lễ đang mở: xóa ca lễ khỏi Lịch đã chốt + ảnh /lich-truc + ngày khỏi danh sách ngày lễ
+                dates = sorted(datetime.strptime(x["date"], "%Y-%m-%d").date() for x in plan["days"])
+                return {"notice": _holiday_drop(user, group_id, cfg, plan, dates)}
             if action == "queues":
                 queues = [str(q).strip() for q in payload.get("queues") or [] if re.fullmatch(r"\d+", str(q).strip())]
                 xl.save_holiday_queues(queues)
@@ -5244,7 +5284,7 @@ select { border:1px solid var(--line); background:var(--card); color:var(--fg); 
 .card:not(.big) .shot { max-height:340px; overflow:hidden; position:relative; }
 .card:not(.big) .shot::after { content:"Bấm để xem đủ"; position:absolute; left:0; right:0; bottom:0; padding:22px 0 8px;
   background:linear-gradient(transparent, rgba(255,255,255,.95)); color:#0c447c; font-size:13px; font-weight:600; }
-.shot img { display:block; width:100%; height:auto; }
+.shot img { display:block; width:100%; height:auto; margin:0 auto; }
 .card footer { padding:8px 14px; display:flex; gap:14px; font-size:13.5px; border-top:1px solid var(--line); }
 .empty { text-align:center; color:var(--muted); padding:40px 10px; }
 dialog { padding:0; border:0; max-width:100vw; max-height:100vh; width:100vw; height:100vh; background:rgba(10,12,16,.92); }
@@ -6293,6 +6333,8 @@ _PUBLIC_ROSTER_JS = """<script>
       }
       const shot = el("button", "shot"); shot.type = "button"; shot.setAttribute("aria-label", "Xem to: " + x.title);
       const img = el("img"); img.src = x.src; img.alt = x.title; img.loading = "lazy";
+      // ảnh chụp ở tỉ lệ 2x -> hiện đúng cỡ gốc, ảnh hẹp (lịch lễ 1 ngày) không bị kéo giãn hết bề ngang
+      img.onload = () => { img.style.maxWidth = `${Math.round(img.naturalWidth / 2)}px`; };
       shot.append(img);
       shot.onclick = () => openLb(x);
       const foot = el("footer");

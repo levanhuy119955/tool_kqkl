@@ -1240,7 +1240,17 @@
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(errorText(data, "Không đọc được file."));
         const use = async (block) => {
-          const res = await api(groupPath("/holiday/use"), {method: "POST", body: {block, source: data.source}});
+          // đợt đang mở đã chốt + file mới khác ngày -> hỏi: thay đợt cũ (chốt nhầm) hay là đợt lễ khác
+          const old = hol.data?.finalized && hol.data?.plan;
+          const newDays = new Set(block.days.map((x) => x.date));
+          const oldOnly = old ? old.days.filter((x) => !newDays.has(x.date)).map((x) => hol.data.day_labels[x.date] || x.date) : [];
+          const replaceOld = oldOnly.length > 0 && window.confirm(
+            `Đợt lễ đang mở (${old.title}) ĐÃ CHỐT, có ngày không nằm trong file mới: ${oldOnly.join(", ")}.\n\n`
+            + "OK = file mới THAY đợt cũ (chốt nhầm, vd sai ngày) → bỏ chốt các ngày cũ chưa qua: xóa khỏi Lịch đã chốt, "
+            + "gỡ ảnh /lich-truc, bỏ khỏi danh sách ngày lễ, xóa mốc tổng đài.\n"
+            + "Cancel = đây là đợt lễ KHÁC → giữ nguyên đợt cũ.");
+          const res = await api(groupPath("/holiday/use"), {method: "POST", body: {block, source: data.source, replace_old: replaceOld}});
+          if (res.dropped) toast(res.dropped);
           hol.data = {...hol.data, ...res};
           hol.cells = null; hol.work = {}; hol.warnings = (res.notes || []).map((n) => `Import: ${n} – kiểm tra lại.`);
           hol.viewing = "";
@@ -1351,6 +1361,22 @@
         if (hol.dirty && !window.confirm("Thay bảng nháp đang mở bằng lịch đã chốt?")) return;
         hol.cells = h.finalized.cells; hol.work = h.finalized.work || {}; hol.viewing = "finalized"; hol.dirty = false; hol.warnings = [];
         renderPlan(); holCheck();
+      }));
+    }
+    if (h.finalized) {
+      acts1.append(button("🗑 Bỏ chốt đợt lễ", "button-secondary", "Chốt nhầm (vd sai ngày): xóa ca lễ của đợt này khỏi Lịch đã chốt, "
+        + "gỡ ảnh ở trang /lich-truc, bỏ các ngày khỏi danh sách ngày lễ, xóa mốc Tự động cấu hình trực của các ngày này.", async (e) => {
+        const days = plan.days.map((x) => h.day_labels[x.date] || x.date).join(", ");
+        if (!window.confirm(`Bỏ chốt đợt lễ ${plan.title} (${days})?\n\n• Xóa Ca 3 / Ca 4 / Dự phòng lễ của các ngày này khỏi Lịch đã chốt\n`
+          + "• Gỡ ảnh đợt này ở trang /lich-truc\n• Bỏ các ngày khỏi danh sách ngày lễ (ngày lễ cố định dd/mm giữ nguyên)\n"
+          + "• Xóa các mốc tổng đài / Work 59 ngày lễ đã lập cho các ngày này\n\nKhông hoàn tác được (muốn lại thì Chốt lại).")) return;
+        const btn = e.currentTarget; btn.disabled = true;
+        try {
+          const res = await api(groupPath("/holiday/unfinalize"), {method: "POST", body: {}});
+          toast(res.notice);
+          hol.dirty = false; hol.data = null; hol.cells = null;
+          await loadState(); await loadHoliday(); renderPlan();
+        } catch (error) { toast(error.message, true); btn.disabled = false; }
       }));
     }
     s1.append(acts1, sugBox);
@@ -1877,8 +1903,10 @@
     box.append(el("h3", "", `Sửa ca: ${shift.name}`));
     const name = field("Tên ca", text(shift.name), "Tên hiện trên bảng nháp và ảnh, vd 'Chiều Thứ 7 (13h-17h)'.");
     const days = field("Ngày áp dụng", select(d.labels.days, shift.days), "Thứ 2-6 / Thứ 7 / Chủ nhật / Ngày lễ.");
-    const kind = field("Loại ca", select(d.labels.kinds, shift.kind),
-      "Quyết định dải trên ảnh và luật trùng ca: trực sớm + sáng, sáng + chiều, trực sớm + chiều được làm cùng ngày; còn lại là trùng.");
+    const kind = field("Loại ca (tool tự xác định theo giờ ca)", select(d.labels.kinds, shift.kind),
+      "Không chọn tay: tool tính từ giờ của dòng ca CCS (không có thì theo tên ca) khi Lưu – trước 8h = Trực sớm, "
+      + "hết từ 22h = Tối, bắt đầu 12h = Ca 4, 13h-17h = Chiều, 8h-12h = Sáng, ca dài nhiều buổi = Khác.");
+    kind.disabled = true;
     const row = field("Dòng ca trên CCS", text(shift.ccs_row), "Tên dòng ca trên bảng lịch CCS (gõ vài chữ để chọn). Ví dụ: Ca 4 (Thứ 7, CN: 12h - 20h).");
     row.setAttribute("list", "rs-row-options");
     const dist = field("Ca làm việc cho bộ chia việc", text(shift.ccs_dist), "Lựa chọn trong ô 'Ca làm việc cho bộ chia việc' khi nhập CCS.");

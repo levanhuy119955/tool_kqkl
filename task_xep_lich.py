@@ -155,6 +155,7 @@ def clean_cfg(raw) -> dict:
                        "push": bool(x.get("push", sid not in NO_PUSH_DEFAULT)),
                        "chat_count": _int0(x.get("chat_count", DEFAULT_EXTRAS.get(sid, (0, 0))[0])),
                        "mail_count": _int0(x.get("mail_count", DEFAULT_EXTRAS.get(sid, (0, 0))[1]))})
+        shifts[-1]["kind"] = kind_from_hours(shifts[-1], shifts[-1]["kind"])     # loại ca theo giờ, không theo ô chọn
     if SAT_AM_ID not in ids:            # cấu hình cũ chưa có ca hành chính sáng thứ 7 -> thêm vào đầu
         shifts.insert(0, _default_shift(DEFAULT_SHIFTS[0]))
     for t in DEFAULT_SHIFTS:            # cấu hình cũ chưa có 2 ca ngày lễ -> thêm vào cuối
@@ -1961,6 +1962,27 @@ def fmt_hours(h) -> str:
     return f"{_f(h[0])} – {_f(h[1])}"
 
 
+def kind_from_hours(shift: dict, fallback: str = "other") -> str:
+    """Loại ca suy ra từ GIỜ ca (dòng ca CCS / tên ca) – không cho chọn tay nữa (anh HuyLV 19/11: Sáng / Chiều / Tối chỉ là
+    cách gọi, CCS chạy theo ca + giờ). Ra đúng loại đang đặt của 15/16 ca cấu hình 05/11 (Ca 4 lễ 12h-21h: Tối -> Ca 4).
+    Không đọc được giờ -> giữ loại cũ (fallback)."""
+    h = shift_hours(shift)
+    if not h:
+        return fallback
+    start, end = h
+    if start < 8 * 60:
+        return "early"                  # 7h30-11h30, Ca 3 Plus 7h30-16h30
+    if end >= 22 * 60:
+        return "evening"                # 20h-24h, 21h-24h, Ca 6 16h-24h
+    if 12 * 60 <= start < 13 * 60:
+        return "ca4"                    # 12h-20h, 12h-21h
+    if start >= 13 * 60 and end <= 17 * 60:
+        return "pm"                     # 13h-17h
+    if start >= 8 * 60 and end <= 12 * 60:
+        return "am"                     # 8h-12h
+    return "other"                      # ca dài vắt nhiều buổi: 8h-16h, 8h-17h, 9h30-18h30
+
+
 def shift_hours(shift: dict):
     """Giờ thật của ca: theo dòng ca CCS (đúng nhất), không có thì theo tên ca. Ca KHÔNG nhập CCS (vd Thứ 7 hành chính
     sáng 8h-12h – lịch chung của công ty) -> theo tên ca trước: dòng ca CCS của ca này không dùng, có thể còn để dòng
@@ -2530,6 +2552,38 @@ def load_holiday_plan() -> dict:
 
 def save_holiday_plan(plan: dict):
     update_config({HOLIDAY_KEY: plan})
+
+
+def unfinalize_holiday(dates: list) -> dict:
+    """🗑 Bỏ chốt đợt lễ (anh HuyLV 19/11 – chốt nhầm ngày 23/11): xóa 3 ca lễ (+ phân việc) của các ngày khỏi Lịch đã chốt
+    (ngày không còn ca nào -> xóa hẳn) và bỏ các ngày dạng dd/mm/yyyy khỏi danh sách ngày lễ (ngày lễ cố định 'dd/mm' giữ).
+    -> {removed: [ngày ISO có ca lễ bị xóa], holidays: [ngày bỏ khỏi danh sách]}"""
+    import task_kiem_tra_tldu as tl
+
+    done, removed, lele = load_done(), [], (HOL_CA1_ID, HOL_CA2_ID, HOL_RESERVE_ID)
+    for d in dates:
+        iso = d.isoformat()
+        rec = done.get(iso)
+        if not isinstance(rec, dict) or not any(sid in rec for sid in lele):
+            continue
+        for sid in lele:
+            rec.pop(sid, None)
+            (rec.get("_work") or {}).pop(sid, None)
+        if not rec.get("_work"):
+            rec.pop("_work", None)
+        if any(not k.startswith("_") for k in rec):
+            done[iso] = rec
+        else:
+            done.pop(iso)
+        removed.append(iso)
+    if removed:
+        update_config({DONE_KEY: done})
+    wanted = {d.strftime("%d/%m/%Y") for d in dates}
+    items = tl.load_holidays()
+    keep = [h for h in items if h.strip() not in wanted]
+    if len(keep) != len(items):
+        tl.save_holidays(keep)
+    return {"removed": removed, "holidays": [h for h in items if h.strip() in wanted]}
 
 
 def sync_holidays(dates: list) -> list:
