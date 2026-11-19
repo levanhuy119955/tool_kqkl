@@ -94,3 +94,15 @@ def test_title_dates():
     lid = dk.apply(1, "create", value="Trực lễ 24/11/2026", manager=True)["lists"][0]["id"]
     lst = dk.apply(1, "title", lid, "Trực lễ từ 24/11 - 26/11/2026", manager=True)["lists"][0]
     assert (lst["from"], lst["to"]) == ("2026-11-24", "2026-11-26")
+
+
+def test_create_table_uses_title_dates():
+    """Danh sách cũ có 'Ngày trực' 10–16/11 nhưng tiêu đề ghi 24/11/2026 -> bảng chỉ 1 cột 24/11, Ngày trực sửa theo"""
+    lid = dk.apply(1, "create", value="Ngày lễ văn hóa", manager=True)["lists"][0]["id"]
+    dk.apply(1, "dates", lid, "2026-11-10|2026-11-16", manager=True)
+    dk.apply(1, "title", lid, "Ngày lễ văn hóa", manager=True)
+    data = dk.load(1)
+    data["lists"][0]["title"] = "Ngày lễ văn hóa 24/11/2026"      # như danh sách tạo trước khi có đọc ngày từ tiêu đề
+    dk._write(1, data)
+    lst = dk.apply_table(1, "t_create", lid)["lists"][0]
+    assert lst["table"]["days"] == ["2026-11-24"] and (lst["from"], lst["to"]) == ("2026-11-24", "2026-11-24")

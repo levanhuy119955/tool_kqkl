@@ -278,8 +278,11 @@ def apply_table(group_id, op, list_id, value=None, ip="") -> dict:
         elif op == "t_create":
             if tb:
                 raise ValueError("Danh sách này đã có bảng lịch trực.")
+            got = title_dates(lst["title"])      # ngày trong tiêu đề thắng 'Ngày trực' cũ (danh sách tạo trước 19/11)
+            if got:
+                lst["from"], lst["to"] = got
             if not lst.get("from"):
-                raise ValueError("Đặt 'Ngày trực' của danh sách trước để tạo các cột ngày.")
+                raise ValueError("Tiêu đề không có ngày (vd 24/11/2026) – ghi ngày vào tiêu đề hoặc đặt 'Ngày trực' trước.")
             d0, d1 = datetime.date.fromisoformat(lst["from"]), datetime.date.fromisoformat(lst["to"] or lst["from"])
             days = [(d0 + datetime.timedelta(days=i)).isoformat() for i in range(min(31, (d1 - d0).days + 1))]
             lst["table"] = {"title": lst["title"], "days": days, "final": False, "final_at": "", "archived": False,

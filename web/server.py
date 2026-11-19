@@ -6191,8 +6191,32 @@ _DK_JS = """<script>
       data = j.data; if (onOk) onOk(); status("Đã lưu ✓"); render(); return true;
     } catch (err) { status(err.message, true); return false; }
   };
-  // ---- Bảng lịch trực (chỉ admin sửa; sửa trên bản nháp trong trình duyệt rồi bấm 💾 Lưu bảng) ----
-  const drafts = {};                                        // id danh sách -> {t, dirty}
+  // ---- Bảng lịch trực (chỉ admin sửa; sửa trên bản nháp trong trình duyệt, tự lưu sau ~1,2 giây) ----
+  const drafts = {};                                        // id danh sách -> {t, dirty, ver, timer, saving}
+  // tự lưu bảng (anh HuyLV 19/11 – hay quên bấm Lưu): ngừng sửa ~1,2 giây là ghi, KHÔNG vẽ lại bảng (giữ con trỏ đang gõ)
+  const autoSave = async (id) => {
+    const d = drafts[id];
+    if (!d || !d.dirty) return true;
+    clearTimeout(d.timer); d.timer = null;
+    if (d.saving) { d.again = true; return d.saving; }
+    const ver = d.ver;
+    status("Đang lưu bảng…");
+    d.saving = (async () => {
+      try {
+        const r = await fetch(D.base, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
+          body: JSON.stringify({ op: "t_save", id, value: d.t }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || `Lỗi ${r.status}`);
+        data = j.data;
+        if (d.ver === ver) d.dirty = false;              // có sửa thêm trong lúc gửi -> còn dirty, lưu tiếp
+        status("Đã lưu bảng ✓"); return true;
+      } catch (err) { status("Chưa lưu được bảng: " + err.message, true); return false; }
+      finally { d.saving = null; if (d.again && d.dirty) { d.again = false; d.timer = setTimeout(() => autoSave(id), 300); } }
+    })();
+    return d.saving;
+  };
+  const touch = (id) => { const d = drafts[id]; d.ver = (d.ver || 0) + 1; d.dirty = true;
+    clearTimeout(d.timer); d.timer = setTimeout(() => autoSave(id), 1200); status("Đang chờ lưu…"); };
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const norm = (s) => String(s || "").toLowerCase().replace(/\\s+/g, " ").trim();
   const accOf = (v) => (String(v || "").trim().match(/^[A-Za-z][\\w.]*/) || [""])[0].toLowerCase();
@@ -6224,13 +6248,11 @@ _DK_JS = """<script>
     const box = el("div", "bt"), head = el("div", "dkhead");
     head.append(el("span", "dkbadge " + (t0.archived ? "off" : t0.final ? "on" : "wait"),
       t0.archived ? "Bảng đã lưu trữ" : t0.final ? `Đã chốt ${t0.final_at}` : "Chờ duyệt"), el("b", "", "Bảng lịch trực"));
-    const saveB = btn("💾 Lưu bảng", "primary", () => call("t_save", l.id, t, () => { delete drafts[l.id]; }));
     const fileUrl = (ext) => `${D.base}/bang/${l.id}.${ext}`;
-    const needSaved = (fn) => () => { if (d && d.dirty) status("Bấm 💾 Lưu bảng trước.", true); else fn(); };
+    const needSaved = (fn) => async () => { if (drafts[l.id] && drafts[l.id].dirty && !(await autoSave(l.id))) return; fn(); };
     const img = btn("📷 Tải ảnh", "", needSaved(() => { location.href = fileUrl("png"); }));
     const xls = btn("📊 Xuất Excel", "", needSaved(() => { location.href = fileUrl("xlsx"); }), "Đúng mẫu lịch trực lễ – import thẳng vào Lịch trực lễ được");
     head.append(el("span", "dkgap"));
-    if (edit) head.append(saveB);
     head.append(img, xls);
     if (D.admin && t0.archived) head.append(btn("↩ Khôi phục", "", () => call("t_restore", l.id)));
     else if (D.admin) {
@@ -6241,9 +6263,8 @@ _DK_JS = """<script>
         t0.final ? "Bảng đã chốt – Bỏ chốt trước rồi mới xóa được" : "");
       del.disabled = !!t0.final; head.append(del);
     }
-    const mark = () => { d.dirty = true; saveB.disabled = false; status("Bảng có thay đổi chưa lưu – bấm 💾 Lưu bảng."); refresh(); };
-    const redraw = () => { d.dirty = true; render(); status("Bảng có thay đổi chưa lưu – bấm 💾 Lưu bảng."); };
-    if (edit) saveB.disabled = !d.dirty;
+    const mark = () => { touch(l.id); refresh(); };
+    const redraw = () => { touch(l.id); render(); };
     const reg = new Map(l.names.map((n) => [n.acc.toLowerCase(), n.acc]));
     const dl = el("datalist"); dl.id = `dk-reg-${l.id}`;
     dl.append(...[...l.names.map((n) => n.acc), ...D.staff.filter((a) => !reg.has(a.toLowerCase()))].map((a) => { const o = el("option"); o.value = a; return o; }));
