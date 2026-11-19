@@ -217,6 +217,19 @@ Chỉ chạy khi hồ sơ đang chứa mail không có ICD nào đạt 12.1.
 - Danh sách Work cho từng nhãn: KHÔNG cần NV điền file. Giữ cấu hình hiện có; anh HuyLV tự rà lại và bổ sung Work trên tab Cấu hình.
 - Chưa kiểm tra popup "Tạo ICD" có dùng được khi mở hồ sơ khác (hồ sơ không chứa mail) hay không.
 
+### 12.6 Cập nhật 19/11/2026 (anh HuyLV chốt)
+- **Ưu tiên NV gửi thư** (`nguoi_gui.py`): đọc chữ ký trong phần trích thư Bkav (họ tên + Staff ID).
+  - Staff ID là số = User_Id trên CCS, khớp chính xác. Mã dạng `#HT80` thì khớp theo tên.
+  - Áp dụng cho **yêu cầu chính**, xét **mọi Work**. Work chưa có trong cấu hình thì ghi log `[CẢNH BÁO ICD liên kết]`.
+  - Yêu cầu phụ đi theo Work cấu hình của nhãn, không ưu tiên người gửi.
+- **Nhiều NV khác nhau cùng có ICD phù hợp** (thay dòng 6 "lấy ICD mới nhất"):
+  1. Chọn ICD có mô tả / NKXL nhắc MST / SĐT / email của thư.
+  2. Vẫn còn nhiều NV thì AI đọc NKXL (đã che dữ liệu nhạy cảm) để chọn ICD đúng việc (`classify.pick_icd`).
+  3. Vẫn không chắc:
+     - Yêu cầu chính → chuyển NV xử lý chung, không tìm sang hồ sơ khác.
+     - Yêu cầu phụ → tạo ICD phụ về Work của nhãn.
+  - Một NV giữ nhiều ICD thì vẫn lấy ICD mới nhất.
+
 ## 13. Nhận diện nhãn theo Thư mẫu CCS (trao đổi với anh HuyLV 13/11/2026 – CHƯA code, chờ duyệt)
 
 ### 13.1 Vì sao làm lại

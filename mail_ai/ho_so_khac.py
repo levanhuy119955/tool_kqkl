@@ -50,6 +50,16 @@ def icd_mentions(text: str, info: dict, plain) -> str:
     return ""
 
 
+def mail_info(mail: dict):
+    """MST / email / SĐT trong mail (task_gan_thu.extract_info) + hàm plain -> (info, plain); thiếu module -> (None, None)"""
+    try:
+        import task_gan_thu as tg
+    except Exception:
+        return None, None
+    return tg.extract_info({"subject": mail.get("subject", ""), "body": mail.get("body", ""),
+                            "mailbox": mail.get("sender", ""), "sender_name": mail.get("sender_name", "")}), tg.plain
+
+
 def find_other_profile_icd(page, base_url: str, mail: dict, current_cid: str, category: str, pick_icd, log=print,
                            prefer=None) -> dict:
     """-> {"status": "one"|"many"|"none"|"error", "cid", "icd" (dòng ICD), "why", "candidates": [...], "info"}
@@ -60,8 +70,7 @@ def find_other_profile_icd(page, base_url: str, mail: dict, current_cid: str, ca
     except Exception as exc:                      # thiếu module của tool chính -> bỏ qua bước này, không làm hỏng mail
         return {"status": "error", "why": f"không nạp được hàm tra hồ sơ ({exc})", "candidates": []}
 
-    info = tg.extract_info({"subject": mail.get("subject", ""), "body": mail.get("body", ""),
-                            "mailbox": mail.get("sender", ""), "sender_name": mail.get("sender_name", "")})
+    info = mail_info(mail)[0]
     if not (info["msts"] or info["emails"] or info["phones"]):
         return {"status": "none", "why": "mail không có MST / email / SĐT để tra", "candidates": [], "info": info}
     mail_plain = tg.plain(f"{mail.get('subject', '')}\n{mail.get('body', '')}")

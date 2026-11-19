@@ -33,6 +33,7 @@ from . import cap_nhat_thu as _cnt
 from .cap_nhat_thu import CAP_NHAT_THU_ENABLED, cap_nhat_thu, precheck, _confirm_if_asked, _panel_mail_id, _screenshot
 from .chuyen_nv import HANDOFF_USERS, pick_user, advance_user, hand_off
 from .classify import classify_email, prompt_fingerprint
+from .classify import pick_icd as classify_pick_icd
 from . import subject_rules
 from . import ho_so_khac
 from . import nguoi_gui
@@ -941,7 +942,7 @@ def extract_msts(text: str) -> set:
 
 
 def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: str | None = None,
-                          mail_msts: set | None = None, staff_of=None) -> dict | None:
+                          mail_msts: set | None = None, staff_of=None, chooser=None) -> dict | None:
     """Tìm dòng ICD đang mở (is_open=True), KHÁC exclude_incident_id (thường là incident hiện tại),
     có mô tả khớp từ khóa của category (heuristic), áp dụng thêm các bộ lọc:
       - Nếu category thuộc nhóm CKS: chỉ xét ICD có Work trong PURCHASE_FAMILY_WORK_IDS[category].
@@ -972,6 +973,10 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
                 print(f"  (Bỏ ICD {row['incident_id']}: {row['handler']} không có trong danh sách NV Work {row['work_id']})")
                 continue
         found.append(row)
+    # luật 19/11: nhiều NV khác nhau cùng có ICD phù hợp -> không lấy bừa ICD mới nhất, chooser xét MST / SĐT / NKXL
+    # (trả dòng ICD, hoặc {"_ambiguous": True, ...} = không phân định được). 1 NV giữ nhiều ICD -> ICD mới nhất.
+    if chooser is not None and len({r["handler"].strip().lower() for r in found}) > 1:
+        return chooser(found)
     return max(found, key=lambda r: int(r["incident_id"]) if str(r["incident_id"]).isdigit() else 0,
                default=None)
 
@@ -1664,11 +1669,49 @@ def run_pass(page, log_rows: list, username: str, password: str):
 
         said_no_icd = []          # dòng "người gửi không có ICD" chỉ in 1 lần / mail (tìm ở nhiều hồ sơ khác in lặp)
 
-        def find_link(rows: list, cat: str, exclude_incident_id=None) -> dict | None:
+        def choose_icd(found: list) -> dict:
+            """Nhiều NV cùng có ICD phù hợp (luật anh HuyLV 19/11): (1) ICD có nhắc MST / SĐT / email của thư trong mô tả
+            hoặc NKXL; còn nhiều NV -> (2) AI đọc NKXL chọn ICD đúng việc; không chắc -> {"_ambiguous"} (chuyển NV)."""
+            texts = {}
+            for r in found:
+                nk = _cnt.parse_copy_nkxl(_cnt.fetch_text(
+                    page, f"{CCS_BASE_URL}/Managements/Common/CopyIncidentProcess.aspx?Incident_Id={r['incident_id']}") or "")
+                texts[r["incident_id"]] = (f"ICD {r['incident_id']} · Work {r['work_id']} · NV {r['handler']}\n"
+                                           f"Mô tả: {r['description']}\nNKXL (mới nhất trước):\n"
+                                           + "\n".join(f"- {u} {at:%d/%m %H:%M}: {c[:300]}" if at else f"- {u}: {c[:300]}"
+                                                       for u, at, c in nk[:8]))
+            newest = lambda rows: max(rows, key=lambda r: int(r["incident_id"]) if str(r["incident_id"]).isdigit() else 0)
+            names = lambda rows: ", ".join(f"ICD {r['incident_id']} ({r['handler']}, Work {r['work_id']})" for r in rows)
+            info, plain = ho_so_khac.mail_info(mail)
+            pool = found
+            if info:
+                hit = [r for r in found if ho_so_khac.icd_mentions(texts[r["incident_id"]], info, plain)]
+                if hit and len({r["handler"].strip().lower() for r in hit}) == 1:
+                    best = newest(hit)
+                    print(f"  [ICD liên kết] {len(found)} ICD của nhiều NV ({names(found)}) – chỉ ICD của "
+                          f"{best['handler']} nhắc MST / SĐT / email của thư -> chọn ICD {best['incident_id']}")
+                    return best
+                pool = hit or found
+            try:
+                res = classify_pick_icd(redact_sensitive(f"Tiêu đề: {mail['subject']}\n{mail['body']}"),
+                                        [redact_sensitive(texts[r["incident_id"]]) for r in pool])
+            except Exception as exc:  # noqa: BLE001 – AI lỗi = không phân định được
+                res = {"index": None, "reason": f"AI lỗi: {str(exc)[:120]}"}
+            if res["index"] is not None:
+                best = pool[res["index"]]
+                print(f"  [ICD liên kết] {len(pool)} ICD của nhiều NV ({names(pool)}) – AI chọn ICD {best['incident_id']} "
+                      f"của {best['handler']}: {res['reason']}")
+                return best
+            print(f"  [ICD liên kết] {len(pool)} ICD của nhiều NV ({names(pool)}) – không phân định được "
+                  f"({res['reason'] or 'AI không chắc'})")
+            return {"_ambiguous": True, "candidates": pool, "why": names(pool)}
+
+        def find_link(rows: list, cat: str, exclude_incident_id=None, chooser=None) -> dict | None:
             """ICD cũ để nối: ICD đang mở của NV GỬI THƯ trước (mọi Work), không có thì NV khác trong danh sách Work nhãn.
             LINK_SENDER 'log' / DRY_RUN: chỉ ghi 'sẽ nối vào ICD của NV gửi', vẫn dùng cách cũ."""
             normal = lambda: find_related_open_icd(rows, cat, exclude_incident_id=exclude_incident_id,
-                                                   mail_msts=mail_msts, staff_of=lambda w: get_work_staff(page, w))
+                                                   mail_msts=mail_msts, staff_of=lambda w: get_work_staff(page, w),
+                                                   chooser=chooser)
             if not sender:
                 return normal()
             full_names = staff_full_names(page)
@@ -1790,9 +1833,18 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     goto_support_page(page, customer_id, incident_id)
                     open_incident_detail(page, incident_id)
             primary_link = (
-                find_link(icd_rows_now(), primary_req["category"], exclude_incident_id=incident_id)
+                find_link(icd_rows_now(), primary_req["category"], exclude_incident_id=incident_id, chooser=choose_icd)
                 if primary_req["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
+            ambiguous = bool(primary_link and primary_link.get("_ambiguous"))
+            if ambiguous:
+                # nhiều NV, không phân định được -> chuyển NV xử lý chung (như mục 12.2); không tìm sang hồ sơ khác
+                why = f"ICD liên kết: nhiều ICD phù hợp của các NV khác nhau – {primary_link['why']}"
+                if DRY_RUN:
+                    print(f"  [DRY_RUN] Sẽ chuyển NV xử lý chung: {why}")
+                elif try_handoff(why, primary_req):
+                    return
+                primary_link = None                  # chưa cấu hình chuyển NV -> chuyển Work của nhãn như bình thường
             if primary_link:
                 desc = with_mail_link(link_description(), mail_id)
                 link_wk = link_work_for(primary_req["category"])
@@ -1812,7 +1864,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 targets.append((incident_id, primary_req, close_id))
             else:
                 other = (link_other_profile(primary_req, mail_msts)
-                         if primary_req["category"] in PURCHASE_FAMILY_CATEGORIES and LINK_OTHER_PROFILES != "off" else None)
+                         if primary_req["category"] in PURCHASE_FAMILY_CATEGORIES and LINK_OTHER_PROFILES != "off"
+                         and not ambiguous else None)
                 if other == "HANDED_OFF":
                     return
                 if other:
@@ -1825,10 +1878,17 @@ def run_pass(page, log_rows: list, username: str, password: str):
             if not is_confident(extra):
                 continue  # bỏ qua hoàn toàn yêu cầu phụ này — không tạo ICD gì cho nó
 
+            # Yêu cầu phụ (khách hỏi thêm việc khác: kỹ thuật, gia hạn, cấp lại…) KHÔNG ưu tiên NV gửi thư – NV đó chỉ
+            # nhận việc khách đang trả lời (yêu cầu chính); yêu cầu phụ theo Work cấu hình của nhãn hoặc ICD phụ (19/11)
             extra_link = (
-                find_link(icd_rows_now(), extra["category"])
+                find_related_open_icd(icd_rows_now(), extra["category"], mail_msts=mail_msts,
+                                      staff_of=lambda w: get_work_staff(page, w), chooser=choose_icd)
                 if extra["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
+            if extra_link and extra_link.get("_ambiguous"):
+                # yêu cầu phụ, không phân định được NV -> tạo ICD phụ về Work của nhãn
+                print(f"  (Yêu cầu phụ {extra['category']}: không nối ICD liên kết, tạo ICD phụ về Work của nhãn)")
+                extra_link = None
             if extra_link:
                 desc = with_mail_link(extra.get("_mail_text") or link_description(), extra.get("_mail_id") or mail_id)
                 extra_wk = link_work_for(extra["category"])

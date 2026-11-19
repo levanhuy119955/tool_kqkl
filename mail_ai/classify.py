@@ -101,11 +101,12 @@ def _post(url, headers, payload):
     return requests.post(url, headers=headers, json=payload, timeout=TIMEOUT, proxies=proxies)
 
 
-def _gemini(key, user_text) -> dict:
+def _gemini(key, user_text, task=None) -> dict:
+    system, schema = (task["system"], task["schema"]) if task else (_system_prompt, GEMINI_RESPONSE_SCHEMA)
     payload = {
-        "systemInstruction": {"parts": [{"text": _system_prompt}]},
+        "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_RESPONSE_SCHEMA},
+        "generationConfig": {"responseMimeType": "application/json", "responseSchema": schema},
     }
     resp = _post(GEMINI_URL.format(model=_cfg["gemini_model"]), {"Content-Type": "application/json",
                                                                  "X-goog-api-key": key}, payload)
@@ -120,12 +121,14 @@ def _gemini(key, user_text) -> dict:
     return json.loads("".join(p.get("text", "") for p in parts))
 
 
-def _openai(key, user_text) -> dict:
-    tool = {"type": "function", "function": {"name": CLASSIFY_TOOL_SCHEMA["name"],
-                                             "description": CLASSIFY_TOOL_SCHEMA["description"],
-                                             "parameters": CLASSIFY_TOOL_SCHEMA["input_schema"]}}
+def _openai(key, user_text, task=None) -> dict:
+    spec = ({"name": task["name"], "description": task["description"], "input_schema": task["schema"]}
+            if task else CLASSIFY_TOOL_SCHEMA)
+    tool = {"type": "function", "function": {"name": spec["name"], "description": spec["description"],
+                                             "parameters": spec["input_schema"]}}
     payload = {"model": _cfg["openai_model"],
-               "messages": [{"role": "system", "content": _system_prompt}, {"role": "user", "content": user_text}],
+               "messages": [{"role": "system", "content": task["system"] if task else _system_prompt},
+                            {"role": "user", "content": user_text}],
                "tools": [tool], "tool_choice": {"type": "function", "function": {"name": tool["function"]["name"]}}}
     resp = _post(OPENAI_URL, {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}, payload)
     if resp.status_code != 200:
@@ -143,7 +146,7 @@ class _HttpError(RuntimeError):
         super().__init__(f"HTTP {status}: {msg}")
 
 
-def _call(provider, user_text) -> dict:
+def _call(provider, user_text, task=None) -> dict:
     """thử lần lượt các key của 1 nhà cung cấp: 429 / lỗi mạng -> key kế tiếp; key sai / hết tiền -> bỏ key đó"""
     keys = [k for k in _cfg[f"{provider}_keys"] if k not in _dead_keys]
     if not keys:
@@ -153,7 +156,7 @@ def _call(provider, user_text) -> dict:
     for attempt in range(max(2, len(keys))):
         key = keys[attempt % len(keys)]
         try:
-            return fn(key, user_text)
+            return fn(key, user_text, task)
         except _HttpError as e:
             last = e
             if e.status in (401, 403) or (e.status == 400 and re.search(r"API.?key|API_KEY_INVALID", str(e), re.I)):
@@ -205,3 +208,37 @@ def classify_email(subject: str, body: str, context: str = "") -> dict:
         req["work_id"] = cat["work_id"] if cat else None
         req["provider"] = provider
     return {"requests": reqs, "extracted_info": result.get("extracted_info") or {}, "provider": provider}
+
+
+# ---------- Chọn ICD liên kết khi nhiều NV cùng có ICD phù hợp (luật anh HuyLV 19/11) ----------
+PICK_ICD_TASK = {
+    "name": "chon_icd",
+    "description": "Chọn ICD cũ đúng với việc khách đang hỏi trong thư.",
+    "system": (
+        "Bạn hỗ trợ tổng đài Bkav. Khách gửi 1 thư; trên hồ sơ khách có NHIỀU ICD (việc) đang mở do các nhân viên khác "
+        "nhau giữ. Đọc thư và nhật ký xử lý (NKXL) từng ICD, chọn ICD đang xử lý ĐÚNG việc khách nói trong thư (cùng "
+        "sản phẩm, cùng giao dịch / số serial / hóa đơn / vấn đề). Chỉ đặt chac_chan=true khi có căn cứ rõ trong NKXL; "
+        "các ICD đều có thể đúng hoặc không ICD nào khớp -> chon=0, chac_chan=false. Trả JSON đúng schema."),
+    "schema": {"type": "object",
+               "properties": {"chon": {"type": "integer"}, "chac_chan": {"type": "boolean"},
+                              "ly_do": {"type": "string"}},
+               "required": ["chon", "chac_chan", "ly_do"]},
+}
+
+
+def pick_icd(mail_text: str, candidates: list) -> dict:
+    """candidates = [chữ mô tả 1 ICD (đã che dữ liệu nhạy cảm)] -> {"index": vị trí 0.. | None (không chắc), "reason"}.
+    Gemini lỗi -> OpenAI như classify_email; cả 2 lỗi -> ném lỗi (người gọi coi như không phân định được)."""
+    user_text = (f"THƯ CỦA KHÁCH:\n{mail_text[:4000]}\n\nCÁC ICD ĐANG MỞ:\n"
+                 + "\n\n".join(f"[{i + 1}] {c[:1500]}" for i, c in enumerate(candidates))
+                 + f"\n\nchon = số thứ tự ICD đúng (1..{len(candidates)}), 0 nếu không chắc.")
+    errors = []
+    for provider in [p for p in _order() if _cfg[f"{p}_keys"]]:
+        try:
+            r = _call(provider, user_text, PICK_ICD_TASK)
+            n = int(r.get("chon") or 0)
+            ok = bool(r.get("chac_chan")) and 1 <= n <= len(candidates)
+            return {"index": n - 1 if ok else None, "reason": str(r.get("ly_do") or "")[:300], "provider": provider}
+        except Exception as e:  # noqa: BLE001 – thử nhà cung cấp dự phòng
+            errors.append(str(e)[:200])
+    raise RuntimeError("Không gọi được AI chọn ICD: " + (" | ".join(errors) or "chưa có API key"))
