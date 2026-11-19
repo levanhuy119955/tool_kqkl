@@ -57,6 +57,19 @@ def _counts(gtx, mai) -> dict:
             "m": k, "m_total": k["done"] + k["nv"] + k["wait"] + k["error"], "m_nv": k["nv"] + k["wait"]}
 
 
+def notes(mai_retries=2) -> list:
+    """Chú thích cách tính cho người đọc (phụ trách 19/11) – in dưới bảng ảnh và cuối tin chữ.
+    mai_retries: ô 'Số lần thử lại khi lỗi' của task Xử lý mail tự động"""
+    from web.tasks.gan_thu_chua_xac_dinh import MAX_ATTEMPTS
+    return [
+        "Mỗi thư / hồ sơ đếm 1 lần/ngày theo kết quả mới nhất. Tỷ lệ = số dòng / Tổng của mục (không tính thư rác).",
+        f"Gán thư: Lỗi -> lượt sau thử lại (tối đa {MAX_ATTEMPTS} lần): được thì cộng vào Tool gán được, "
+        "vẫn lỗi thì sang Cần NV gán tay (tool nhắn NV).",
+        f"Mail AI: Lỗi -> vòng sau thử lại (tối đa {mai_retries} lần): được thì cộng vào AI xử lý xong, vẫn lỗi thì "
+        "Chuyển NV. Chuyển NV gồm cả hồ sơ AI chưa chắc để lại cho NV.",
+    ]
+
+
 def report_days(day, n=10) -> list:
     """n ngày liền trước (bỏ Chủ nhật, Thứ 7 vẫn tính – phụ trách 17/11) + ngày day ở cuối"""
     out, d = [], day
@@ -67,7 +80,7 @@ def report_days(day, n=10) -> list:
     return out[::-1] + [day]
 
 
-def build_message(day, now_hm, gtx, mai) -> str:
+def build_message(day, now_hm, gtx, mai, mai_retries=2) -> str:
     """gtx / mai: các dòng nhật ký CỦA NGÀY day"""
     s = _counts(gtx, mai)
     c, k, handled, done, total = s["g"], s["m"], s["g_total"], s["g_done"], s["m_total"]
@@ -89,10 +102,11 @@ def build_message(day, now_hm, gtx, mai) -> str:
         lines.append(f"   - Lỗi: {k['error']}")
     if k["dry"]:
         lines.append(f"   - Chạy thử (chưa làm thật): {k['dry']}")
+    lines += ["", "Cách tính:"] + [f"• {n}" for n in notes(mai_retries)]
     return "\n".join(lines)
 
 
-def build_html(day, now_hm, gtx_all, mai_all) -> str:
+def build_html(day, now_hm, gtx_all, mai_all, mai_retries=2) -> str:
     """Bảng so sánh theo ngày: 10 ngày liền trước (bỏ CN) + ngày day ở cột cuối; phần SỐ LƯỢNG rồi phần TỶ LỆ
     (phụ trách 17/11). gtx_all / mai_all: toàn bộ nhật ký, tự lọc theo từng ngày -> chụp ảnh gửi Vala"""
     import html
@@ -146,6 +160,9 @@ def build_html(day, now_hm, gtx_all, mai_all) -> str:
         st = f"color:{color[kind]};font-weight:bold;" if kind in color else ""
         tds = "".join(f'<td class="n{" cur" if d == day else ""}" style="{st}">{v}</td>' for d, v in zip(days, cells))
         body.append(f"<tr><td>{html.escape(label)}</td>{tds}</tr>")
+    # chú thích nằm trong bảng (#tbl) để lọt vào ảnh chụp; width:0 -> không kéo giãn cột Hạng mục
+    body.append(f'<tr class="note"><td colspan="{len(days) + 1}"><div><b>Cách tính:</b><ul>'
+                + "".join(f"<li>{html.escape(n)}</li>" for n in notes(mai_retries)) + "</ul></div></td></tr>")
     return ("<!doctype html><html><head><meta charset='utf-8'><style>"
             "body{margin:0;padding:12px;background:#fff;font:15px Arial,'Segoe UI',sans-serif;color:#000}"
             "table{border-collapse:collapse}"
@@ -154,6 +171,8 @@ def build_html(day, now_hm, gtx_all, mai_all) -> str:
             "td.cur{background:#fff7d6}"
             ".cap td{background:#1f4e79;color:#fff;font-weight:bold;font-size:16px}"
             ".sec td{background:#dde8f3;font-weight:bold}.n{text-align:right;white-space:nowrap}"
+            ".note td{background:#fafafa;font-size:13px;color:#333}.note div{width:0;min-width:100%}"
+            ".note ul{margin:4px 0 0;padding-left:18px}.note li{margin:2px 0}"
             "</style></head><body><table id='tbl'>"
             f"<tr class='cap'><td colspan='{len(days) + 1}'>TỔNG KẾT XỬ LÝ MAIL {day:%d/%m/%Y} (tính tới {html.escape(now_hm)})"
             f" – so với {len(days) - 1} ngày trước</td></tr>"
@@ -185,7 +204,13 @@ def _run(ctx):
     upto = now.strftime("%H:%M") if day >= now.date() else "hết ngày"
     gtx_all = g.read_journal(_group_dir(ctx.group_id, "gan_thu_chua_xac_dinh") / g.JOURNAL_FILE)
     mai_all = g.read_journal(_group_dir(ctx.group_id, "xu_ly_mail_ai") / JOURNAL_FILE)
-    message = build_message(day, upto, _today(gtx_all, day), _today(mai_all, day))
+    try:                                                 # số lần thử lại thật của nhóm, để chú thích khớp cấu hình
+        from web import config_store
+        cfg = config_store.get_effective_config(None, ctx.group_id, "xu_ly_mail_ai")["config"]
+        retries = int(float(cfg.get("mai_max_retries", 2)))
+    except Exception:
+        retries = 2
+    message = build_message(day, upto, _today(gtx_all, day), _today(mai_all, day), retries)
     ctx.log("[Tổng kết] 📋 Nội dung:")
     for line in message.splitlines():
         ctx.log(f"    {line}")
@@ -198,7 +223,7 @@ def _run(ctx):
         image = Path(get_output_dir()) / f"Tong_ket_mail_{day:%d_%m_%Y}_{now:%H%M}.png"
         text = f"Tổng kết xử lý mail {day:%d/%m/%Y} (tính tới {upto}) – chi tiết trong bảng"
         try:
-            render_image(build_html(day, upto, gtx_all, mai_all), image)
+            render_image(build_html(day, upto, gtx_all, mai_all, retries), image)
             ctx.log(f"[Tổng kết] Đã chụp ảnh bảng: {image.name}")
         except Exception as exc:
             ctx.log(f"[Tổng kết] [!] Không chụp được ảnh bảng ({str(exc).splitlines()[0][:150]}) -> gửi tin chữ.")

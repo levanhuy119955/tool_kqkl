@@ -60,3 +60,11 @@ def test_reason_key_keeps_full_department():
     long = reason_key("x " * 100)
     assert len(long) <= 111 and long.endswith("…")
     assert reason_key("") == "khác"
+
+
+def test_notes_in_table_and_message():
+    from web.tasks.tong_ket_mail import build_html
+    h = build_html(datetime.date(2026, 11, 9), "12:00", [], [], mai_retries=4)
+    assert "Cách tính:" in h and "tối đa 4 lần" in h and "tối đa 3 lần" in h      # Mail AI theo cấu hình, Gán thư = MAX_ATTEMPTS
+    assert h.index("TỶ LỆ") < h.index("Cách tính:") < h.index("</table>")       # nằm trong bảng -> lọt vào ảnh
+    assert "Cách tính:" in build_message(datetime.date(2026, 11, 9), "12:00", [], [])
