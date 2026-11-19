@@ -50,9 +50,11 @@ def icd_mentions(text: str, info: dict, plain) -> str:
     return ""
 
 
-def find_other_profile_icd(page, base_url: str, mail: dict, current_cid: str, category: str, pick_icd, log=print) -> dict:
+def find_other_profile_icd(page, base_url: str, mail: dict, current_cid: str, category: str, pick_icd, log=print,
+                           prefer=None) -> dict:
     """-> {"status": "one"|"many"|"none"|"error", "cid", "icd" (dòng ICD), "why", "candidates": [...], "info"}
-    pick_icd(rows) = find_related_open_icd đã gắn nhãn / điều kiện NV (queue_runner truyền vào)."""
+    pick_icd(rows) = find_related_open_icd đã gắn nhãn / điều kiện NV (queue_runner truyền vào).
+    prefer(icd) True = ICD ưu tiên (của NV gửi thư): có thì chỉ xét các ICD đó, bỏ ICD của NV khác."""
     try:
         import task_gan_thu as tg
     except Exception as exc:                      # thiếu module của tool chính -> bỏ qua bước này, không làm hỏng mail
@@ -111,6 +113,9 @@ def find_other_profile_icd(page, base_url: str, mail: dict, current_cid: str, ca
             continue
         candidates.append({"cid": cid, "icd": icd, "why": f"{why}; ICD nhắc {said}", "name": prof.get("name", "")})
 
+    preferred = [c for c in candidates if prefer and prefer(c["icd"])]
+    if preferred:
+        candidates = preferred
     handlers = {c["icd"]["handler"].strip().lower() for c in candidates}
     if not candidates:
         return {"status": "none", "why": f"{len(matched)} hồ sơ khớp nhưng không có ICD đang mở phù hợp",

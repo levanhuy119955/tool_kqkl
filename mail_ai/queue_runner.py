@@ -35,6 +35,7 @@ from .chuyen_nv import HANDOFF_USERS, pick_user, advance_user, hand_off
 from .classify import classify_email, prompt_fingerprint
 from . import subject_rules
 from . import ho_so_khac
+from . import nguoi_gui
 from .redact import redact_sensitive
 
 BASE_DIR = DATA_DIR
@@ -441,6 +442,8 @@ def threshold_for(category: str) -> float:
 HEADLESS = os.environ.get("RPA_HEADLESS", "0") == "1"
 # ICD liên kết bản 2: tìm ICD ở hồ sơ khác – off / log (chỉ ghi "sẽ làm gì") / on
 LINK_OTHER_PROFILES = (os.environ.get("RPA_LINK_OTHER_PROFILES") or "log").strip().lower()
+# ICD liên kết theo NV gửi thư (19/11): off / log (chỉ ghi "sẽ nối vào ICD của NV gửi") / on
+LINK_SENDER = (os.environ.get("RPA_LINK_SENDER") or "log").strip().lower()
 
 # Work_Id dùng để tạo ICD liên kết khi đã có ICD mua mới/gia hạn cùng loại đang mở cho khách hàng
 # (theo yêu cầu nghiệp vụ: không chuyển bình thường nữa, mà nối vào NV đang giữ ICD cũ).
@@ -957,23 +960,12 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
 
     found = []
     for row in rows:
-        if not row["is_open"] or row["incident_id"] == exclude_incident_id:
+        if not _open_icd_ok(row, exclude_incident_id, mail_msts):
             continue
         if allowed_work_ids is not None and row["work_id"] not in allowed_work_ids:
             continue
-        desc_lower = link_rules.fold(row["description"])         # bỏ dấu + hoa thường: hóa = hoá, 'gia han' = 'gia hạn'
-        if any(link_rules.fold(ex) in desc_lower for ex in EXCLUDE_DESC_KEYWORDS):
+        if allowed_work_ids is None and not any(link_rules.fold(kw) in link_rules.fold(row["description"]) for kw in keywords):
             continue
-        if allowed_work_ids is None and not any(link_rules.fold(kw) in desc_lower for kw in keywords):
-            continue
-        # Mô tả ICD có ghi MST mà KHÔNG trùng MST nào trong mail → ICD của đơn vị khác (vd mail TVAN 0110740430 bị khớp
-        # nhầm ICD "Mời GH IVAN … 0107552973"): không liên kết. ICD không ghi MST thì giữ nguyên cách khớp cũ.
-        if mail_msts and RULES.get("mst_guard", True):
-            icd_msts = extract_msts(row["description"])
-            if icd_msts and not (icd_msts & mail_msts):
-                continue
-        if row["handler"].lower().startswith(POOL_HANDLER_PREFIX):
-            continue  # tài khoản kho chung — bỏ qua, tìm dòng tiếp theo
         if staff_of is not None:
             staff = staff_of(row["work_id"])           # None = không đọc được danh sách -> bỏ qua điều kiện này (có log)
             if staff is not None and row["handler"].strip().lower() not in staff:
@@ -982,6 +974,117 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
         found.append(row)
     return max(found, key=lambda r: int(r["incident_id"]) if str(r["incident_id"]).isdigit() else 0,
                default=None)
+
+
+def _open_icd_ok(row: dict, exclude_incident_id, mail_msts) -> bool:
+    """Điều kiện chung của mọi ICD cũ được nối: đang mở, khác incident hiện tại, không thuộc quy trình loại trừ
+    ('thu hồi'), không ghi MST của đơn vị khác, không do tài khoản Kho_ giữ"""
+    if not row["is_open"] or row["incident_id"] == exclude_incident_id:
+        return False
+    desc_lower = link_rules.fold(row["description"])         # bỏ dấu + hoa thường: hóa = hoá, 'gia han' = 'gia hạn'
+    if any(link_rules.fold(ex) in desc_lower for ex in EXCLUDE_DESC_KEYWORDS):
+        return False
+    # Mô tả ICD có ghi MST mà KHÔNG trùng MST nào trong mail → ICD của đơn vị khác (vd mail TVAN 0110740430 bị khớp
+    # nhầm ICD "Mời GH IVAN … 0107552973"): không liên kết. ICD không ghi MST thì giữ nguyên cách khớp cũ.
+    if mail_msts and RULES.get("mst_guard", True):
+        icd_msts = extract_msts(row["description"])
+        if icd_msts and not (icd_msts & mail_msts):
+            return False
+    return not row["handler"].lower().startswith(POOL_HANDLER_PREFIX)   # tài khoản kho chung -> bỏ
+
+
+def find_sender_open_icd(rows: list[dict], category: str, sender: dict | None, full_names: dict | None = None,
+                         exclude_incident_id=None, mail_msts: set | None = None,
+                         ids: dict | None = None) -> tuple[dict | None, str]:
+    """ICD đang mở của CHÍNH NV gửi thư Bkav mà khách trả lời — xét MỌI Work (cấu hình có thể thiếu Work), ưu tiên Work
+    đã cấu hình cho nhãn, rồi ICD mới nhất. -> (dòng ICD | None, lý do để ghi log)"""
+    rule = RULES["labels"].get(category) or {}
+    if not sender or not rule.get("enabled"):
+        return None, ""
+    cands = [r for r in rows if _open_icd_ok(r, exclude_incident_id, mail_msts)
+             and nguoi_gui.is_sender_account(r["handler"], sender, full_names, ids)]
+    if not cands:
+        return None, f"NV gửi thư {sender['name']} không có ICD đang mở phù hợp"
+    accounts = sorted({r["handler"].strip() for r in cands})
+    if len({a.lower() for a in accounts}) > 1:      # 2 người trùng tên viết tắt mà CCS không cho họ tên để phân biệt
+        return None, f"nhiều tài khoản khớp tên {sender['name']} ({', '.join(accounts)}) — không chắc ai, bỏ qua"
+    works = set(rule.get("work_ids") or [])
+    best = max(cands, key=lambda r: (r["work_id"] in works,
+                                     int(r["incident_id"]) if str(r["incident_id"]).isdigit() else 0))
+    return best, f"ICD của NV gửi thư {sender['name']}"
+
+
+_FULLNAME_CACHE: dict = {}       # tài khoản viết thường -> họ tên (ô 'Chuyển NV khác'), gộp dần qua các hồ sơ
+_STAFF_ID_CACHE: dict = {}       # Staff ID -> tài khoản viết thường (value các ô chọn NV), gộp dần qua các hồ sơ / Work
+_STAFF_SELECTS = "#drdListUserName, #drdListUserNameChonCXL, #ddlUserProcess"
+_READ_OPTIONS_JS = """(sel) => Array.from(document.querySelectorAll(sel)).flatMap(s => Array.from(s.options))
+    .map(o => [o.value, o.text])"""
+
+
+_STAFF_IDS_LOADED_AT = 0.0
+# Danh sách NV của Work = handler CCS mà popup 'Tạo ICD' gọi khi đổi Work (POST Work_Id=N&Type=0 ->
+# {d: [{User_Id, UserName: 'HuyLV - 8523'}]}). CHỈ ĐỌC, ~0,2s / Work thay cho mở popup ~10s. Lỗi -> null.
+_WORK_STAFF_JS = """async (w) => {
+    try {
+        const r = await fetch('/Managements/Handler/ListUserByWorkProccess.ashx', {method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: `Work_Id=${w}&Type=0`});
+        if (!r.ok) return null;
+        const j = await r.json();
+        return Array.isArray(j.d) ? j.d.map(u => [String(u.User_Id), u.UserName]) : null;
+    } catch (e) { return null; }
+}"""
+_ALL_STAFF_IDS_JS = """async () => {
+    const post = (w) => fetch('/Managements/Handler/ListUserByWorkProccess.ashx', {method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: `Work_Id=${w}&Type=0`})
+        .then(r => r.ok ? r.json() : null).then(j => j && Array.isArray(j.d)
+            ? j.d.map(u => [String(u.User_Id), u.UserName]) : null).catch(() => null);
+    const works = Array.from(document.querySelectorAll('#ddlwork option')).map(o => o.value)
+        .filter(v => /^\\d+$/.test(v) && v !== '0');
+    const out = [];
+    for (let i = 0; i < works.length; i += 8) {           // 8 Work một lượt cho nhẹ CCS
+        const part = works.slice(i, i + 8);
+        (await Promise.all(part.map(post))).forEach((list, k) => out.push([part[k], list]));
+    }
+    return out;
+}"""
+
+
+def _remember_work_staff(work_id: str, options) -> set | None:
+    """[(Staff ID, 'HuyLV - 8523')] của 1 Work -> nhớ danh sách NV Work (1 giờ) + Staff ID -> tài khoản"""
+    names = {str(t).split(" - ")[0].strip().lower() for _, t in options or [] if str(t).strip()}
+    if not names:
+        return None
+    _STAFF_ID_CACHE.update(nguoi_gui.parse_ids(options))
+    _STAFF_CACHE[str(work_id)] = (time.time(), names)
+    return names
+
+
+def ensure_staff_id(page, staff_id: str):
+    """Staff ID người gửi chưa biết tài khoản -> đọc danh sách NV MỌI Work qua handler CCS mà popup 'Tạo ICD' dùng
+    (ListUserByWorkProccess.ashx, CHỈ ĐỌC; ~15s cho 67 Work, thử 19/11) — tối đa 1 lần / giờ"""
+    global _STAFF_IDS_LOADED_AT
+    if not staff_id or staff_id in _STAFF_ID_CACHE or time.time() - _STAFF_IDS_LOADED_AT < STAFF_CACHE_SEC:
+        return
+    _STAFF_IDS_LOADED_AT = time.time()
+    try:
+        t0 = time.time()
+        per_work = page.evaluate(_ALL_STAFF_IDS_JS)
+        n_ok = sum(1 for w, opts in per_work if _remember_work_staff(w, opts))
+        print(f"  (Đã đọc danh sách NV {n_ok}/{len(per_work)} Work qua handler CCS trong {time.time() - t0:.1f}s: "
+              f"{len(_STAFF_ID_CACHE)} Staff ID)")
+    except PlaywrightError as exc:
+        print(f"  [CẢNH BÁO] Không đọc được Staff ID -> tài khoản: {str(exc)[:120]} — khớp người gửi theo tên")
+
+
+def staff_full_names(page) -> dict:
+    """Họ tên đầy đủ (ô 'Chuyển NV khác') + Staff ID -> tài khoản (các ô chọn NV) của trang hồ sơ đang mở — CHỈ ĐỌC"""
+    try:
+        opts = page.evaluate(_READ_OPTIONS_JS, _STAFF_SELECTS)
+        _FULLNAME_CACHE.update(nguoi_gui.parse_full_names(t for _, t in opts))
+        _STAFF_ID_CACHE.update(nguoi_gui.parse_ids(opts))
+    except PlaywrightError:
+        pass
+    return _FULLNAME_CACHE
 
 
 _STAFF_CACHE: dict = {}          # work_id -> (đọc lúc, {tên đăng nhập viết thường})
@@ -998,6 +1101,16 @@ def get_work_staff(page, work_id) -> set | None:
     hit = _STAFF_CACHE.get(work_id)
     if hit and time.time() - hit[0] < STAFF_CACHE_SEC:
         return hit[1]
+    try:                                         # cách nhanh (19/11): gọi thẳng handler của popup
+        t0 = time.time()
+        staff = _remember_work_staff(work_id, page.evaluate(_WORK_STAFF_JS, work_id))
+        if staff:
+            print(f"  (Đã đọc danh sách NV Work {work_id} qua handler CCS: {len(staff)} tài khoản, "
+                  f"{time.time() - t0:.1f}s)")
+            return staff
+        print(f"  (Handler CCS không trả danh sách NV Work {work_id} — đọc bằng popup 'Tạo ICD' như cũ)")
+    except PlaywrightError as exc:
+        print(f"  (Handler CCS lỗi khi đọc NV Work {work_id}: {str(exc)[:100]} — đọc bằng popup 'Tạo ICD' như cũ)")
     btn_open = page.query_selector("#btnOpenPopupCreateNewICD")
     if not btn_open:
         print(f"  [CẢNH BÁO] Không thấy nút 'Tạo ICD' — không đọc được danh sách NV Work {work_id}.")
@@ -1033,6 +1146,10 @@ def get_work_staff(page, work_id) -> set | None:
         # (Work mặc định của popup trùng Work cần đọc); nếu CCS nạp chậm hơn 8s thì có thể dùng nhầm danh sách cũ –
         # dòng log số tài khoản trước/sau để soát, thấy hay trùng thì tăng thời gian chờ.
         print(f"  (Popup 'Tạo ICD': trước khi chọn Work {work_id} có {len(before)} tài khoản, sau {len(names)})")
+        try:                                     # danh sách NV Work này cũng cho Staff ID -> tài khoản (người gửi thư)
+            _STAFF_ID_CACHE.update(nguoi_gui.parse_ids(page.evaluate(_READ_OPTIONS_JS, "#ddlUserProcess")))
+        except PlaywrightError:
+            pass
         if names:
             staff = set(names)
             _STAFF_CACHE[work_id] = (time.time(), staff)
@@ -1538,6 +1655,41 @@ def run_pass(page, log_rows: list, username: str, password: str):
             if not mid:
                 return text
             return f"Link thư: {CCS_BASE_URL}/Managements/Mail/MailContent.aspx?Mail_Id={mid}&Incident_Id={incident_id}\n{text}"
+
+        sender = nguoi_gui.find_sender(mail["body"]) if LINK_SENDER != "off" else None
+        if sender:
+            print(f"  (Thư trả lời thư Bkav của NV {sender['name']} – Staff ID {sender['staff_id']}, "
+                  f"tài khoản dạng {nguoi_gui.account_prefix(sender['name'])}…)")
+
+        def find_link(rows: list, cat: str, exclude_incident_id=None) -> dict | None:
+            """ICD cũ để nối: ICD đang mở của NV GỬI THƯ trước (mọi Work), không có thì NV khác trong danh sách Work nhãn.
+            LINK_SENDER 'log' / DRY_RUN: chỉ ghi 'sẽ nối vào ICD của NV gửi', vẫn dùng cách cũ."""
+            normal = lambda: find_related_open_icd(rows, cat, exclude_incident_id=exclude_incident_id,
+                                                   mail_msts=mail_msts, staff_of=lambda w: get_work_staff(page, w))
+            if not sender:
+                return normal()
+            full_names = staff_full_names(page)
+            ensure_staff_id(page, sender["staff_id"])
+            row, why = find_sender_open_icd(rows, cat, sender, full_names, exclude_incident_id, mail_msts,
+                                            _STAFF_ID_CACHE)
+            acc = _STAFF_ID_CACHE.get(sender["staff_id"])
+            why += f" – khớp Staff ID {sender['staff_id']} = {acc}" if acc else " – khớp theo tên (chưa thấy Staff ID trên CCS)"
+            if not row:
+                if why:
+                    print(f"  (Người gửi: {why} -> tìm ICD của NV khác như cũ)")
+                return normal()
+            works = set((RULES["labels"].get(cat) or {}).get("work_ids") or [])
+            trial = LINK_SENDER != "on" or DRY_RUN
+            print(f"  {'[THỬ – người gửi] SẼ nối' if trial else '[Người gửi] Nối'} vào ICD {row['incident_id']} "
+                  f"Work {row['work_id']} của {row['handler']} ({why})")
+            if works and row["work_id"] not in works:
+                print(f"  [CẢNH BÁO ICD liên kết] {'Sẽ chuyển' if trial else 'Chuyển'} cho {row['handler']} theo ICD ở "
+                      f"Work {row['work_id']} — Work {row['work_id']} CHƯA có trong cấu hình ICD liên kết của nhãn {cat} "
+                      f"(đang có: {', '.join(sorted(works))}). Đúng việc thì bổ sung Work này vào thẻ nhãn {cat}.")
+            if trial:
+                return normal()
+            return {**row, "_by_sender": True}
+
         def link_other_profile(req: dict, msts: set):
             """ICD liên kết bản 2 – mục 12.2/12.3: hồ sơ chứa mail không có ICD cũ phù hợp -> tìm ở hồ sơ khác.
             -> None (xử lý như bình thường) / mã trạng thái đóng hồ sơ mail (đã tạo ICD 136 ở hồ sơ kia) / 'HANDED_OFF'.
@@ -1545,8 +1697,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
             cat = req["category"]
             res = ho_so_khac.find_other_profile_icd(
                 page, CCS_BASE_URL, mail, customer_id, cat,
-                lambda rows: find_related_open_icd(rows, cat, mail_msts=msts, staff_of=lambda w: get_work_staff(page, w)),
-                log=print)
+                lambda rows: find_link(rows, cat),
+                log=print, prefer=lambda icd: icd.get("_by_sender"))
             trial = LINK_OTHER_PROFILES != "on" or DRY_RUN
             tag = "[THỬ – hồ sơ khác]" if trial else "[Hồ sơ khác]"
             if res["status"] in ("none", "error"):
@@ -1634,8 +1786,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     goto_support_page(page, customer_id, incident_id)
                     open_incident_detail(page, incident_id)
             primary_link = (
-                find_related_open_icd(icd_rows_now(), primary_req["category"], exclude_incident_id=incident_id,
-                                      mail_msts=mail_msts, staff_of=lambda w: get_work_staff(page, w))
+                find_link(icd_rows_now(), primary_req["category"], exclude_incident_id=incident_id)
                 if primary_req["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
             if primary_link:
@@ -1671,8 +1822,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 continue  # bỏ qua hoàn toàn yêu cầu phụ này — không tạo ICD gì cho nó
 
             extra_link = (
-                find_related_open_icd(icd_rows_now(), extra["category"], mail_msts=mail_msts,
-                                      staff_of=lambda w: get_work_staff(page, w))
+                find_link(icd_rows_now(), extra["category"])
                 if extra["category"] in PURCHASE_FAMILY_CATEGORIES else None
             )
             if extra_link:

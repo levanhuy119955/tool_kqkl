@@ -572,9 +572,19 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
         if plan is None:
             plan = _plan(page, base_url, customer_id, incident_id, main_mail_id, status_id, login_user)
         elif not (plan.get("page_ready") and _on_profile(page, incident_id)):
-            # đã kiểm tra trước bằng precheck(); mở lại hồ sơ vì trang có thể đã đổi (tạo ICD liên kết/phụ, sang hồ sơ khác).
+            # đã kiểm tra trước bằng precheck(); trang có thể đã đổi (tạo ICD liên kết/phụ, sang hồ sơ khác).
             # page_ready = người gọi chắc chắn từ sau precheck chưa thao tác gì trên trang -> dùng luôn, khỏi tải lại.
-            _open_profile(page, base_url, customer_id, incident_id)
+            if _on_profile(page, incident_id):
+                # 19/11: vẫn đúng hồ sơ (vd vừa tạo ICD liên kết bằng popup) -> chỉ mở lại khung xử lý của ICD gốc (~1,5s)
+                # thay vì tải lại cả trang (~27s trên máy chủ). Ô chọn thư không thấy thì _update_one_mail tự tải lại trang.
+                try:
+                    page.evaluate(f"OpenICDProcessDetail({incident_id})")
+                    page.wait_for_timeout(1500)
+                except PlaywrightError:
+                    _open_profile(page, base_url, customer_id, incident_id)
+            else:
+                print(f"  (Mở lại hồ sơ trước khi cập nhật thư – trang đang ở {(page.url or '')[-90:]})")
+                _open_profile(page, base_url, customer_id, incident_id)
         if not plan["ok"]:
             applied = "CAN_NV_XEM_NHIEU_THU" if plan.get("multi") else "CAN_NV_XEM"
             print(f"  [CẬP NHẬT THƯ - ĐỂ NV] {plan['reason']} — không cập nhật thư, không đóng hồ sơ.")
@@ -686,6 +696,9 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
         except PlaywrightError:
             fresh_page = False
         if not fresh_page:
+            # chẩn đoán 19/11: bước này tốn ~30s/hồ sơ ('còn lại' trong dòng [t]) – ghi lý do để tìm cách bỏ
+            print(f"  (Mở lại hồ sơ để kiểm tra NKXL – trang sau Ghi lại: {(page.url or '')[-90:]}, "
+                  f"NKXL trước {entries_before} dòng)")
             _open_profile(page, base_url, customer_id, incident_id)
         left = _unprocessed_mail_ids(page, wait_ms=3000)
         if left:

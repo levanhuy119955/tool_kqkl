@@ -236,6 +236,7 @@ def _run(ctx):
         "RPA_LABEL_THRESHOLDS": json.dumps(_label_thresholds(ctx.cfg.get("mai_label_thresholds"))),
         "RPA_LINK_OTHER_PROFILES": {LINK_OTHER_OFF: "off", LINK_OTHER_ON: "on"}.get(
             ctx.cfg.get("mai_link_other_profiles"), "log"),
+        "RPA_LINK_SENDER": {LINK_OTHER_OFF: "off", LINK_OTHER_ON: "on"}.get(ctx.cfg.get("mai_link_sender"), "log"),
     })
     import mail_ai.classify as ai
     import mail_ai.queue_runner as q
@@ -475,6 +476,12 @@ TASK = TaskSpec(
                     "Hồ sơ đang chứa mail không có ICD cũ phù hợp -> tìm HSKH khác theo MST / email / SĐT trong mail. Chỉ ghi "
                     "log = chỉ ghi 'sẽ nối sang hồ sơ X' rồi xử lý như bình thường (để anh kiểm tra trước). Bật = tạo ICD 136 "
                     "trên hồ sơ có ICD cũ, NKXL hồ sơ mail ghi link hồ sơ đó.",
+                    options=(LINK_OTHER_OFF, LINK_OTHER_LOG, LINK_OTHER_ON), category="Nhãn & ICD liên kết"),
+        ConfigField("mai_link_sender", "ICD liên kết: ưu tiên NV đã gửi thư Bkav", "select", LINK_OTHER_LOG,
+                    "Khách trả lời thư Bkav -> đọc chữ ký NV (họ tên + Staff ID) trong phần trích, tìm ICD đang mở của chính NV "
+                    "đó trước (mọi Work, ở hồ sơ này rồi hồ sơ khác), không có mới tìm NV khác như cũ. Chỉ áp dụng nhãn bật "
+                    "ICD liên kết. Chỉ ghi log = ghi 'sẽ nối vào ICD của NV gửi' rồi xử lý như cũ. Nối vào ICD ở Work chưa "
+                    "cấu hình -> log [CẢNH BÁO ICD liên kết] để anh bổ sung Work.",
                     options=(LINK_OTHER_OFF, LINK_OTHER_LOG, LINK_OTHER_ON), category="Nhãn & ICD liên kết"),
         ConfigField("mai_categories", "Nhãn phân loại", "json", _default_json("categories"),
                     "Mỗi thẻ là 1 nhãn: mã nhãn, mô tả cho AI, mã trạng thái xử lý, Work tạo ICD và bật / tắt ICD liên kết. "
