@@ -9,7 +9,9 @@ trùng chữ viết tắt (Lê Văn Huy / Lê Viết Huy). Thuần Python, khôn
 import re
 import unicodedata
 
-_STAFF_RE = re.compile(r"staff\s*id\s*:\s*(\d+)", re.IGNORECASE)
+# Staff ID dạng số (= User_Id CCS) hoặc mã phòng HTKD kiểu '#HT80', '#AC5063' (log 02–19/11) – mã này không tra được
+# trên CCS nên chỉ khớp theo tên
+_STAFF_RE = re.compile(r"staff\s*id\s*:\s*#?\s*([A-Za-z]{0,4}\d+)\b", re.IGNORECASE)
 _OPTION_RE = re.compile(r"^\s*([\w.]+)\s*\[([^\]]+)\]")
 
 

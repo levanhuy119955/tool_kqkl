@@ -74,3 +74,12 @@ def test_staff_id_exact(monkeypatch):
     rows = [_row(5, "HuyLV", 418), _row(4, "HuyLVa", 418)]
     monkeypatch.setitem(q.RULES["labels"], "eHDKT", {"enabled": True, "work_ids": ["418"]})
     assert q.find_sender_open_icd(rows, "eHDKT", huy, ids=ids)[0]["incident_id"] == "5"
+
+
+def test_non_numeric_staff_id_matches_by_name():
+    body = "Trân trọng!\n\n______\nVũ Minh Xuân\n\nStaff ID: #HT80\nCustomer Care"
+    s = ng.find_sender(body)
+    assert s == {"name": "Vũ Minh Xuân", "staff_id": "HT80"}
+    assert ng.find_sender("Nguyễn Văn A\nStaff ID: #AC5063")["staff_id"] == "AC5063"
+    assert ng.is_sender_account("XuanVM", s, ids={"8523": "huylv"})        # không có ID trên CCS -> theo tên
+    assert ng.find_sender("Lê Văn B\nStaff ID: ID") is None                  # rác trong log server

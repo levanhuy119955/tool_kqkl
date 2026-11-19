@@ -165,13 +165,14 @@ def read_profile_icds(page, base_url: str, cid: str, log=print) -> list:
 
 
 def read_icd_text(page, base_url: str, incident_id) -> str:
-    """Chữ trang chi tiết ICD (thông tin + NKXL) – để đối chiếu MST / SĐT / email"""
-    try:
-        r = page.request.get(f"{base_url}/Managements/Common/CopyIncidentProcess.aspx?Incident_Id={incident_id}",
-                             timeout=30000)
-        return re.sub(r"<[^>]+>", " ", r.text()) if r.ok else ""
-    except Exception:
+    """Chữ trang chi tiết ICD (thông tin + NKXL) – để đối chiếu MST / SĐT / email.
+    19/11: page.request lỗi chứng chỉ ccs3 -> trả "" âm thầm (chỉ còn so mô tả ICD); giờ fetch trong trang, lỗi thì ghi log."""
+    from .cap_nhat_thu import fetch_text
+    text = fetch_text(page, f"{base_url}/Managements/Common/CopyIncidentProcess.aspx?Incident_Id={incident_id}")
+    if text is None:
+        print(f"  [CẢNH BÁO] Không đọc được NKXL ICD {incident_id} (trang Copy ICD) – chỉ đối chiếu theo mô tả ICD")
         return ""
+    return re.sub(r"<[^>]+>", " ", text)
 
 
 def support_link(base_url: str, cid, incident_id=None) -> str:

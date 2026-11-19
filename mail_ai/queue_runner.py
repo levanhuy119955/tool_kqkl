@@ -1063,7 +1063,8 @@ def ensure_staff_id(page, staff_id: str):
     """Staff ID người gửi chưa biết tài khoản -> đọc danh sách NV MỌI Work qua handler CCS mà popup 'Tạo ICD' dùng
     (ListUserByWorkProccess.ashx, CHỈ ĐỌC; ~15s cho 67 Work, thử 19/11) — tối đa 1 lần / giờ"""
     global _STAFF_IDS_LOADED_AT
-    if not staff_id or staff_id in _STAFF_ID_CACHE or time.time() - _STAFF_IDS_LOADED_AT < STAFF_CACHE_SEC:
+    if (not str(staff_id).isdigit() or staff_id in _STAFF_ID_CACHE      # mã kiểu 'HT80' không có trên CCS
+            or time.time() - _STAFF_IDS_LOADED_AT < STAFF_CACHE_SEC):
         return
     _STAFF_IDS_LOADED_AT = time.time()
     try:

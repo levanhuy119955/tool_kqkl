@@ -490,22 +490,33 @@ def parse_copy_nkxl(page_html: str) -> list[tuple[str, datetime.datetime | None,
     return out
 
 
+_FETCH_TEXT_JS = """async (u) => {
+    try { const r = await fetch(u, {credentials: 'same-origin'}); return r.ok ? await r.text() : null; }
+    catch (e) { return null; }
+}"""
+
+
+def fetch_text(page, url: str) -> str | None:
+    """GET 1 trang CCS bằng fetch TRONG trang đang mở (cùng phiên, trình duyệt tự xử lý chứng chỉ). page.request của
+    Playwright lỗi 'unable to verify the first certificate' với ccs3 (thiếu chứng chỉ trung gian, log 19/11)."""
+    try:
+        return page.evaluate(_FETCH_TEXT_JS, url)
+    except PlaywrightError:
+        return None
+
+
 def _nkxl_light(page, base_url: str, incident_id) -> list | None:
     """Nhật ký xử lý của ICD qua trang CopyIncidentProcess.aspx (~50 KB, CHỈ ĐỌC, 1 request – không dựng trang hồ sơ
     1,1 MB ~27s). Lỗi / không đọc được -> None (người gọi mở lại hồ sơ như cũ).
-    19/11: request bằng tài khoản AI_XL_Mail luôn 'không đọc được' (chưa rõ vì sao) -> ghi lý do + thử mở tab riêng."""
+    Đọc bằng fetch trong trang (~0,2s); không được thì mở tab riêng (~5s) — page.request lỗi chứng chỉ ccs3 (19/11)."""
     url = f"{base_url}/Managements/Common/CopyIncidentProcess.aspx?Incident_Id={incident_id}"
     tail = lambda u: (u or "").split("?")[0].rsplit("/", 1)[-1] or "?"
-    try:
-        r = page.request.get(url, timeout=20000)
-        body = r.text()
-        rows = parse_copy_nkxl(body) if r.ok else []
-        if rows:
-            return rows
-        why = (f"request HTTP {r.status}, {len(body)} ký tự, về trang {tail(r.url)}, "
-               f"{'có' if 'lblProcessContent' in body else 'không có'} ô NKXL")
-    except PlaywrightError as exc:
-        why = f"request lỗi {str(exc).splitlines()[0][:80]}"
+    body = fetch_text(page, url)
+    rows = parse_copy_nkxl(body or "")
+    if rows:
+        return rows
+    why = ("fetch trong trang lỗi" if body is None else
+           f"fetch {len(body)} ký tự, {'có' if 'lblProcessContent' in body else 'không có'} ô NKXL")
     tab = None
     try:
         tab = page.context.new_page()
@@ -513,7 +524,7 @@ def _nkxl_light(page, base_url: str, incident_id) -> list | None:
         html = tab.content()
         rows = parse_copy_nkxl(html)
         if rows:
-            print(f"  (Trang Copy ICD: request không đọc được – {why}; mở tab riêng thì được)")
+            print(f"  (Trang Copy ICD: {why}; mở tab riêng thì được)")
             return rows
         why += f"; tab: {len(html)} ký tự, về trang {tail(tab.url)}"
     except PlaywrightError as exc:
