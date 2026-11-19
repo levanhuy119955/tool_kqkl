@@ -492,13 +492,40 @@ def parse_copy_nkxl(page_html: str) -> list[tuple[str, datetime.datetime | None,
 
 def _nkxl_light(page, base_url: str, incident_id) -> list | None:
     """Nhật ký xử lý của ICD qua trang CopyIncidentProcess.aspx (~50 KB, CHỈ ĐỌC, 1 request – không dựng trang hồ sơ
-    1,1 MB ~27s). Lỗi / không đọc được -> None (người gọi mở lại hồ sơ như cũ)."""
+    1,1 MB ~27s). Lỗi / không đọc được -> None (người gọi mở lại hồ sơ như cũ).
+    19/11: request bằng tài khoản AI_XL_Mail luôn 'không đọc được' (chưa rõ vì sao) -> ghi lý do + thử mở tab riêng."""
+    url = f"{base_url}/Managements/Common/CopyIncidentProcess.aspx?Incident_Id={incident_id}"
+    tail = lambda u: (u or "").split("?")[0].rsplit("/", 1)[-1] or "?"
     try:
-        r = page.request.get(f"{base_url}/Managements/Common/CopyIncidentProcess.aspx?Incident_Id={incident_id}",
-                             timeout=20000)
-        return (parse_copy_nkxl(r.text()) or None) if r.ok else None
-    except PlaywrightError:
-        return None
+        r = page.request.get(url, timeout=20000)
+        body = r.text()
+        rows = parse_copy_nkxl(body) if r.ok else []
+        if rows:
+            return rows
+        why = (f"request HTTP {r.status}, {len(body)} ký tự, về trang {tail(r.url)}, "
+               f"{'có' if 'lblProcessContent' in body else 'không có'} ô NKXL")
+    except PlaywrightError as exc:
+        why = f"request lỗi {str(exc).splitlines()[0][:80]}"
+    tab = None
+    try:
+        tab = page.context.new_page()
+        tab.goto(url, wait_until="domcontentloaded", timeout=30000)
+        html = tab.content()
+        rows = parse_copy_nkxl(html)
+        if rows:
+            print(f"  (Trang Copy ICD: request không đọc được – {why}; mở tab riêng thì được)")
+            return rows
+        why += f"; tab: {len(html)} ký tự, về trang {tail(tab.url)}"
+    except PlaywrightError as exc:
+        why += f"; tab lỗi {str(exc).splitlines()[0][:80]}"
+    finally:
+        if tab:
+            try:
+                tab.close()
+            except PlaywrightError:
+                pass
+    print(f"  [CẢNH BÁO] Không đọc được trang Copy ICD {incident_id}: {why}")
+    return None
 
 
 def _log_entries(page) -> list[str]:

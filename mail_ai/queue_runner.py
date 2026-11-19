@@ -1661,6 +1661,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
             print(f"  (Thư trả lời thư Bkav của NV {sender['name']} – Staff ID {sender['staff_id']}, "
                   f"tài khoản dạng {nguoi_gui.account_prefix(sender['name'])}…)")
 
+        said_no_icd = []          # dòng "người gửi không có ICD" chỉ in 1 lần / mail (tìm ở nhiều hồ sơ khác in lặp)
+
         def find_link(rows: list, cat: str, exclude_incident_id=None) -> dict | None:
             """ICD cũ để nối: ICD đang mở của NV GỬI THƯ trước (mọi Work), không có thì NV khác trong danh sách Work nhãn.
             LINK_SENDER 'log' / DRY_RUN: chỉ ghi 'sẽ nối vào ICD của NV gửi', vẫn dùng cách cũ."""
@@ -1675,7 +1677,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
             acc = _STAFF_ID_CACHE.get(sender["staff_id"])
             why += f" – khớp Staff ID {sender['staff_id']} = {acc}" if acc else " – khớp theo tên (chưa thấy Staff ID trên CCS)"
             if not row:
-                if why:
+                if why and not said_no_icd:
+                    said_no_icd.append(why)
                     print(f"  (Người gửi: {why} -> tìm ICD của NV khác như cũ)")
                 return normal()
             works = set((RULES["labels"].get(cat) or {}).get("work_ids") or [])
