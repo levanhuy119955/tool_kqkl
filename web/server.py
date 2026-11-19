@@ -5160,9 +5160,26 @@ def _dk_manager(request, group_id, check_csrf=False) -> bool:
     return _thu7_can_edit(user, group_id, "xep_lich")
 
 
-def _dk_json(data, manager=False):
-    """Không gửi lịch sử (có IP) ra trang công khai; NV không thấy danh sách đã lưu trữ"""
-    return {"lists": [x for x in data["lists"] if manager or not x.get("archived")]}
+def _dk_admin(request, check_csrf=False) -> bool:
+    """Bảng lịch trực + xóa hẳn danh sách: CHỈ admin web (anh HuyLV 19/11)"""
+    user = _session(request)
+    if check_csrf:
+        token = request.headers.get("X-CSRF-Token", "")
+        if not (user and token and secrets.compare_digest(user["csrf_token"], token)):
+            return False
+    return bool(user and user["is_admin"])
+
+
+def _dk_json(data, manager=False, admin=False):
+    """Không gửi lịch sử (có IP) ra trang công khai; NV không thấy danh sách / bảng lịch trực đã lưu trữ"""
+    out = []
+    for x in data["lists"]:
+        if not (manager or not x.get("archived")):
+            continue
+        if x.get("table") and x["table"].get("archived") and not admin:
+            x = {k: v for k, v in x.items() if k != "table"}
+        out.append(x)
+    return {"lists": out}
 
 
 @app.get("/lich-truc/{group_id}/dang-ky-truc", response_class=HTMLResponse)
@@ -5173,8 +5190,9 @@ def public_dk_page(request: Request, group_id: int):
 
     _thu7_group(group_id)
     user = _session(request)
+    manager, admin = _dk_manager(request, group_id), _dk_admin(request)
     payload = json.dumps({
-        "data": _dk_json(dk.load(group_id), _dk_manager(request, group_id)), "manager": _dk_manager(request, group_id), "csrf": user["csrf_token"] if user else "",
+        "data": _dk_json(dk.load(group_id), manager, admin), "manager": manager, "admin": admin, "csrf": user["csrf_token"] if user else "",
         "staff": [s["acc"] for s in _cc_staff(group_id)[0]], "base": f"/lich-truc/{group_id}/dang-ky-truc"},
         ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
@@ -5192,12 +5210,43 @@ async def public_dk_save(request: Request, group_id: int):
         if not isinstance(payload, dict):
             raise ValueError("Dữ liệu gửi lên không hợp lệ.")
         list_id = payload.get("id")
+        list_id = list_id if isinstance(list_id, int) else None
+        op, ip = str(payload.get("op") or ""), request.client.host if request.client else ""
         manager = _dk_manager(request, group_id, check_csrf=True)
-        data = dk.apply(group_id, str(payload.get("op") or ""), list_id if isinstance(list_id, int) else None,
-                        payload.get("value"), manager, request.client.host if request.client else "")
+        admin = _dk_admin(request, check_csrf=True)
+        if op == "delete" or op.startswith("t_"):
+            if not admin:
+                raise ValueError("Chỉ Quản trị web (đăng nhập PPC) được sửa bảng lịch trực / xóa hẳn danh sách.")
+            data = dk.apply_table(group_id, op, list_id, payload.get("value"), ip)
+        else:
+            data = dk.apply(group_id, op, list_id, payload.get("value"), manager, ip)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    return {"ok": True, "data": _dk_json(data, manager)}
+    return {"ok": True, "data": _dk_json(data, manager, admin)}
+
+
+@app.get("/lich-truc/{group_id}/dang-ky-truc/bang/{name}")
+def public_dk_table_file(request: Request, group_id: int, name: str):
+    """{id danh sách}.png = ảnh bảng lịch trực, {id}.xlsx = Excel đúng mẫu lịch trực lễ (import vào Lịch trực lễ được)"""
+    from fastapi.responses import Response
+
+    from web import truc_le_store as dk
+
+    _thu7_group(group_id)
+    stem, _dot, ext = name.rpartition(".")
+    tb = dk.find_table(group_id, int(stem)) if stem.isdigit() and ext in ("png", "xlsx") else None
+    if not tb or (tb.get("archived") and not _dk_admin(request)):
+        raise HTTPException(status_code=404, detail="Không có bảng lịch trực này.")
+    fname = f"Lich_truc_{tb['days'][0]}_{datetime.now():%H%M%S}.{ext}"
+    if ext == "xlsx":
+        return Response(dk.table_xlsx(tb), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    try:
+        path = dk.cached_png(group_id, int(stem))
+    except Exception as exc:
+        logging.getLogger("ppc_web").exception("Không dựng được ảnh bảng lịch trực")
+        raise HTTPException(status_code=500, detail=f"Không dựng được ảnh: {(str(exc).splitlines() or ['?'])[0][:200]}") from exc
+    return FileResponse(path, media_type="image/png", filename=fname, headers={"Cache-Control": "no-cache"})
 
 
 def _public_roster_page(title, content, script="", group_id=None, active="lich",
@@ -5441,6 +5490,21 @@ dialog.ns-ed { width:min(1100px, 100vw); }
 .ccg input.dkti { width:100%; min-width:240px; font-weight:700; text-align:center; background:var(--card); border:1px dashed var(--grid); border-radius:6px; height:30px; }
 .ccg td.dkacc { text-align:left; padding:0 12px; } .ccg td.dkacc small { color:var(--muted); margin-left:10px; font-size:11.5px; }
 #dk-new input { border:1px solid var(--line); border-radius:8px; padding:7px 10px; background:var(--card); color:var(--fg); font:inherit; min-width:260px; }
+.bt { margin-top:10px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--card); }
+.bt .dkhead b { font-size:14.5px; }
+.bt table { border-collapse:collapse; font-size:14px; }
+.bt th, .bt td { border:1px solid var(--grid, var(--line)); padding:3px 6px; text-align:center; font-weight:700; }
+.bt thead th, .bt .bttitle { background:#ffff00; color:#000; }
+.bt td.btlab { text-align:left; min-width:200px; }
+.bt td.btv { min-width:130px; height:30px; }
+.bt td.btv.warn { background:var(--hit); }
+.bt input { width:100%; min-width:110px; border:1px dashed var(--line); border-radius:6px; padding:3px 5px; background:transparent;
+  color:inherit; font:inherit; text-align:center; }
+.bt thead input { color:#000; border-color:#a3a300; }
+.bt .x { border:0; background:none; color:var(--muted); cursor:pointer; padding:0 3px; font-size:13px; }
+.bt .btwarn { color:#b42318; font-size:13px; margin:6px 0 0; } .bt .btnote { color:var(--muted); font-size:13px; margin:6px 0 0; }
+:root[data-theme="dark"] .bt .btwarn { color:#fda29b; }
+.dkbadge.wait { background:var(--next-bg); color:var(--next-fg); }
 .rota { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0 6px; font-size:13.5px; }
 .rota select { border:1px solid var(--line); border-radius:8px; padding:4px 8px; background:var(--card); color:var(--fg); font:inherit; }
 /* ---- chuyển động nhẹ (anh HuyLV 16/11): chuyển tab mờ dần (trình duyệt hỗ trợ), nút / ô đổi màu êm, hộp thoại hiện dần ---- */
@@ -6117,15 +6181,134 @@ _DK_JS = """<script>
   const stEl = D.manager ? $("dk-st") : $("dk-st2");
   const status = (t, bad) => { stEl.textContent = t; stEl.classList.toggle("bad", !!bad); };
   $("dk-staff").append(...D.staff.map((a) => { const o = el("option"); o.value = a; return o; }));
-  const call = async (op, id, value) => {
+  const call = async (op, id, value, onOk) => {
     status("Đang lưu…");
     try {
       const r = await fetch(D.base, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
         body: JSON.stringify({ op, id, value }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.detail || `Lỗi ${r.status}`);
-      data = j.data; status("Đã lưu ✓"); render(); return true;
+      data = j.data; if (onOk) onOk(); status("Đã lưu ✓"); render(); return true;
     } catch (err) { status(err.message, true); return false; }
+  };
+  // ---- Bảng lịch trực (chỉ admin sửa; sửa trên bản nháp trong trình duyệt rồi bấm 💾 Lưu bảng) ----
+  const drafts = {};                                        // id danh sách -> {t, dirty}
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const norm = (s) => String(s || "").toLowerCase().replace(/\\s+/g, " ").trim();
+  const accOf = (v) => (String(v || "").trim().match(/^[A-Za-z][\\w.]*/) || [""])[0].toLowerCase();
+  const WD = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+  const dayHead = (iso) => { const d = new Date(iso + "T00:00:00"); return [WD[d.getDay()], dmy(iso)]; };
+  const nextDay = (iso) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  window.addEventListener("beforeunload", (e) => { if (Object.values(drafts).some((d) => d.dirty)) { e.preventDefault(); e.returnValue = ""; } });
+  const btn = (text, cls, fn, title) => { const b = el("button", "btn" + (cls ? " " + cls : ""), text); b.type = "button";
+    if (title) b.title = title; b.onclick = fn; return b; };
+  const tableBox = (l) => {
+    const t0 = l.table;
+    if (!t0) {
+      if (!D.admin || l.archived) return null;
+      const box = el("div", "bt");
+      box.append(btn("+ Tạo bảng lịch trực", "primary", () => call("t_create", l.id), "Dựng bảng theo mẫu lịch trực lễ – cột = các ngày trực của danh sách"));
+      return box;
+    }
+    const edit = D.admin && !t0.final && !t0.archived;
+    let d = drafts[l.id];
+    if (!edit) { delete drafts[l.id]; d = null; }
+    else if (!d || !d.dirty) d = drafts[l.id] = { t: clone(t0), dirty: false };
+    const t = d ? d.t : t0;
+    const box = el("div", "bt"), head = el("div", "dkhead");
+    head.append(el("span", "dkbadge " + (t0.archived ? "off" : t0.final ? "on" : "wait"),
+      t0.archived ? "Bảng đã lưu trữ" : t0.final ? `Đã chốt ${t0.final_at}` : "Chờ duyệt"), el("b", "", "Bảng lịch trực"));
+    const saveB = btn("💾 Lưu bảng", "primary", () => call("t_save", l.id, t, () => { delete drafts[l.id]; }));
+    const fileUrl = (ext) => `${D.base}/bang/${l.id}.${ext}`;
+    const needSaved = (fn) => () => { if (d && d.dirty) status("Bấm 💾 Lưu bảng trước.", true); else fn(); };
+    const img = btn("📷 Tải ảnh", "", needSaved(() => { location.href = fileUrl("png"); }));
+    const xls = btn("📊 Xuất Excel", "", needSaved(() => { location.href = fileUrl("xlsx"); }), "Đúng mẫu lịch trực lễ – import thẳng vào Lịch trực lễ được");
+    head.append(el("span", "dkgap"));
+    if (edit) head.append(saveB);
+    head.append(img, xls);
+    if (D.admin && t0.archived) head.append(btn("↩ Khôi phục", "", () => call("t_restore", l.id)));
+    else if (D.admin) {
+      head.append(t0.final ? btn("↩ Bỏ chốt", "", () => call("t_unfinal", l.id), "Mở lại để sửa / xóa")
+        : btn("✔ Chốt lịch", "primary", needSaved(() => { if (confirm(`Chốt bảng '${t0.title}'? Bảng sẽ khóa, muốn sửa phải Bỏ chốt.`)) call("t_final", l.id); })));
+      head.append(btn("🗄 Lưu trữ", "", () => { if (confirm("Lưu trữ bảng? NV sẽ không thấy nữa, khôi phục được.")) call("t_archive", l.id); }));
+      const del = btn("🗑 Xóa bảng", "", () => { if (confirm(`Xóa hẳn bảng '${t0.title}'? Không khôi phục được.`)) call("t_delete", l.id, null, () => { delete drafts[l.id]; }); },
+        t0.final ? "Bảng đã chốt – Bỏ chốt trước rồi mới xóa được" : "");
+      del.disabled = !!t0.final; head.append(del);
+    }
+    const mark = () => { d.dirty = true; saveB.disabled = false; status("Bảng có thay đổi chưa lưu – bấm 💾 Lưu bảng."); refresh(); };
+    const redraw = () => { d.dirty = true; render(); status("Bảng có thay đổi chưa lưu – bấm 💾 Lưu bảng."); };
+    if (edit) saveB.disabled = !d.dirty;
+    const reg = new Map(l.names.map((n) => [n.acc.toLowerCase(), n.acc]));
+    const dl = el("datalist"); dl.id = `dk-reg-${l.id}`;
+    dl.append(...[...l.names.map((n) => n.acc), ...D.staff.filter((a) => !reg.has(a.toLowerCase()))].map((a) => { const o = el("option"); o.value = a; return o; }));
+    const tb = el("table"), thead = el("thead"), tbody = el("tbody"), cellTds = [];
+    const r1 = el("tr"), r2 = el("tr"), tt = el("th", "bttitle"); tt.colSpan = t.days.length + 1 + (edit ? 1 : 0);
+    if (edit) { const i = el("input"); i.value = t.title; i.maxLength = 120; i.setAttribute("aria-label", "Tên bảng lịch trực");
+      i.oninput = () => { t.title = i.value; mark(); }; tt.append(i); } else tt.textContent = t.title;
+    r1.append(tt); r2.append(el("th", "", "Ca làm việc"));
+    t.days.forEach((iso, k) => {
+      const th = el("th");
+      if (edit) {
+        const i = el("input"); i.type = "date"; i.value = iso; i.setAttribute("aria-label", `Ngày cột ${k + 1}`);
+        i.onchange = () => { if (i.value) { t.days[k] = i.value; redraw(); } else i.value = t.days[k]; };
+        const x = el("button", "x", "✕"); x.type = "button"; x.title = "Xóa cột ngày này"; x.setAttribute("aria-label", `Xóa cột ${dmy(iso)}`);
+        x.onclick = () => { if (t.days.length < 2) return status("Bảng cần ít nhất 1 cột ngày.", true);
+          t.days.splice(k, 1); t.shifts.forEach((s) => s.rows.forEach((r) => r.splice(k, 1))); redraw(); };
+        th.append(el("div", "", dayHead(iso)[0]), i, x);
+      } else { const [a, b] = dayHead(iso); th.append(a, el("br"), b); }
+      r2.append(th);
+    });
+    if (edit) { const th = el("th"); th.append(btn("+ Cột", "", () => {
+      t.days.push(nextDay(t.days[t.days.length - 1])); t.shifts.forEach((s) => s.rows.forEach((r) => r.push(""))); redraw(); }, "Thêm cột ngày")); r2.append(th); }
+    thead.append(r1, r2);
+    t.shifts.forEach((s, si) => s.rows.forEach((row, ri) => {
+      const tr = el("tr");
+      if (ri === 0) {
+        const lab = el("td", "btlab"); lab.rowSpan = s.rows.length;
+        if (edit) {
+          const i = el("input"); i.value = s.name; i.maxLength = 60; i.style.textAlign = "left"; i.setAttribute("aria-label", "Tên ca");
+          i.oninput = () => { s.name = i.value; mark(); };
+          const add = btn("+ dòng", "", () => { s.rows.push(t.days.map(() => "")); redraw(); });
+          const xs = btn("✕ ca", "", () => { if (t.shifts.length < 2) return status("Bảng cần ít nhất 1 ca.", true);
+            if (confirm(`Xóa ca '${s.name}'?`)) { t.shifts.splice(si, 1); redraw(); } });
+          lab.append(i, add, xs);
+        } else lab.textContent = s.name;
+        tr.append(lab);
+      }
+      row.forEach((v, k) => {
+        const td = el("td", "btv");
+        if (edit) { const i = el("input"); i.value = v; i.maxLength = 60; i.setAttribute("list", dl.id);
+          i.setAttribute("aria-label", `${s.name} ${dmy(t.days[k])} dòng ${ri + 1}`);
+          i.oninput = () => { row[k] = i.value; mark(); }; td.append(i); }
+        else td.textContent = v;
+        cellTds.push([td, () => row[k]]); tr.append(td);
+      });
+      if (edit) { const td = el("td"); const x = el("button", "x", "✕"); x.type = "button"; x.title = "Xóa dòng";
+        x.setAttribute("aria-label", `Xóa dòng ${ri + 1} của ${s.name}`);
+        x.onclick = () => { if (s.rows.length < 2) return status("Mỗi ca cần ít nhất 1 dòng – xóa cả ca bằng ✕ ca.", true);
+          s.rows.splice(ri, 1); redraw(); };
+        td.append(x); tr.append(td); }
+      tbody.append(tr);
+    }));
+    tb.append(thead, tbody);
+    const wrap = el("div", "ccwrap"); wrap.append(tb);
+    const warn = el("p", "btwarn"), note = el("p", "btnote");
+    const refresh = () => {          // cảnh báo lệch với danh sách đăng ký (cập nhật tại chỗ, không vẽ lại để giữ con trỏ)
+      const msgs = [], bad = new Set(), placed = new Set();
+      if (norm(t.title) !== norm(l.title)) msgs.push(`⚠ Tên bảng khác tên danh sách đăng ký '${l.title}' – sửa cho khớp.`);
+      cellTds.forEach(([td, get]) => { const a = accOf(get()); td.classList.toggle("warn", !!a && !reg.has(a));
+        if (a) (reg.has(a) ? placed.add(a) : bad.add(get().trim())); });
+      if (bad.size) msgs.push(`⚠ Không có trong danh sách đăng ký (ô tô vàng): ${[...bad].join(", ")}`);
+      warn.textContent = msgs.join("  ·  "); warn.hidden = !msgs.length;
+      const left = [...reg.keys()].filter((a) => !placed.has(a)).map((a) => reg.get(a));
+      note.textContent = left.length ? `Đăng ký nhưng chưa xếp (${left.length}): ${left.join(", ")}` : "";
+      note.hidden = !left.length;
+    };
+    refresh();
+    box.append(head, wrap, warn, note, dl);
+    if (edit) box.append(btn("+ Ca", "", () => { t.shifts.push({ name: "Ca mới", rows: [t.days.map(() => "")] }); redraw(); }, "Thêm 1 ca (dải dòng mới)"));
+    return box;
   };
   if (D.manager) {
     $("dk-new").hidden = false;
@@ -6159,6 +6342,14 @@ _DK_JS = """<script>
       del.onclick = () => { if (confirm(`Lưu trữ '${l.title}'? NV sẽ không thấy nữa; dữ liệu vẫn giữ, khôi phục được.`)) call("archive", l.id); };
       head.append(el("span", "dkgap"), op, lk, del);
     }
+    if (D.admin) {            // xóa hẳn (anh HuyLV 19/11): bảng đã chốt -> server chặn, phải Bỏ chốt trước
+      const kill = btn("🗑 Xóa hẳn", "", () => {
+        if (l.table && l.table.final) return status("Bảng lịch trực của danh sách này đã chốt – Bỏ chốt bảng trước rồi mới xóa được.", true);
+        if (confirm(`XÓA HẲN danh sách '${l.title}' (${l.names.length} người)${l.table ? " và bảng lịch trực bên dưới" : ""}? Không khôi phục được trên web.`))
+          call("delete", l.id, null, () => { delete drafts[l.id]; });
+      }, "Xóa hẳn danh sách (và bảng lịch trực chưa chốt) – không khôi phục được");
+      head.append(kill);          // admin luôn là người quản lý -> đã có dkgap phía trước
+    }
     const th = el("tr", "hd"); th.append(el("th", "stt", "STT"));
     const tt = el("th", "dktt");
     if (D.manager) { const i = el("input", "dkti"); i.value = l.title; i.maxLength = 80; i.setAttribute("aria-label", "Tiêu đề cột");
@@ -6188,6 +6379,8 @@ _DK_JS = """<script>
     }
     const tw = el("div", "ccwrap"); tw.append(tb);
     sec.append(head, tw);
+    const bt = tableBox(l);
+    if (bt) sec.append(bt);
     return sec;
   };
   const render = () => {

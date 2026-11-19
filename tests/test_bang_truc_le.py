@@ -1,0 +1,71 @@
+"""Bảng lịch trực trong tab Đăng ký trực (web/truc_le_store.apply_table / table_xlsx).
+Chạy: python -m pytest tests/test_bang_truc_le.py -q"""
+import pytest
+
+from web import settings, truc_le_store as dk
+
+
+@pytest.fixture(autouse=True)
+def tmp_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_ROOT", tmp_path)
+
+
+def _list_with_dates():
+    lid = dk.apply(1, "create", value="Trực ngày văn hóa 23/11/2026", manager=True)["lists"][0]["id"]
+    dk.apply(1, "add", lid, "DungNgTP")
+    dk.apply(1, "dates", lid, "2026-11-24|2026-11-24", manager=True)
+    return lid
+
+
+def test_create_save_final_delete():
+    lid = dk.apply(1, "create", value="Chưa có ngày", manager=True)["lists"][0]["id"]
+    with pytest.raises(ValueError):                       # chưa đặt ngày -> chưa tạo được cột
+        dk.apply_table(1, "t_create", lid)
+    lid = _list_with_dates()
+    tb = dk.apply_table(1, "t_create", lid)["lists"][0]["table"]
+    assert tb["title"] == "Trực ngày văn hóa 23/11/2026" and tb["days"] == ["2026-11-24"]
+    assert [len(s["rows"]) for s in tb["shifts"]] == [5, 1, 2]
+    tb["shifts"][0]["rows"][0] = ["DungNgTP"]
+    tb["shifts"][1]["rows"][0] = ["AnhLVb", "thừa cột bị cắt"]
+    tb = dk.apply_table(1, "t_save", lid, tb)["lists"][0]["table"]
+    assert tb["shifts"][1]["rows"][0] == ["AnhLVb"]
+    dk.apply_table(1, "t_final", lid)
+    with pytest.raises(ValueError):                       # đã chốt: không sửa / xóa bảng / xóa danh sách
+        dk.apply_table(1, "t_save", lid, tb)
+    with pytest.raises(ValueError):
+        dk.apply_table(1, "t_delete", lid)
+    with pytest.raises(ValueError):
+        dk.apply_table(1, "delete", lid)
+    dk.apply_table(1, "t_unfinal", lid)                   # Bỏ chốt -> xóa được
+    assert "table" not in dk.apply_table(1, "t_delete", lid)["lists"][0]
+    dk.apply_table(1, "t_create", lid)
+    assert all(x["id"] != lid for x in dk.apply_table(1, "delete", lid)["lists"])
+
+
+def test_bad_table_rejected():
+    lid = _list_with_dates()
+    tb = dk.apply_table(1, "t_create", lid)["lists"][0]["table"]
+    for bad in ({**tb, "title": " "}, {**tb, "days": ["2026-11-24", "2026-11-24"]}, {**tb, "days": ["24/11"]},
+                {**tb, "shifts": []}, {**tb, "shifts": [{"name": "Ca 3", "rows": []}]}):
+        with pytest.raises(ValueError):
+            dk.apply_table(1, "t_save", lid, bad)
+
+
+def test_xlsx_imports_into_holiday_tab(tmp_path):
+    """Excel xuất ra phải đọc được bằng import Lịch trực lễ (dạng ĐÃ XẾP TÊN)"""
+    import task_xep_lich as xl
+
+    lid = _list_with_dates()
+    tb = dk.apply_table(1, "t_create", lid)["lists"][0]["table"]
+    tb["shifts"][0]["rows"][0], tb["shifts"][0]["rows"][1] = ["DungNgTP"], ["VuNTe"]
+    tb["shifts"][1]["rows"][0] = ["AnhLVb"]
+    tb["shifts"][2]["rows"][0] = ["TaoDV"]
+    tb = dk.apply_table(1, "t_save", lid, tb)["lists"][0]["table"]
+    path = tmp_path / "bang.xlsx"
+    path.write_bytes(dk.table_xlsx(tb))
+    blocks = xl.parse_holiday_file(str(path))
+    assert len(blocks) == 1 and blocks[0]["mode"] == "assigned"
+    names = blocks[0]["days"][0]["names"]
+    assert blocks[0]["days"][0]["date"] == "2026-11-24"
+    assert names[xl.HOL_CA1_ID] == ["DungNgTP", "VuNTe"] and names[xl.HOL_CA2_ID] == ["AnhLVb"]
+    assert names[xl.HOL_RESERVE_ID] == ["TaoDV"]

@@ -7,7 +7,7 @@ xóa tên bất kỳ lúc nào. NV không cần đăng nhập: chỉ thêm / b�
 KHÔNG xóa hẳn danh sách: 'Lưu trữ' chỉ ẩn khỏi NV (khôi phục được), dữ liệu giữ để dùng về sau. Mỗi lần ghi giữ bản trước ở dk.json.bak.
 File: DATA_ROOT/groups/<gid>/dang_ky_truc/dk.json =
   {"lists": [{id, title, from, to, open, archived, created, names: [{acc, at}]}], "log": [{at, ip, what}]}
-  (from / to: 'YYYY-MM-DD' hoặc '' khi chưa đặt)
+  (from / to: 'YYYY-MM-DD' hoặc '' khi chưa đặt; 'table' = bảng lịch trực của danh sách – xem apply_table)
 """
 import datetime
 import json
@@ -171,3 +171,196 @@ def apply(group_id, op, list_id=None, value="", manager=False, ip="") -> dict:
         data["log"] = (data.get("log") or [])[-(LOG_KEEP - 1):] + [{"at": _now(), "ip": str(ip)[:45], "what": what}]
         _write(group_id, data)
         return data
+
+
+# ---------- Bảng lịch trực (anh HuyLV 19/11): mỗi danh sách 1 bảng, dựng theo mẫu Excel lịch trực lễ Phòng 1 để xin duyệt.
+# lst["table"] = {title, days: [iso], shifts: [{name, rows: [[ô mỗi ngày]]}], final, final_at, archived, updated}
+# CHỈ admin web sửa (server.py kiểm tra); NV xem được cả lúc Chờ duyệt. Chưa đồng bộ đi đâu ----------
+WD_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
+DEFAULT_SHIFTS = (("Ca 3 (8h - 17h00)", 5), ("Ca 4 (12h - 21h00)", 1), ("Dự Phòng", 2))
+
+
+def _clean_table(raw, old) -> dict:
+    """Bảng gửi lên (từ trình duyệt) -> bảng hợp lệ, giữ trạng thái chốt / lưu trữ của bảng cũ. Sai -> ValueError"""
+    if not isinstance(raw, dict):
+        raise ValueError("Bảng gửi lên không hợp lệ.")
+    title = " ".join(str(raw.get("title") or "").split())[:120]
+    if not title:
+        raise ValueError("Tên bảng không được trống.")
+    days = []
+    for d in raw.get("days") or []:
+        try:
+            iso = datetime.date.fromisoformat(str(d)[:10]).isoformat()
+        except ValueError:
+            raise ValueError(f"Ngày '{str(d)[:20]}' không hợp lệ.") from None
+        if iso in days:
+            raise ValueError(f"Ngày {iso} bị trùng cột.")
+        days.append(iso)
+    if not 1 <= len(days) <= 31:
+        raise ValueError("Bảng cần 1–31 cột ngày.")
+    shifts = []
+    for s in raw.get("shifts") or []:
+        name = " ".join(str((s or {}).get("name") or "").split())[:60]
+        rows = (s or {}).get("rows") or []
+        if not name:
+            raise ValueError("Tên ca không được trống.")
+        if not 1 <= len(rows) <= 40:
+            raise ValueError(f"'{name}': cần 1–40 dòng.")
+        clean = []
+        for r in rows:
+            r = list(r or [])[:len(days)] + [""] * max(0, len(days) - len(r or []))
+            clean.append([" ".join(str(v or "").split())[:60] for v in r])
+        shifts.append({"name": name, "rows": clean})
+    if not 1 <= len(shifts) <= 12:
+        raise ValueError("Bảng cần 1–12 ca.")
+    return {**(old or {}), "title": title, "days": days, "shifts": shifts, "updated": _now()}
+
+
+def apply_table(group_id, op, list_id, value=None, ip="") -> dict:
+    """Thao tác của ADMIN (server.py đã kiểm tra quyền) -> dữ liệu sau khi lưu. Sai -> ValueError
+    op: t_create, t_save(value=bảng), t_final, t_unfinal, t_archive, t_restore, t_delete (bảng chưa chốt),
+        delete (xóa hẳn danh sách + bảng chưa chốt)"""
+    with _LOCK:
+        data = load(group_id)
+        lst = next((x for x in data["lists"] if x["id"] == list_id), None)
+        if not lst:
+            raise ValueError("Không có danh sách này – tải lại trang.")
+        tb = lst.get("table")
+        if op == "delete":
+            if tb and tb.get("final"):
+                raise ValueError(f"Bảng lịch trực của '{lst['title']}' đã chốt – Bỏ chốt bảng trước rồi mới xóa được danh sách.")
+            data["lists"].remove(lst)
+            what = f"XÓA HẲN danh sách '{lst['title']}' ({len(lst['names'])} người)" + (" + bảng lịch trực" if tb else "")
+        elif op == "t_create":
+            if tb:
+                raise ValueError("Danh sách này đã có bảng lịch trực.")
+            if not lst.get("from"):
+                raise ValueError("Đặt 'Ngày trực' của danh sách trước để tạo các cột ngày.")
+            d0, d1 = datetime.date.fromisoformat(lst["from"]), datetime.date.fromisoformat(lst["to"] or lst["from"])
+            days = [(d0 + datetime.timedelta(days=i)).isoformat() for i in range(min(31, (d1 - d0).days + 1))]
+            lst["table"] = {"title": lst["title"], "days": days, "final": False, "final_at": "", "archived": False,
+                            "updated": _now(), "shifts": [{"name": n, "rows": [[""] * len(days) for _ in range(k)]}
+                                                          for n, k in DEFAULT_SHIFTS]}
+            what = f"Tạo bảng lịch trực '{lst['title']}'"
+        else:
+            if not tb:
+                raise ValueError("Danh sách này chưa có bảng lịch trực.")
+            if op == "t_save":
+                if tb.get("final") or tb.get("archived"):
+                    raise ValueError("Bảng đã chốt / lưu trữ – Bỏ chốt / khôi phục trước khi sửa.")
+                lst["table"] = _clean_table(value, tb)
+                what = f"Sửa bảng lịch trực '{lst['table']['title']}'"
+            elif op in ("t_final", "t_unfinal"):
+                if tb.get("archived"):
+                    raise ValueError("Bảng đã lưu trữ – khôi phục trước.")
+                tb["final"], tb["final_at"] = op == "t_final", _now() if op == "t_final" else ""
+                what = f"{'Chốt' if tb['final'] else 'Bỏ chốt'} bảng lịch trực '{tb['title']}'"
+            elif op in ("t_archive", "t_restore"):
+                tb["archived"] = op == "t_archive"
+                what = f"{'Lưu trữ' if tb['archived'] else 'Khôi phục'} bảng lịch trực '{tb['title']}'"
+            elif op == "t_delete":
+                if tb.get("final"):
+                    raise ValueError("Bảng đã chốt – Bỏ chốt trước rồi mới xóa được.")
+                lst.pop("table")
+                what = f"Xóa bảng lịch trực '{tb['title']}'"
+            else:
+                raise ValueError("Thao tác không hợp lệ.")
+        data["log"] = (data.get("log") or [])[-(LOG_KEEP - 1):] + [{"at": _now(), "ip": str(ip)[:45], "what": what}]
+        _write(group_id, data)
+        return data
+
+
+def find_table(group_id, list_id):
+    lst = next((x for x in load(group_id)["lists"] if x["id"] == list_id), None)
+    return lst.get("table") if lst else None
+
+
+def _day_head(iso) -> tuple:
+    d = datetime.date.fromisoformat(iso)
+    return WD_VI[d.weekday()], f"{d:%d/%m/%Y}"
+
+
+def table_html(tb) -> str:
+    """Bảng như mẫu Excel: dòng tiêu đề vàng, cột 'Ca làm việc' gộp theo ca, mỗi ô 1 acc"""
+    from html import escape as e
+
+    ncol = len(tb["days"]) + 1
+    td = "border:1px solid #000;padding:5px 10px;font:bold 14px Arial,sans-serif;text-align:center;min-width:130px"
+    rows = [f"<tr><td colspan='{ncol}' style='{td};background:#ffff00;font-size:16px'>{e(tb['title'])}</td></tr>",
+            f"<tr><td style='{td};background:#ffff00;text-align:left;min-width:240px'>Ca làm việc</td>"
+            + "".join(f"<td style='{td};background:#ffff00'>{a}<br>{b}</td>" for a, b in map(_day_head, tb["days"])) + "</tr>"]
+    for s in tb["shifts"]:
+        for i, r in enumerate(s["rows"]):
+            lab = (f"<td rowspan='{len(s['rows'])}' style='{td};text-align:left'>{e(s['name'])}</td>" if i == 0 else "")
+            rows.append("<tr>" + lab + "".join(f"<td style='{td}'>{e(v)}</td>" for v in r) + "</tr>")
+    return f"<table style='border-collapse:collapse;background:#fff;color:#000'>{''.join(rows)}</table>"
+
+
+def cached_png(group_id, list_id):
+    """Ảnh bảng hiện tại (vẽ lại khi bảng đổi). Không có bảng -> None"""
+    import hashlib
+
+    from web import thu7_store
+
+    tb = find_table(group_id, list_id)
+    if not tb:
+        return None
+    ver = hashlib.sha1(json.dumps([tb["title"], tb["days"], tb["shifts"]], ensure_ascii=False).encode("utf-8")).hexdigest()[:10]
+    folder = data_dir(group_id) / "images"
+    folder.mkdir(exist_ok=True)
+    path = folder / f"bang_{int(list_id)}_{ver}.png"
+    if not path.is_file():
+        for old in folder.glob(f"bang_{int(list_id)}_*.png"):
+            old.unlink(missing_ok=True)
+        tmp = folder / f"tmp_{int(list_id)}.png"
+        thu7_store.html_png(table_html(tb), tmp, width=300 + 160 * len(tb["days"]))
+        tmp.replace(path)
+    return path
+
+
+def table_xlsx(tb) -> bytes:
+    """Excel đúng mẫu lịch trực lễ Phòng 1 – import thẳng vào Lịch trực lễ được (task_xep_lich._parse_assigned_blocks)"""
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Lich truc"
+    side = Side(style="thin", color="000000")
+    box, bold = Border(left=side, right=side, top=side, bottom=side), Font(name="Arial", bold=True, size=11)
+    yellow, mid = PatternFill("solid", fgColor="FFFF00"), Alignment(horizontal="center", vertical="center", wrap_text=True)
+    left = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ncol = len(tb["days"]) + 1
+
+    def put(r, c, v, fill=None, align=mid):
+        cell = ws.cell(r, c, v)
+        cell.font, cell.border, cell.alignment = bold, box, align
+        if fill:
+            cell.fill = fill
+    for c in range(1, ncol + 1):
+        put(1, c, tb["title"] if c == 1 else None, yellow)
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncol)
+    ws.cell(1, 1).font = Font(name="Arial", bold=True, size=13)
+    put(2, 1, "Ca làm việc", yellow, left)
+    for c, iso in enumerate(tb["days"], start=2):
+        a, b = _day_head(iso)
+        put(2, c, f"{a}\n{b}", yellow)
+    ws.row_dimensions[2].height = 32
+    r = 3
+    for s in tb["shifts"]:
+        for i, row in enumerate(s["rows"]):
+            put(r + i, 1, s["name"] if i == 0 else None, None, left)
+            for c, v in enumerate(row, start=2):
+                put(r + i, c, v or None)
+        if len(s["rows"]) > 1:
+            ws.merge_cells(start_row=r, start_column=1, end_row=r + len(s["rows"]) - 1, end_column=1)
+        r += len(s["rows"])
+    ws.column_dimensions["A"].width = 32
+    for c in range(2, ncol + 1):
+        ws.column_dimensions[get_column_letter(c)].width = 20
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
