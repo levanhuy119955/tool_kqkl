@@ -21,7 +21,8 @@ LƯU Ý PHÂN BIỆT CÁC NHÓM DỄ NHẦM LẪN:
 1. Nhóm liên quan CKS (chữ ký số) — phân biệt theo Ý ĐỊNH của khách:
    - MuaCKS: khách CHƯA có CKS, muốn mua mới lần đầu.
    - GHPS: khách ĐÃ có CKS, muốn gia hạn (thêm năm sử dụng), gửi kèm giấy tờ gia hạn.
-   - CapLai: khách ĐÃ có CKS, cần cấp lại vì thay đổi thông tin (đổi tên, đổi tỉnh/địa chỉ) — không phải hết hạn.
+   - CapLai: khách ĐÃ có CKS, cần cấp lại (chứng thư số và/hoặc thiết bị USB token) vì thay đổi thông tin (đổi tên,
+     đổi tỉnh/địa chỉ) — không phải hết hạn.
      Khách báo GIẤY CHỨNG NHẬN Bkav gửi (bản PDF) ghi SAI thông tin (vd sai tên người đại diện pháp luật) → HOPDONG
      (khiếu nại, Work 129), KHÔNG phải CapLai: lỗi của Bkav trên giấy tờ, khách không đổi thông tin.
    - DaiLy: khách muốn trở thành ĐẠI LÝ/CỘNG TÁC VIÊN bán CKS, không phải khách hàng dùng CKS.
