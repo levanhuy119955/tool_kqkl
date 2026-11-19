@@ -13,7 +13,8 @@ import re
 import unicodedata
 
 DUYET, MOI = "duyet", "moi"
-_PREFIX = re.compile(r"^\s*((re|fw|fwd|tl|tr|aw|sv|tra loi|chuyen tiep)\s*(\[\d+\])?\s*:\s*)+")
+# tiền tố trả lời / chuyển tiếp + nhãn hệ thống mail khách gắn thêm ("[SPAM]", "{EXTERNAL}", "[External]" – log 19/11)
+_PREFIX = re.compile(r"^\s*((re|fw|fwd|tl|tr|aw|sv|tra loi|chuyen tiep)\s*(\[\d+\])?\s*:\s*|[\[{](spam|external)[\]}]\s*)+")
 
 
 def fold(text) -> str:
