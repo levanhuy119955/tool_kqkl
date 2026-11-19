@@ -66,7 +66,7 @@ def notes(mai_retries=2) -> list:
         f"Gán thư: Lỗi -> lượt sau thử lại (tối đa {MAX_ATTEMPTS} lần): được thì cộng vào Tool gán được, "
         "vẫn lỗi thì sang Cần NV gán tay (tool nhắn NV).",
         f"Mail AI: Lỗi -> vòng sau thử lại (tối đa {mai_retries} lần): được thì cộng vào AI xử lý xong, vẫn lỗi thì "
-        "Chuyển NV. Chuyển NV gồm cả hồ sơ AI chưa chắc để lại cho NV.",
+        "Chuyển NV. Chuyển NV gồm cả hồ sơ AI không tự làm, để lại cho NV.",
     ]
 
 
