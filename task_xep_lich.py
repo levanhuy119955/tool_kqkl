@@ -1600,8 +1600,10 @@ def push_to_ccs(page, items: list, log, stop_event=None, reopen=None, progress=N
         if any(st.startswith(("ok", "LỖI")) for _it, st in results):
             from app_config import save_result_screenshot
             save_result_screenshot(ctx["page"], "lich_truc_ccs", log)
-    # Lịch trên CCS có đổi -> bấm 'Gửi thông báo tới Acs' từng tuần đã ghi (anh HuyLV 03/11). Chưa gửi được -> ⚠ vào kết quả
-    written = [i for i, (_it, st) in enumerate(results) if st.startswith("ok")]
+    # Bấm 'Gửi thông báo tới Acs' từng tuần có trong lịch (anh HuyLV 03/11). 19/11: gửi cả tuần chỉ có ô 'đã có sẵn' –
+    # tên thêm tay / lượt trước ghi xong mà gửi Acs lỗi thì vẫn được gửi; gửi lại nhiều lần không sao (anh xác nhận).
+    # Chưa gửi được -> ⚠ vào kết quả. Ô LỖI (chưa ghi được) không tính.
+    written = [i for i, (_it, st) in enumerate(results) if not st.startswith("LỖI")]
     if written:
         errors = send_acs(ctx, [results[i][0]["date"] for i in written], log, stop_event, reopen)
         for i in written:

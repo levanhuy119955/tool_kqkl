@@ -199,7 +199,7 @@ def _run(ctx):
                 ctx.log(f"[-] Chưa Gửi thông báo tới Acs: {reason} – vào CCS bấm tay.")
             return RunResult(summary=f"Nhập CCS: {ok} ô đã ghi, {skipped} ô đã có sẵn, {len(bad)} ô lỗi"
                              + (" · ⚠ chưa Gửi thông báo tới Acs – bấm tay." if acs else
-                                " · đã Gửi thông báo tới Acs." if ok else "."), problems=len(bad) + bool(acs))
+                                " · đã Gửi thông báo tới Acs." if ok + skipped else "."), problems=len(bad) + bool(acs))
         finally:
             try:
                 browser.close()
