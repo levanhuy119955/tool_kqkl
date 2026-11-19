@@ -697,8 +697,15 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
             fresh_page = False
         if not fresh_page:
             # chẩn đoán 19/11: bước này tốn ~30s/hồ sơ ('còn lại' trong dòng [t]) – ghi lý do để tìm cách bỏ
-            print(f"  (Mở lại hồ sơ để kiểm tra NKXL – trang sau Ghi lại: {(page.url or '')[-90:]}, "
-                  f"NKXL trước {entries_before} dòng)")
+            # không in URL: log web che đường dẫn -> in các dấu hiệu cần để biết vì sao không dùng được trang hiện tại
+            try:
+                now_entries = len(_log_entries(page))
+            except PlaywrightError:
+                now_entries = "?"
+            url = page.url or ""
+            print(f"  (Mở lại hồ sơ để kiểm tra NKXL – sau Ghi lại: trang {url.split('?')[0].rsplit('/', 1)[-1] or '?'}, "
+                  f"{'có' if f'Incident_Id={incident_id}' in url else 'KHÔNG có'} mã ICD trên URL, "
+                  f"NKXL trước {entries_before} dòng / nay {now_entries} dòng)")
             _open_profile(page, base_url, customer_id, incident_id)
         left = _unprocessed_mail_ids(page, wait_ms=3000)
         if left:
