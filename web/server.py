@@ -5214,15 +5214,58 @@ async def public_dk_save(request: Request, group_id: int):
         op, ip = str(payload.get("op") or ""), request.client.host if request.client else ""
         manager = _dk_manager(request, group_id, check_csrf=True)
         admin = _dk_admin(request, check_csrf=True)
+        pushed = ""
         if op == "delete" or op.startswith("t_"):
             if not admin:
                 raise ValueError("Chỉ Quản trị web (đăng nhập PPC) được sửa bảng lịch trực / xóa hẳn danh sách.")
+            if op == "t_final":         # Chốt = đưa sang Lịch trực lễ (nháp) TRƯỚC, đưa không được thì không chốt
+                tb = dk.find_table(group_id, list_id)
+                if not tb or tb.get("final") or tb.get("archived"):
+                    raise ValueError("Bảng không có / đã chốt / đã lưu trữ – tải lại trang.")
+                value = payload.get("value") if isinstance(payload.get("value"), dict) else {}
+                pushed = await asyncio.to_thread(_dk_push_holiday, _session(request), group_id, tb, bool(value.get("replace")))
             data = dk.apply_table(group_id, op, list_id, payload.get("value"), ip)
         else:
             data = dk.apply(group_id, op, list_id, payload.get("value"), manager, ip)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    return {"ok": True, "data": _dk_json(data, manager, admin)}
+    return {"ok": True, "data": _dk_json(data, manager, admin), "pushed": pushed}
+
+
+def _dk_push_holiday(user, group_id, tb, replace_ok) -> str:
+    """✔ Chốt bảng Đăng ký trực -> kế hoạch 'đã xếp tên' của tab Lịch trực lễ (NHÁP – phân việc + Chốt bên đó), anh HuyLV 19/11.
+    Đi đúng đường import file: xuất Excel của bảng rồi đọc bằng parse_holiday_file. Chặn nếu các ngày đã chốt bên Lịch trực lễ;
+    đang có đợt KHÁC chưa trực xong -> 409 hỏi lại (replace_ok=True mới thay). -> câu thông báo"""
+    import task_xep_lich as xl
+    from web import roster, truc_le_store as dk
+
+    tmp = roster.data_dir(group_id) / f"_dk_push_{uuid.uuid4().hex}.xlsx"
+    tmp.write_bytes(dk.table_xlsx(tb))
+    try:
+        blocks = xl.parse_holiday_file(str(tmp))
+    finally:
+        tmp.unlink(missing_ok=True)
+    block = blocks[0] if len(blocks) == 1 else None
+    if not block or block.get("mode") != "assigned":
+        raise ValueError("Bảng chưa có tên NV nào (hoặc tên ca không nhận ra: cần 'Ca 3…', 'Ca 4…', 'Dự phòng') – chưa chốt được.")
+    days = block["days"]
+    new_days = {x["date"] for x in days}
+    with roster.runtime(user["id"], group_id, f"Đưa bảng lịch trực '{tb['title']}' sang Lịch trực lễ"):
+        if xl.load_holiday_finalized({"days": days}):
+            raise ValueError("Bên Lịch trực lễ đã CHỐT các ngày này – bỏ chốt bên đó trước rồi mới chốt lại bảng.")
+        old = xl.load_holiday_plan()
+        old_days = {x["date"] for x in (old or {}).get("days") or []}
+        today = datetime.now().date().isoformat()
+        if old_days and not (old_days & new_days) and max(old_days) >= today and not replace_ok:
+            raise HTTPException(status_code=409, detail=f"Lịch trực lễ đang có đợt '{old.get('title', '')}' chưa trực xong"
+                                                        f" – thay bằng bảng '{tb['title']}'? (lịch đã chốt của đợt cũ vẫn giữ)")
+        xl.save_holiday_plan({"title": tb["title"], "source": f"Bảng Đăng ký trực '{tb['title']}'"[:200],
+                              "days": days, "mode": "assigned"})
+        added = xl.sync_holidays([datetime.strptime(x["date"], "%Y-%m-%d").date() for x in days])
+    db.audit(user["id"], "dk_push_holiday", str(group_id), f"Bảng '{tb['title']}' -> Lịch trực lễ (nháp): {', '.join(sorted(new_days))}")
+    return ("Đã đưa sang Lịch trực lễ (nháp) – vào task Xếp lịch trực → 🎆 Lịch trực Lễ để phân việc và chốt."
+            + (f" Thêm ngày lễ: {', '.join(added)}." if added else "")
+            + (f" Lưu ý: {'; '.join(block.get('notes') or [])}." if block.get("notes") else ""))
 
 
 @app.get("/lich-truc/{group_id}/dang-ky-truc/bang/{name}")
@@ -6215,6 +6258,17 @@ _DK_JS = """<script>
     })();
     return d.saving;
   };
+  const finalize = async (id, replace) => {      // Chốt = đưa sang Lịch trực lễ (nháp); 409 = đang có đợt khác -> hỏi thay
+    status("Đang chốt + đưa sang Lịch trực lễ…");
+    try {
+      const r = await fetch(D.base, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf },
+        body: JSON.stringify({ op: "t_final", id, value: { replace } }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 409) return confirm(j.detail) ? finalize(id, true) : status("Chưa chốt – giữ đợt đang có bên Lịch trực lễ.", true);
+      if (!r.ok) throw new Error(j.detail || `Lỗi ${r.status}`);
+      data = j.data; render(); status(j.pushed || "Đã chốt ✓");
+    } catch (err) { status(err.message, true); }
+  };
   const touch = (id) => { const d = drafts[id]; d.ver = (d.ver || 0) + 1; d.dirty = true;
     clearTimeout(d.timer); d.timer = setTimeout(() => autoSave(id), 1200); status("Đang chờ lưu…"); };
   const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -6257,7 +6311,17 @@ _DK_JS = """<script>
     if (D.admin && t0.archived) head.append(btn("↩ Khôi phục", "", () => call("t_restore", l.id)));
     else if (D.admin) {
       head.append(t0.final ? btn("↩ Bỏ chốt", "", () => call("t_unfinal", l.id), "Mở lại để sửa / xóa")
-        : btn("✔ Chốt lịch", "primary", needSaved(() => { if (confirm(`Chốt bảng '${t0.title}'? Bảng sẽ khóa, muốn sửa phải Bỏ chốt.`)) call("t_final", l.id); })));
+        : btn("✔ Chốt lịch", "primary", needSaved(() => {
+          if (confirm(`Chốt bảng '${t0.title}'?
+- Bảng sẽ khóa (muốn sửa phải Bỏ chốt)
+- Bảng được đưa sang task Xếp lịch trực → Lịch trực Lễ dạng NHÁP để phân việc + chốt bên đó`)) finalize(l.id, false); }),
+          "Khóa bảng + đưa sang Lịch trực lễ (nháp)"));
+      if (t0.final && t0.pushed_at) {
+        const go = el("a", "", "→ Mở Lịch trực Lễ để phân việc + chốt"); go.href = "/tasks/xep_lich";
+        go.title = `Đã đưa sang Lịch trực lễ (nháp) lúc ${t0.pushed_at}`;
+        go.onclick = () => { try { localStorage.setItem("ppc-roster-view", "holiday"); } catch (e) { /* bỏ qua */ } };
+        head.append(go);
+      }
       head.append(btn("🗄 Lưu trữ", "", () => { if (confirm("Lưu trữ bảng? NV sẽ không thấy nữa, khôi phục được.")) call("t_archive", l.id); }));
       const del = btn("🗑 Xóa bảng", "", () => { if (confirm(`Xóa hẳn bảng '${t0.title}'? Không khôi phục được.`)) call("t_delete", l.id, null, () => { delete drafts[l.id]; }); },
         t0.final ? "Bảng đã chốt – Bỏ chốt trước rồi mới xóa được" : "");

@@ -11,7 +11,7 @@ def tmp_root(tmp_path, monkeypatch):
 
 
 def _list_with_dates():
-    lid = dk.apply(1, "create", value="Trực ngày văn hóa 23/11/2026", manager=True)["lists"][0]["id"]
+    lid = dk.apply(1, "create", value="Trực ngày văn hóa 24/11/2026", manager=True)["lists"][0]["id"]
     dk.apply(1, "add", lid, "DungNgTP")
     dk.apply(1, "dates", lid, "2026-11-24|2026-11-24", manager=True)
     return lid
@@ -23,7 +23,7 @@ def test_create_save_final_delete():
         dk.apply_table(1, "t_create", lid)
     lid = _list_with_dates()
     tb = dk.apply_table(1, "t_create", lid)["lists"][0]["table"]
-    assert tb["title"] == "Trực ngày văn hóa 23/11/2026" and tb["days"] == ["2026-11-24"]
+    assert tb["title"] == "Trực ngày văn hóa 24/11/2026" and tb["days"] == ["2026-11-24"]
     assert [len(s["rows"]) for s in tb["shifts"]] == [5, 1, 2]
     tb["shifts"][0]["rows"][0] = ["DungNgTP"]
     tb["shifts"][1]["rows"][0] = ["AnhLVb", "thừa cột bị cắt"]
@@ -106,3 +106,69 @@ def test_create_table_uses_title_dates():
     dk._write(1, data)
     lst = dk.apply_table(1, "t_create", lid)["lists"][0]
     assert lst["table"]["days"] == ["2026-11-24"] and (lst["from"], lst["to"]) == ("2026-11-24", "2026-11-24")
+
+
+def _push_env(monkeypatch, tmp_path, plan=None, finalized=False):
+    """Giả lập Lịch trực lễ (không đụng cấu hình thật): ghi kế hoạch vào dict 'saved'"""
+    import contextlib
+
+    import task_xep_lich as xl
+    from web import roster, server
+
+    saved = {"plan": plan}
+    monkeypatch.setattr(roster, "runtime", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(roster, "data_dir", lambda gid: tmp_path)
+    monkeypatch.setattr(xl, "load_holiday_finalized", lambda p: ({}, "", {}) if finalized else None)
+    monkeypatch.setattr(xl, "load_holiday_plan", lambda: saved["plan"] or {})
+    monkeypatch.setattr(xl, "save_holiday_plan", lambda p: saved.update(plan=p))
+    monkeypatch.setattr(xl, "sync_holidays", lambda dates: [])
+    monkeypatch.setattr(server.db, "audit", lambda *a, **k: None)
+    lid = _list_with_dates()
+    tb = dk.apply_table(1, "t_create", lid)["lists"][0]["table"]
+    tb["shifts"][0]["rows"][0] = ["DungNgTP"]
+    tb["shifts"][1]["rows"][0] = ["AnhLVb"]
+    tb = dk.apply_table(1, "t_save", lid, tb)["lists"][0]["table"]
+    return server, xl, saved, tb
+
+
+def test_push_to_holiday_plan(monkeypatch, tmp_path):
+    server, xl, saved, tb = _push_env(monkeypatch, tmp_path)
+    msg = server._dk_push_holiday({"id": 1}, 1, tb, False)
+    assert "Lịch trực lễ (nháp)" in msg
+    plan = saved["plan"]
+    assert plan["mode"] == "assigned" and plan["title"] == tb["title"] and [x["date"] for x in plan["days"]] == ["2026-11-24"]
+    assert plan["days"][0]["names"][xl.HOL_CA1_ID] == ["DungNgTP"] and plan["days"][0]["names"][xl.HOL_CA2_ID] == ["AnhLVb"]
+
+
+def test_push_blocked_when_finalized(monkeypatch, tmp_path):
+    server, _xl, saved, tb = _push_env(monkeypatch, tmp_path, finalized=True)
+    with pytest.raises(ValueError):
+        server._dk_push_holiday({"id": 1}, 1, tb, False)
+    assert saved["plan"] is None
+
+
+def test_push_asks_before_replacing_other_period(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    other = {"title": "Trực Tết", "mode": "count", "days": [{"date": "2099-02-10"}]}
+    server, _xl, saved, tb = _push_env(monkeypatch, tmp_path, plan=other)
+    with pytest.raises(HTTPException) as e:
+        server._dk_push_holiday({"id": 1}, 1, tb, False)
+    assert e.value.status_code == 409 and saved["plan"] is other
+    server._dk_push_holiday({"id": 1}, 1, tb, True)                   # bấm đồng ý thay
+    assert saved["plan"]["title"] == tb["title"]
+
+
+def test_push_same_days_replaces_without_asking(monkeypatch, tmp_path):
+    same = {"title": "bản cũ", "mode": "assigned", "days": [{"date": "2026-11-24"}]}
+    server, _xl, saved, tb = _push_env(monkeypatch, tmp_path, plan=same)
+    server._dk_push_holiday({"id": 1}, 1, tb, False)
+    assert saved["plan"]["title"] == tb["title"]
+
+
+def test_push_empty_table_rejected(monkeypatch, tmp_path):
+    server, _xl, _saved, _tb = _push_env(monkeypatch, tmp_path)
+    lid = dk.apply(1, "create", value="Trống 25/11/2026", manager=True)["lists"][0]["id"]
+    empty = dk.apply_table(1, "t_create", lid)["lists"][0]["table"]
+    with pytest.raises(ValueError):
+        server._dk_push_holiday({"id": 1}, 1, empty, False)

@@ -301,7 +301,9 @@ def apply_table(group_id, op, list_id, value=None, ip="") -> dict:
                 if tb.get("archived"):
                     raise ValueError("Bảng đã lưu trữ – khôi phục trước.")
                 tb["final"], tb["final_at"] = op == "t_final", _now() if op == "t_final" else ""
-                what = f"{'Chốt' if tb['final'] else 'Bỏ chốt'} bảng lịch trực '{tb['title']}'"
+                if tb["final"]:                 # server.py đã đưa bảng sang Lịch trực lễ (nháp) trước khi chốt
+                    tb["pushed_at"] = tb["final_at"]
+                what = f"{'Chốt' if tb['final'] else 'Bỏ chốt'} bảng lịch trực '{tb['title']}'" + (" + đưa sang Lịch trực lễ" if tb["final"] else "")
             elif op in ("t_archive", "t_restore"):
                 tb["archived"] = op == "t_archive"
                 what = f"{'Lưu trữ' if tb['archived'] else 'Khôi phục'} bảng lịch trực '{tb['title']}'"
