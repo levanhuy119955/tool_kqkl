@@ -4699,11 +4699,43 @@ def public_roster_page(request: Request, group_id: int, k: str = ""):
             items.append({**p, "key": key, "at": v.get("at", ""), "duty": _pub_duty(cfg, done, p["start"], p["end"]),
                           "src": f"/lich-truc/{group_id}/anh/{p['file']}?v={v.get('at', '')}"})
     items.sort(key=lambda x: (x["start"], x["type"]), reverse=True)
-    data = json.dumps({"items": items, "today": datetime.now().date().isoformat(), "k": k},
+    user = _session(request)
+    data = json.dumps({"items": items, "today": datetime.now().date().isoformat(), "k": k,
+                       "can_delete": bool(user and user["is_admin"]),
+                       "csrf": user["csrf_token"] if user else "", "base": f"/lich-truc/{group_id}"},
                       ensure_ascii=False).replace("</", "<\\/")
     return HTMLResponse(_public_roster_page(
         "Lịch trực Phòng 1", _PUBLIC_ROSTER_BODY, f'<script id="roster-data" type="application/json">{data}</script>'
         + _PUBLIC_ROSTER_JS, group_id=group_id, request=request))
+
+
+@app.post("/lich-truc/{group_id}/xoa/{key}")
+async def public_roster_delete(request: Request, group_id: int, key: str):
+    """🗑 Xóa lịch lễ xếp nhầm ngay trên trang Lịch trực (anh HuyLV 19/11): bỏ chốt các ngày (Lịch đã chốt, danh sách
+    ngày lễ, mốc Tự động cấu hình trực) + gỡ ảnh. Chỉ quản trị web. Lịch tuần: Chốt lại là ghi đè"""
+    import task_xep_lich as xl
+    from web import roster
+
+    user = _require_api_user(request)
+    await _require_api_csrf(request, user)
+    if not user["is_admin"]:            # chỉ quản trị web (anh HuyLV 19/11)
+        raise HTTPException(status_code=403, detail="Chỉ quản trị web mới xóa được lịch.")
+
+    def _work():
+        item = roster.load_published(group_id).get(key)
+        if not item:
+            raise HTTPException(status_code=404, detail="Không còn lịch này (có thể đã xóa).")
+        if item.get("kind") != "le":
+            raise HTTPException(status_code=400, detail="Chỉ xóa được lịch lễ – lịch tuần thì sửa rồi ✔ Chốt lại ở Xếp lịch.")
+        d0 = datetime.fromisoformat(str(item.get("sort"))).date()
+        d1 = datetime.fromisoformat(str(item.get("end") or item.get("sort"))).date()
+        dates = [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)]
+        plan = {"title": str(item.get("label") or key).replace("Lịch trực lễ ", "", 1),
+                "days": [{"date": d.isoformat()} for d in dates]}
+        with roster.runtime(user["id"], group_id, f"Xóa lịch lễ {plan['title']}"):
+            return {"notice": _holiday_drop(user, group_id, xl.load_cfg(), plan, dates)}
+
+    return await asyncio.to_thread(_work)
 
 
 @app.get("/lich-truc/{group_id}/anh/{name}")
@@ -6341,6 +6373,22 @@ _PUBLIC_ROSTER_JS = """<script>
       const dl = el("a", "", "Tải ảnh"); dl.href = x.src; dl.download = x.file;
       const open = el("a", "", "Mở ảnh gốc ↗"); open.href = x.src; open.target = "_blank"; open.rel = "noopener";
       foot.append(dl, open);
+      if (D.can_delete && x.type === "le") {      // chỉ quản trị web: xóa lịch lễ xếp nhầm
+        const del = el("a", "", "🗑 Xóa lịch"); del.href = "#"; del.style.marginLeft = "auto"; del.style.color = "#b42318";
+        del.onclick = async (ev) => {
+          ev.preventDefault();
+          if (!confirm(`Xóa "${x.title}"?\\n\\n• Bỏ ca lễ các ngày này khỏi Lịch đã chốt\\n• Bỏ các ngày khỏi danh sách ngày lễ `
+            + "(xếp lịch tuần xếp lại bình thường)\\n• Xóa mốc tổng đài / Work 59 ngày lễ đã lập\\n• Gỡ ảnh này\\n\\nKhông hoàn tác được.")) return;
+          try {
+            const r = await fetch(`${D.base}/xoa/${encodeURIComponent(x.key)}`, {method: "POST", headers: {"X-CSRF-Token": D.csrf}});
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Không xóa được.");
+            alert(j.notice || "Đã xóa.");
+            location.reload();
+          } catch (e) { alert(e.message); }
+        };
+        foot.append(del);
+      }
       card.append(shot, foot);
       grid.append(card);
     });
