@@ -177,7 +177,6 @@ def system_config():
     return {
         "max_concurrent_runs": max(1, int(data.get("max_concurrent_runs", settings.MAX_CONCURRENT_RUNS))),
         "run_hang_timeout_minutes": max(1, int(data.get("run_hang_timeout_minutes", settings.RUN_HANG_TIMEOUT_MINUTES))),
-        "otp_timeout_seconds": max(1, int(data.get("otp_timeout_seconds", 300))),
     }
 
 

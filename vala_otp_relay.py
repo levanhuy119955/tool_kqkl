@@ -19,7 +19,6 @@ OK_RE = re.compile(r"^\s*(ok|oke|okay|có|co|gửi|gui|đồng ý|dong y)\W*$", 
 CANCEL_RE = re.compile(r"^\s*(bỏ|bo|hủy|huy|không|khong|thôi|thoi)\W*$", re.IGNORECASE)
 CODE_RE = re.compile(r"^\s*(\d(?:\s?\d){3,7})\s*$")
 CONFIRM_WAIT_SEC = 3600         # chờ câu OK (ngoài giờ có thể lâu mới đọc tin)
-CODE_WAIT_SEC = 300             # chờ mã sau khi đã gửi SMS
 RESTART_AFTER_SEC = 180         # chờ OK lâu hơn mức này -> trang OTP có thể đã hết hạn: đăng nhập lại từ đầu rồi mới gửi mã
 POLL_SEC = 3
 RELOAD_SEC = 240                # nạp lại khung chat định kỳ (phòng mất kết nối realtime)
@@ -134,31 +133,12 @@ def wait_answer(chat, kind, web_message, timeout, stop_event):
             bridge.close_prompt(rid, expired=time.monotonic() >= deadline)
 
 
-def _ask_sms(page, log_callback, tag):
-    """Bấm 'Xác thực bằng SMS' (nếu có) và chờ ô nhập mã. -> True khi đã thấy ô nhập mã"""
-    from task_bao_cao_ngay import _OTP_BOX_CSS
-
-    clicked = False
-    for _ in range(40):
-        if page.locator(_OTP_BOX_CSS).count() or page.get_by_role("textbox", name=re.compile("OTP", re.I)).count():
-            return True
-        btn = page.get_by_role("button", name=re.compile(r"Xác thực bằng\s*SMS", re.IGNORECASE))
-        try:
-            if not clicked and btn.count() and btn.first.is_visible():
-                btn.first.click(timeout=5000)
-                clicked = True
-                log_callback(f"{tag} Đã chọn 'Xác thực bằng SMS' – mã OTP gửi về điện thoại.")
-        except Exception:
-            pass
-        page.wait_for_timeout(500)
-    return False
-
-
 def otp_via_web_or_vala(page, acc, label, done, log_callback, stop_event, pause_event, restart=None) -> bool:
     """Thay _vala_web_otp cho CCS: có phiên Vala thì hỏi song song web + Vala (2 bước), không thì chỉ hỏi trên web.
     restart(): đăng nhập lại từ đầu tới trang OTP (dùng khi chờ OK quá lâu, trang OTP cũ có thể đã hết hạn).
     -> True đã đăng nhập xong, False không chạy trên web (desktop)"""
-    from task_bao_cao_ngay import _vala_type_otp, _vala_web_otp, _web_prompt_available
+    from task_bao_cao_ngay import (OTP_MIN_LEFT_SEC, OTP_VALID_SEC, _vala_type_otp, _vala_web_otp,
+                                   _web_prompt_available, otp_left, otp_new_code, otp_wait_box)
 
     if not _web_prompt_available():
         return False
@@ -174,7 +154,7 @@ def otp_via_web_or_vala(page, acc, label, done, log_callback, stop_event, pause_
         if chat:
             chat.close()
         log_callback(f"{tag} [i] Phiên Vala không còn -> chỉ hỏi OTP trên web.")
-        return _vala_web_otp(page, log_callback, stop_event, pause_event, label=label, done=done)
+        return _vala_web_otp(page, log_callback, stop_event, pause_event, label=label, done=done, restart=restart)
     from app_config import read_config
     run = read_config().get("_ppc_run_id", "?")
     until = datetime.datetime.now() + datetime.timedelta(seconds=CONFIRM_WAIT_SEC)
@@ -184,7 +164,7 @@ def otp_via_web_or_vala(page, acc, label, done, log_callback, stop_event, pause_
     except Exception as e:
         chat.close()
         log_callback(f"{tag} [i] Không nhắn được Vala ({(str(e).splitlines() or ['?'])[0][:120]}) -> chỉ hỏi OTP trên web.")
-        return _vala_web_otp(page, log_callback, stop_event, pause_event, label=label, done=done)
+        return _vala_web_otp(page, log_callback, stop_event, pause_event, label=label, done=done, restart=restart)
     try:
         # Bước 1: đã hỏi OK (trước khi gửi SMS)
         log_callback(f"{tag} [⚠️ CẦN XÁC THỰC] Đã nhắn Vala cho {acc}: trả lời OK (Vala hoặc hộp hỏi trên web) để tool gửi mã OTP.")
@@ -201,13 +181,33 @@ def otp_via_web_or_vala(page, acc, label, done, log_callback, stop_event, pause_
             if done():
                 chat.send(f"✔ Đã vào {label} (không cần mã).")
                 return True
-        if not _ask_sms(page, log_callback, tag):
+        if not otp_wait_box(page, done, log_callback, tag):
             raise RuntimeError(f"{label} chưa chuyển sang bước nhập OTP sau khi chọn SMS.")
-        # Bước 2: hỏi mã (tối đa 3 lần)
+        if done():
+            chat.send(f"✔ Đã vào {label} (không cần mã).")
+            return True
+        # Bước 2: hỏi mã (tối đa 3 lần), mỗi lần chỉ chờ trong thời gian mã còn hiệu lực; hết hạn -> xin mã mới
+        sent, note = time.monotonic(), ""
         for attempt in range(1, 4):
-            chat.send(f"Nhập mã OTP {label} vừa nhận (lần {attempt}/3, trong {CODE_WAIT_SEC // 60} phút). BỎ để hủy.")
-            channel, code = wait_answer(chat, "otp", f"Nhập mã OTP {label} vừa gửi về điện thoại của bạn"
-                                        + (" (mã trước không đúng)" if attempt > 1 else ""), CODE_WAIT_SEC, stop_event)
+            if otp_left(sent) < OTP_MIN_LEFT_SEC:
+                if not otp_new_code(page, restart, done, log_callback, tag):
+                    raise RuntimeError(f"Mã OTP {label} đã hết hạn ({OTP_VALID_SEC // 60} phút) và không xin được mã mới "
+                                       "– chạy lại lượt.")
+                if done():
+                    chat.send(f"✔ Đã vào {label} (không cần mã).")
+                    return True
+                sent, note = time.monotonic(), " (mã MỚI – mã trước đã hết hạn)"
+            left = otp_left(sent)
+            until = datetime.datetime.now() + datetime.timedelta(seconds=left)
+            chat.send(f"Nhập mã OTP {label} vừa nhận{note} (lần {attempt}/3, mã hết hạn lúc {until:%H:%M:%S}). BỎ để hủy.")
+            try:
+                channel, code = wait_answer(chat, "otp", f"Nhập mã OTP {label} vừa gửi về điện thoại của bạn{note} – "
+                                            f"mã chỉ còn hiệu lực {left} giây", left, stop_event)
+            except TimeoutError:
+                log_callback(f"{tag} [!] Hết {OTP_VALID_SEC // 60} phút chưa nhập mã – mã đã hết hạn.")
+                sent = -OTP_VALID_SEC             # lần sau xin mã mới
+                continue
+            note = " (mã trước không đúng)"
             if code is False:
                 chat.send("Đã hủy.")
                 raise RuntimeError(f"Người dùng hủy nhập OTP {label}.")

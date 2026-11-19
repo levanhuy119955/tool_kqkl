@@ -140,7 +140,6 @@ SYSTEM_CONFIG_SCHEMA = (
     {"key": "google_service_account", "label": "Khóa dịch vụ Google", "type": "secret", "category": "Google Sheets"},
     {"key": "max_concurrent_runs", "label": "Số lượt chạy đồng thời tối đa", "type": "number", "default": 6, "category": "Máy chủ"},
     {"key": "run_hang_timeout_minutes", "label": "Số phút nghi treo", "type": "number", "default": 10, "category": "Máy chủ"},
-    {"key": "otp_timeout_seconds", "label": "Hạn chờ OTP (giây)", "type": "number", "default": 300, "category": "Máy chủ"},
 )
 _DESKTOP_IMPORT_PLANS = {}
 

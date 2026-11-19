@@ -1149,7 +1149,9 @@ def _check(ctx, p, day) -> tuple:
                 prev[key] = {"at": now, "text": text}
         for key in [k for k in prev if k != "_day" and k not in alerts and k not in sync_keys]:
             if not key.startswith(("bt:", "sync:")) and isinstance(prev[key], dict):
-                gone.append(prev[key]["text"].replace("[LỖI] ", "đã hết lỗi – "))
+                old = prev[key]["text"]
+                # lỗi cũ: bỏ phần hướng dẫn sau " – " (vd "vào trang tổng đài bấm Apply") để khỏi đọc như lỗi vẫn còn
+                gone.append(f"đã ổn, hết lỗi «{old[7:].split(' – ')[0]}»" if old.startswith("[LỖI] ") else old)
             prev.pop(key)
         for text in new_alerts:
             ctx.log(f"   ⚠ {text}" if not text.startswith("[LỖI]") else f"   {text}")
