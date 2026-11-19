@@ -26,8 +26,9 @@ LƯU Ý PHÂN BIỆT CÁC NHÓM DỄ NHẦM LẪN:
    - ChuaNhan: khách ĐÃ thanh toán/đã mua nhưng CHƯA NHẬN được token/CKS vật lý — đây là khiếu nại giao nhận, không phải nhu cầu mua.
 
 2. Nhóm hỗ trợ kỹ thuật — phân biệt theo SẢN PHẨM đang gặp vấn đề:
-   - HTKT: lỗi kỹ thuật liên quan CKS/IVAN/BHXH (cài đặt token, lỗi nộp BHXH).
-   - eHDKT: lỗi kỹ thuật liên quan eHĐ (hóa đơn điện tử) — ví dụ xuất hóa đơn lỗi, tải mẫu lỗi.
+   - HTKT: lỗi kỹ thuật liên quan CKS/IVAN/TVAN/BHXH (cài đặt token, lỗi nộp BHXH).
+   - eHDKT: hỗ trợ kỹ thuật nhóm hóa đơn — eHĐ (hóa đơn điện tử), eQLHĐ, eChứng từ, AIBooks — ví dụ xuất hóa
+     đơn lỗi, tải mẫu lỗi, reset/cấp lại mật khẩu, cập nhật người sử dụng.
      CHỈ chọn eHDKT khi rõ ràng đây là LỖI HỆ THỐNG đơn thuần (không có sắc thái phàn nàn/khiếu nại).
    - HTKT_SuaMau: yêu cầu CHỈNH SỬA mẫu hóa đơn/Excel (đổi logo, đổi STK, đổi mẫu) — không phải lỗi hệ thống.
 

@@ -79,6 +79,7 @@ PRODUCTS = [("CKS RMS", r"remote ?signing|\brms\b"), ("IVAN", r"ivan|bhxh|bao hi
 _BUY = {"CKS": "MuaCKS", "CKS RMS": "MuaCKS", "eHĐ": "MuaeHD", "IVAN": "MuaIvan", "TVAN": "GH_TVAN",
         "eQLHĐ": "Mua_eQLHD", "eCT": "Mua_eCT", "AIBooks": "MM_AIB"}
 _RENEW = {**_BUY, "CKS": "GHPS", "CKS RMS": "GHPS"}
+_EHD_GROUP = {"eHĐ", "eQLHĐ", "eCT", "AIBooks"}
 
 
 def suggest(subject, names=()) -> dict:
@@ -98,7 +99,11 @@ def suggest(subject, names=()) -> dict:
     if sit == "Cấp lại":
         labels.add("CapLai")
     if sit == "Kỹ thuật":
-        labels.add("eHDKT" if prods == ["eHĐ"] else "HTKT")
+        # eHDKT (Work 418) = kỹ thuật nhóm hóa đơn (eHĐ/eQLHĐ/eCT/AIBooks); sản phẩm khác (CKS, IVAN, TVAN…) -> HTKT (Work 59)
+        if not prods or set(prods) - _EHD_GROUP:
+            labels.add("HTKT")
+        if set(prods) & _EHD_GROUP:
+            labels.add("eHDKT")
         if re.search(r"mau hoa don|sua mau", n):
             labels.add("HTKT_SuaMau")
     if sit == "Thanh toán / công nợ":

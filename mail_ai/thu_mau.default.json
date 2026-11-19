@@ -138,6 +138,7 @@
    "subject": "Hướng cập nhật thông tin Chữ ký số lên hệ thống Khai thuế qua mạng, Khai Hải quan, Khai Bảo hiểm xã hội và Hóa đơn điện tử",
    "labels": [
     "HTKT",
+    "eHDKT",
     "KXL"
    ],
    "status": "duyet",
@@ -469,6 +470,7 @@
    "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Khách hàng Bkav.",
    "labels": [
     "HTKT",
+    "eHDKT",
     "HTKT_SuaMau",
     "KXL"
    ],
@@ -1144,7 +1146,7 @@
   {
    "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Kỹ thuật Bkav AIBooks",
    "labels": [
-    "HTKT",
+    "eHDKT",
     "KXL"
    ],
    "status": "duyet",
@@ -1164,7 +1166,7 @@
   {
    "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Kỹ thuật Bkav eChungtu",
    "labels": [
-    "HTKT",
+    "eHDKT",
     "KXL"
    ],
    "status": "duyet",
@@ -1185,7 +1187,7 @@
   {
    "subject": "Thư hỗ trợ kỹ thuật từ Trung tâm Kỹ thuật Bkav eQLHĐ",
    "labels": [
-    "HTKT",
+    "eHDKT",
     "KXL"
    ],
    "status": "duyet",
@@ -2808,7 +2810,7 @@
   {
    "subject": "Trung tâm Chăm sóc khách hàng Bkav eChungtu: Thư hỗ trợ kỹ thuật từ Trung tâm Chăm sóc Khách hàng Bkav",
    "labels": [
-    "HTKT",
+    "eHDKT",
     "KXL"
    ],
    "status": "duyet",
