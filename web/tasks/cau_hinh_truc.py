@@ -407,7 +407,14 @@ def _session_actions(ctx, p, plan, key, baseline, staff) -> list:
                        + (f", gồm acc ca ngày {', '.join(daily)}" if daily else "")
                        + " · ghi lại % ngày thường, sáng ngày làm việc kế tiếp trả")
         if plan.get("w59_close"):
-            out.append(f"Work 59: ngắt {', '.join(plan['w59_close'])}{why}")
+            # người không còn trực lúc mốc -> ngắt vì HẾT CA (không phải lý do Work 59 của mốc, vd 'chỉ 1 người trực')
+            on = {a.lower() for a in plan.get("people") or []}
+            ended = [a for a in plan["w59_close"] if a.lower() not in on]
+            other = [a for a in plan["w59_close"] if a.lower() in on]
+            if ended:
+                out.append(f"Work 59: ngắt {', '.join(ended)} (hết ca – ngắt nhận việc mới)")
+            if other:
+                out.append(f"Work 59: ngắt {', '.join(other)}{why}")
         w59, blocked = _w59_people(plan)
         if w59:
             daily = {str(a).lower() for a in ctx.cfg.get("daily_day_accs") or []}
