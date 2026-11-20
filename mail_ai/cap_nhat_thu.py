@@ -729,6 +729,7 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
             return text
 
         step = "bấm Ghi lại"
+        phone_resaved = False
         nkxl_before = _nkxl_light(page, base_url, incident_id)   # để sau Ghi lại chỉ xét dòng NKXL MỚI (1 request nhẹ)
         msg = save_once("ccs_tu_choi_ghi_lai")
         if msg and "xác minh số điện thoại" in msg.lower():
@@ -745,6 +746,7 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
                         return res("CAP_NHAT_THU_LOI", reason)
                 page.locator(STATUS_RADIO_SELECTOR.format(status_id)).check(timeout=10000)
                 step = "Ghi lại sau khi xác minh SĐT"
+                phone_resaved = True
                 msg = save_once("ccs_tu_choi_sau_xac_minh_sdt")
             else:
                 print("  [XÁC MINH SĐT] không thấy nút 'Xác minh giữ SĐT' trên trang hồ sơ.")
@@ -811,7 +813,8 @@ def cap_nhat_thu(page, base_url: str, customer_id: str, incident_id: str, main_m
             print(f"  [CẬP NHẬT THƯ - LỖI] {reason}")
             _screenshot(page, incident_id, "nhat_ky_chua_khop")
             return res("CAP_NHAT_THU_LOI", reason)
-        if last_code(saved).lower() != status_code.lower():
+        # Ghi lại lần 2 sau xác minh SĐT: CCS không gắn mã trạng thái cuối NKXL (đã xem 174506488, 174507397 ngày 20/11)
+        if last_code(saved).lower() != status_code.lower() and not phone_resaved:
             summary += " | CHÚ Ý: dòng NKXL trong Nhật ký không kết thúc bằng mã trạng thái — NV đối chiếu"
         tag = "ĐÓNG HS" if status_action(status_code).startswith("đóng") else "CHUYỂN WORK"
         print(f"  [ĐÃ CẬP NHẬT THƯ + {tag}] {summary}")

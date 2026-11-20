@@ -1725,6 +1725,13 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     said_no_icd.append(why)
                     print(f"  (Người gửi: {why} -> tìm ICD của NV khác như cũ)")
                 return normal()
+            link_wk = link_work_for(cat)
+            staff = get_work_staff(page, link_wk)
+            if staff is not None and row["handler"].strip().lower() not in staff:
+                # vd tài khoản _CTV không có trong DS người xử lý Work 136 -> trước đây chuyển cả hồ sơ cho NV (20/11)
+                print(f"  (Người gửi: {row['handler']} có ICD {row['incident_id']} nhưng không có trong danh sách người "
+                      f"xử lý Work {link_wk} – không giao ICD liên kết được -> tìm ICD của NV khác như cũ)")
+                return normal()
             works = set((RULES["labels"].get(cat) or {}).get("work_ids") or [])
             trial = LINK_SENDER != "on" or DRY_RUN
             print(f"  {'[THỬ – người gửi] SẼ nối' if trial else '[Người gửi] Nối'} vào ICD {row['incident_id']} "
