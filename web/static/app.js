@@ -1377,8 +1377,13 @@
         item.classList.toggle("is-active", active);
         item.setAttribute("aria-pressed", String(active));
       });
+      // Khung (vd 1 hồ sơ Mail AI) có dòng khớp lọc -> hiện CẢ khung để xem diễn biến; khung không khớp ẩn hẳn
       logPanel.querySelectorAll(".log-line").forEach((line) => {
-        line.hidden = filter !== "all" && line.dataset.level !== filter;
+        line.hidden = filter !== "all" && line.dataset.level !== filter
+          && !line.closest(".log-block")?.classList.contains(`has-${filter}`);
+      });
+      logPanel.querySelectorAll(".log-block").forEach((block) => {
+        block.hidden = filter !== "all" && !block.querySelector(".log-line:not([hidden])");
       });
     });
   });
