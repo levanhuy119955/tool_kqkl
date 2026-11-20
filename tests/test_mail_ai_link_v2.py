@@ -37,6 +37,14 @@ def test_handler_must_be_staff_of_work(rules):
     assert qr.find_related_open_icd(_rows(), "CongNoCA", staff_of=staff.get)["handler"] == "ThaoHTe"
 
 
+def test_handler_must_be_staff_of_link_work(rules):
+    # 20/11: NV _CTV có ở Work 119 nhưng không có ở Work liên kết 136 -> không chọn (trước đây lỗi rồi chuyển cả hồ sơ)
+    staff = {"119": {"thaohte"}, "136": {"hoatrt"}}
+    assert qr.find_related_open_icd(_rows(), "CongNoCA", staff_of=staff.get) is None
+    staff["136"].add("thaohte")
+    assert qr.find_related_open_icd(_rows(), "CongNoCA", staff_of=staff.get)["handler"] == "ThaoHTe"
+
+
 def test_staff_list_unreadable_skips_check(rules):
     assert qr.find_related_open_icd(_rows(), "CongNoCA", staff_of=lambda w: None)["incident_id"] == "100"
 

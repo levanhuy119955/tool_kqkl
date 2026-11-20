@@ -959,6 +959,9 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
     if not rule.get("enabled") or (allowed_work_ids is None and not keywords):
         return None
 
+    # NV phải nhận được ICD liên kết (Work 136…): tài khoản _CTV có ICD ở Work nhãn nhưng không có ở Work liên kết (20/11)
+    link_wk = link_work_for(category)
+    link_staff = staff_of(link_wk) if staff_of is not None else None
     found = []
     for row in rows:
         if not _open_icd_ok(row, exclude_incident_id, mail_msts):
@@ -971,6 +974,9 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
             staff = staff_of(row["work_id"])           # None = không đọc được danh sách -> bỏ qua điều kiện này (có log)
             if staff is not None and row["handler"].strip().lower() not in staff:
                 print(f"  (Bỏ ICD {row['incident_id']}: {row['handler']} không có trong danh sách NV Work {row['work_id']})")
+                continue
+            if link_staff is not None and row["handler"].strip().lower() not in link_staff:
+                print(f"  (Bỏ ICD {row['incident_id']}: {row['handler']} không có trong danh sách NV Work liên kết {link_wk})")
                 continue
         found.append(row)
     # luật 19/11: nhiều NV khác nhau cùng có ICD phù hợp -> không lấy bừa ICD mới nhất, chooser xét MST / SĐT / NKXL
