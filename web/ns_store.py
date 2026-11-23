@@ -257,7 +257,10 @@ def ensure_day(group_id, day, by="tool", is_holiday=None, roster=None):
         if rec is not None:
             return None
         data = load(group_id)
-        prev = max((k for k in data if k < iso), default=None)
+        earlier = [k for k in data if k < iso]
+        # ngày thường không copy từ Thứ 7 (ít người đi làm) -> lấy ngày thường gần nhất, không có mới dùng Thứ 7
+        weekdays = [k for k in earlier if day.weekday() == 5 or datetime.date.fromisoformat(k).weekday() != 5]
+        prev = max(weekdays or earlier, default=None)
         if not prev:
             return None
         src = data[prev]

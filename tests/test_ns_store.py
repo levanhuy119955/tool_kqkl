@@ -60,6 +60,13 @@ def test_copy_previous_day_skip_sunday_holiday():
     assert st.ensure_day(1, MON, is_holiday=NO_HOL)["rows"]["nghe"]["di_lam"] == 3     # đã có -> không copy đè
 
 
+def test_monday_copies_friday_not_saturday():
+    st.apply_edit(1, FRI.isoformat(), payload(nghe=12), "HuyLV")
+    st.apply_edit(1, SAT.isoformat(), payload(nghe=4), "HuyLV")
+    rec = st.ensure_day(1, MON, is_holiday=NO_HOL, roster=lambda *_: None)
+    assert rec["rows"]["nghe"]["di_lam"] == 12 and "13/11" in rec["log"][-1]["what"]
+
+
 def test_saturday_roster_sync_until_edited():
     st.apply_edit(1, FRI.isoformat(), payload(), "HuyLV")
     rows = st.empty_rows()

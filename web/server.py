@@ -5761,6 +5761,7 @@ _NS_BODY = """
     <div class="chipset" id="kd-list"></div></fieldset>
   <datalist id="ns-names"></datalist>
   <div class="eact"><span class="eerr" id="ed-err" role="alert"></span>
+    <button class="btn" type="button" id="ed-paste" hidden>📥 Dán</button>
     <button class="btn" type="button" id="ed-cancel">Hủy</button><button class="btn primary" type="submit" id="ed-save">Lưu</button></div>
 </form></dialog>
 """
@@ -5787,6 +5788,14 @@ _NS_JS = """<script>
     const a = el("a", "btn", "Đăng nhập để sửa"); a.href = "/login"; $("acts").append(a);
   }
   $("ns-names").append(...D.names.map((n) => { const o = el("option"); o.value = n; return o; }));
+  // bộ nhớ Copy/Dán giữa các ngày: lưu localStorage để còn khi đổi tháng (trang tải lại)
+  const CLIP_KEY = "ns-clip-" + D.base;
+  const clip = {
+    get: () => { try { return JSON.parse(localStorage.getItem(CLIP_KEY) || "null"); } catch (e) { return null; } },
+    set: (x) => { try { localStorage.setItem(CLIP_KEY, JSON.stringify({ day: x.day, title: x.title, rows: x.rows, off: x.off, kd: x.kd })); }
+                  catch (e) {} mem = x; },
+  };
+  let mem = null;
   const SRC = { copy: ["Tool copy từ ngày trước – cần xem lại", "t-next"], roster: ["Theo lịch Thứ 7 đã chốt", "t-now"],
     import: ["Nhập từ Google Sheet", "t-past"] };
   const list = $("list");
@@ -5803,7 +5812,12 @@ _NS_JS = """<script>
     const png = el("a", "", "⬇ Tải ảnh"); png.href = `${D.base}/${x.day}.png`; png.download = "";
     const xl = el("a", "", "⬇ Excel"); xl.href = `${D.base}/${x.day}.xlsx`; xl.download = "";
     foot.append(png, xl);
-    if (D.can_edit) { const b = el("button", "btn", "✎ Sửa"); b.type = "button"; b.onclick = () => openEd(x); foot.append(b); }
+    if (D.can_edit) {
+      const b = el("button", "btn", "✎ Sửa"); b.type = "button"; b.onclick = () => openEd(x);
+      const c = el("button", "btn", "📋 Copy"); c.type = "button"; c.title = "Chép số liệu ngày này để dán sang ngày khác (nút Dán trong hộp Sửa)";
+      c.onclick = () => { clip.set(x); c.textContent = "✔ Đã copy"; setTimeout(() => { c.textContent = "📋 Copy"; }, 1500); };
+      foot.append(b, c);
+    }
     const more = el("details", "t7more");
     more.append(el("summary", "", "Lịch sử sửa"));
     const ul = el("ul"); x.log.forEach((l) => ul.append(el("li", "", `${l.at} · ${l.by || "tool"} · ${l.what}`)));
@@ -5880,20 +5894,31 @@ _NS_JS = """<script>
   $("kd-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addKd(); } });
 
   const latest = D.items[0];
+  const fill = (src) => {
+    grid.querySelectorAll("tr[data-g]").forEach((tr) => {
+      const row = (src && src.rows && src.rows[tr.dataset.g]) || {};
+      tr.querySelectorAll("input").forEach((i) => { const v = row[i.dataset.c]; i.value = v == null ? (i.dataset.c === "note" ? "" : 0) : v; });
+    });
+    off = src ? (src.off || []).map((o) => ({ ...o })) : []; kd = src ? [...(src.kd || [])] : [];
+    draw();
+  };
   const openEd = (x) => {
     cur = x;
-    const src = x || latest;            // thêm ngày mới: điền sẵn số của ngày mới nhất đang xem
     $("ed-title").textContent = x ? "Sửa bảng nhân sự " + x.title : "Thêm bảng nhân sự";
     $("ed-day-row").hidden = !!x;
     $("ed-day").value = x ? "" : D.today;
-    grid.querySelectorAll("tr[data-g]").forEach((tr) => {
-      const row = (src && src.rows[tr.dataset.g]) || {};
-      tr.querySelectorAll("input").forEach((i) => { const v = row[i.dataset.c]; i.value = v == null ? (i.dataset.c === "note" ? "" : 0) : v; });
-    });
-    off = src ? src.off.map((o) => ({ ...o })) : []; kd = src ? [...src.kd] : [];
     $("ed-err").textContent = "";
-    draw();
+    fill(x || latest);                  // thêm ngày mới: điền sẵn số của ngày mới nhất đang xem
+    const c = clip.get() || mem;
+    $("ed-paste").hidden = !c || (x && c.day === x.day);
+    if (c) $("ed-paste").textContent = `📥 Dán số liệu ${c.title}`;
     $("ed").showModal();
+  };
+  $("ed-paste").onclick = () => {
+    const c = clip.get() || mem;
+    if (!c) return;
+    fill(c);
+    $("ed-err").textContent = `Đã dán từ ${c.title} – kiểm tra rồi bấm Lưu.`;
   };
   $("ed-cancel").onclick = () => $("ed").close();
   $("ed-form").addEventListener("submit", async (e) => {
