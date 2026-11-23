@@ -296,7 +296,9 @@ def _run(ctx):
                     n += 1
                     title, sender, recv = (row["cells"] + ["", "", "", ""])[1:4]
                     key = f"{title}|{sender}|{recv}"
-                    seen = mails_state.get(rows_state.get(key, ""), {})
+                    # thư lỗi trước khi đọc được mã thư được lưu theo khóa '?<dòng>' (xem dưới) -> phải tra cả khóa đó,
+                    # không thì thư lỗi bị thử lại mãi mỗi lượt (log 23/11: "lỗi lần 156/3")
+                    seen = mails_state.get(rows_state.get(key) or f"?{key}", {})
                     if seen and not recheck and _done(seen, dry_assign):
                         skipped_seen += 1
                         skipped_now.append((n, seen))

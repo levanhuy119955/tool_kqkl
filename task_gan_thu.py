@@ -55,6 +55,9 @@ UNIT_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2}\d{4}[A-Z\d]|\d{10}(?:\d{3})?[A-
 KH_OPTION = {"phone": ("PHONE", "SĐT"), "email": ("EMAIL", "Email"), "name": ("NAME", "Họ tên")}
 BKAV_PRODUCT_HINT = re.compile(r"\bbkav\b|ehoadon|echungtu|tvan|ivan|aibooks|econtract|eqlh", re.IGNORECASE)
 VN_CHARS = re.compile(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]", re.IGNORECASE)
+# tiếng Việt KHÔNG dấu hay gặp ở thư KH ('Cong Ty Hong Chau') – thư rác tiếng nước ngoài gần như không có các cụm này
+VN_PLAIN_HINT = re.compile(r"\b(cong ty|cty|tnhh|hoa don|xin chao|ho tro|gia han|chu ky so|ma so thue|mst|"
+                           r"cam on|bao gia|thanh toan|hop dong|chung tu|khach hang)\b", re.IGNORECASE)
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 MST_HINT_RE = re.compile(r"(mst|m[ãa] s[ốo] thu[ếe]|tax ?code|ma so thue)\W{0,8}$", re.IGNORECASE)
 # Phần trích dẫn thư cũ (trả lời / chuyển tiếp) -> thông tin trong đó thường là của Bkav (chữ ký TT CSKH), ưu tiên phần trên
@@ -98,6 +101,11 @@ def spam_check(subject, body, sender_name="", mailbox="") -> tuple:
     box = (mailbox or "").lower()
     if "bkav" in (sender_name or "").lower() and box and not re.search(r"@([\w-]+\.)*bkav\.com(\.vn)?$", box):
         return True, f"giả danh Bkav: tên người gửi '{sender_name}' nhưng hòm thư {mailbox} không phải của Bkav"
+    if VN_PLAIN_HINT.search(f"{subject or ''} {body or ''}"):
+        return False, "có cụm tiếng Việt không dấu (Cong ty / Hoa don / MST...)"
+    # không có tên người gửi -> không đủ căn cứ coi là rác: cứ xử lý, không tìm được hồ sơ thì nhắn NV xử lý tay
+    if not (sender_name or "").strip():
+        return False, "không có tên người gửi – không đủ căn cứ coi là rác"
     # thư tiếng nước ngoài có số giống MST / SĐT (mã đơn hàng, số chứng từ...) vẫn là thư rác
     return True, "không có tiếng Việt ở tiêu đề / nội dung, tiêu đề không có tên sản phẩm Bkav"
 
