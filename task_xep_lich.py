@@ -1420,6 +1420,10 @@ def _push_one(ctx, it, log, stop_event) -> tuple:
         if mark and mark.get("err") == "norow":
             raise RuntimeError(f"không thấy dòng ca '{it['row']}' trên bảng")
         raise RuntimeError(f"không thấy cột ngày {it['date']:%d/%m/%Y} ({mark})")
+    try:
+        cell_text = fl.locator('[data-ppc-cell="1"]').inner_text(timeout=3000)
+    except Exception:
+        cell_text = ""
     with page.expect_popup() as pi:
         fl.locator('[data-ppc-cell="1"]').click()
     pop = pi.value
@@ -1468,6 +1472,9 @@ def _push_one(ctx, it, log, stop_event) -> tuple:
                 row = pop.locator("#grdAllUser tr").filter(
                     has=pop.locator("td", has_text=re.compile(rf"^\s*{re.escape(acc)}\s*$", re.I))).first
                 if not row.count():
+                    if _has_acc(cell_text, acc):    # đã xếp sẵn trong ô (cửa sổ không liệt kê, 24/11 AnhLVb) -> không phải lỗi
+                        skipped.append(acc)
+                        continue
                     raise RuntimeError("không thấy trong danh sách NV của cửa sổ")
                 ok, how = _postback(pop, lambda r=row: r.locator("a[id$='lkAddDuty']").first.click(),
                                     ready=lambda a=acc: _has_acc(_assigned(), a), stop_event=stop_event)
@@ -1682,6 +1689,10 @@ def send_acs(ctx: dict, days: list, log, stop_event=None, reopen=None) -> dict:
                 log(f"[Gửi Acs] [+] Tuần {day:%d/%m}: ✔ {ACS_OK}."
                     + (" (CCS báo bằng hộp thoại – ảnh chụp không có dòng chữ này)" if res == "ok:dialog" else ""))
                 from app_config import save_result_screenshot
+                try:    # bảng nằm trong iframe cuộn riêng -> cuộn tới nút/dòng 'thành công' rồi mới chụp
+                    _frame(ctx["page"]).locator("#btnSendACS").scroll_into_view_if_needed(timeout=3000)
+                except Exception:
+                    pass
                 save_result_screenshot(ctx["page"], f"gui_acs_{day:%d%m}", log)
                 break
             log(f"[Gửi Acs] [!] Tuần {day:%d/%m} lần {attempt}: {res}"
