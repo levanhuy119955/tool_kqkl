@@ -2691,6 +2691,23 @@ def weekly_on_holidays(cfg: dict, cells: dict, holidays=None) -> list:
     return out
 
 
+def roster_overlap(cfg: dict, cells: dict, hol: bool, done: dict = None) -> list:
+    """Chặn cứng (anh HuyLV 23/11): 1 ngày chỉ được chốt 1 loại lịch – lịch lễ HOẶC lịch thường (T2-6 / T7 / CN).
+    cells: bản nháp sắp chốt; hol: bản nháp là lịch lễ. Ngày bản nháp có người mà Lịch đã chốt ngày đó đã có người ở loại
+    lịch kia -> ['24/11/2026 – Ca lễ 1: A, B'] (rỗng = được chốt)"""
+    by_id = {s["id"]: s for s in cfg["shifts"]}
+    is_hol = lambda sid: sid in (HOL_CA1_ID, HOL_CA2_ID, HOL_RESERVE_ID) or (by_id.get(sid) or {}).get("days") == "hol"
+    done = load_done() if done is None else done
+    out = []
+    for d_iso in sorted({d for (d, _), accs in cells.items() if accs}):
+        rec = done.get(d_iso) if isinstance(done.get(d_iso), dict) else {}
+        other = [f"{(by_id.get(sid) or {}).get('name', sid)}: {', '.join(accs)}" for sid, accs in rec.items()
+                 if not sid.startswith("_") and accs and is_hol(sid) != hol]
+        if other:
+            out.append(f"{datetime.date.fromisoformat(d_iso):%d/%m/%Y} – {' · '.join(other)}")
+    return out
+
+
 def _hol_span(d0, d1, n) -> str:
     """Tiêu đề đợt lễ: 1 ngày -> 'dd/mm/yyyy (1 ngày)', nhiều ngày -> 'dd/mm/yyyy → dd/mm/yyyy (n ngày)'"""
     return f"{d0:%d/%m/%Y} (1 ngày)" if d0 == d1 else f"{d0:%d/%m/%Y} → {d1:%d/%m/%Y} ({n} ngày)"

@@ -2844,6 +2844,12 @@ async def api_roster_finalize(request: Request, group_id: int):
             raise HTTPException(status_code=400, detail="Bản nháp trống – xếp tự động hoặc điền tay trước khi chốt.")
         with roster.runtime(user["id"], group_id, f"Chốt lịch tuần {monday:%d/%m/%Y}"):
             cfg = xl.load_cfg()
+            overlap = xl.roster_overlap(cfg, draft["cells"], hol=False)
+            if overlap:         # chặn cứng, không có 'Vẫn chốt' (anh HuyLV 23/11)
+                raise HTTPException(status_code=400, detail={"message": (
+                    "Không chốt được: các ngày sau đã có trong Lịch trực Lễ đã chốt. Kiểm tra lại – nếu muốn xếp lịch thường "
+                    "thì vào tab Lịch trực Lễ bấm 🗑 Bỏ chốt đợt lễ trước, hoặc bỏ người ở các ngày này khỏi bản nháp tuần."),
+                    "errors": overlap})
             conflicts = xl.find_conflicts(cfg, draft["cells"])
             on_hol = xl.weekly_on_holidays(cfg, draft["cells"])
             if (conflicts or on_hol) and not payload.get("force"):
@@ -3493,6 +3499,12 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
             if action == "check":
                 return {"duplicates": dup}
             if action == "finalize":
+                overlap = xl.roster_overlap(cfg, cells, hol=True)
+                if overlap:     # chặn cứng, không có 'Vẫn chốt' (anh HuyLV 23/11)
+                    raise HTTPException(status_code=400, detail={"message": (
+                        "Không chốt được: các ngày sau đã có lịch thường / Thứ 7 / CN đã chốt. Kiểm tra lại – nếu muốn xếp lịch "
+                        "lễ thì vào Xếp lịch tuần, bỏ hết người ở các ngày này rồi ✔ Chốt lại tuần đó trước."),
+                        "errors": overlap})
                 if dup and not payload.get("force"):
                     raise HTTPException(status_code=409, detail={"message": "Có người làm cả 2 ca lễ cùng ngày (trùng giờ 12h-17h).", "errors": dup})
                 xl.save_done(cells, work)
