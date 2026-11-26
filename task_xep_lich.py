@@ -1139,10 +1139,18 @@ def _open_create_page(page, log):
     page.get_by_role("link", name="Tạo lịch làm việc").click()
     fl = page.frame_locator('iframe[name="pnlcontent"]')
     fl.locator("#ddlWorkId").wait_for(timeout=20000)
-    if fl.locator("#ddlWorkId option:checked").get_attribute("value") != WORK_ID:
-        fl.locator("#ddlWorkId").select_option(WORK_ID)
-        page.wait_for_timeout(2000)
+    _ensure_work(page, fl)
     return fl
+
+
+def _ensure_work(page, fl) -> bool:
+    """Ô công việc phải là WORK_ID (439). Sau Ghi Lại CCS tải lại trang có thể quay về '304 Cấp mới Ivan' (lỗi 24/11
+    AnhLVb Ca 4) -> chọn lại. -> True nếu vừa phải chọn lại (bảng vẽ lại, cần chọn lại tuần)"""
+    if fl.locator("#ddlWorkId option:checked").get_attribute("value") == WORK_ID:
+        return False
+    fl.locator("#ddlWorkId").select_option(WORK_ID)
+    page.wait_for_timeout(2000)
+    return True
 
 
 def fetch_options(page, log) -> tuple:
@@ -1402,6 +1410,10 @@ def _push_one(ctx, it, log, stop_event) -> tuple:
         steps.append(f"{name} {time.time() - t:.1f}s" + (f" ⚠ {extra}" if extra else ""))
         t = time.time()
     wk = week_key(it["date"])
+    ctx["fl"].locator("#ddlWorkId").wait_for(timeout=20000)
+    if _ensure_work(page, ctx["fl"]):
+        _step("chọn lại công việc 439")
+        ctx["week"] = None
     if wk != ctx["week"]:
         _select_week(page, ctx["fl"], it["date"])
         ctx["week"] = wk
