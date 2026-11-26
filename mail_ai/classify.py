@@ -252,6 +252,7 @@ def classify_email(subject: str, body: str, context: str = "", sender: str = "")
         cat = cats.get(req["category"])
         req["incident_status_id"] = cat["incident_status_id"] if cat else None
         req["work_id"] = cat["work_id"] if cat else None
+        req["create_icd"] = bool(cat and cat.get("create_icd_then_close"))
         req["provider"] = provider
     return {"requests": reqs, "extracted_info": result.get("extracted_info") or {}, "provider": provider,
             "scam_signals": signals}

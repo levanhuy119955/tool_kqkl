@@ -297,11 +297,17 @@
       closes.addEventListener("change", () => update("closes_ticket", closes.checked));
       const closesLabel = el("label", "mai-check");
       closesLabel.append(closes, document.createTextNode(" Nhãn này đóng luôn hồ sơ (không tạo ICD chuyển đi)"));
+      const mk = el("input");
+      mk.type = "checkbox";
+      mk.checked = Boolean(item.create_icd_then_close);
+      mk.addEventListener("change", () => update("create_icd_then_close", mk.checked));
+      const mkLabel = el("label", "mai-check");
+      mkLabel.append(mk, document.createTextNode(" Tạo ICD ở 'Work tạo ICD' rồi đóng hồ sơ mail bằng 'Mã trạng thái xử lý' (vd Bkav Pro → Work 1 + DXLAC)"));
       const note = el("textarea");
       note.rows = 1;
       note.value = item._note || "";
       note.addEventListener("input", () => update("_note", note.value));
-      more.append(field("Hướng xử lý", action), closesLabel, field("Ghi chú (không gửi cho AI)", note));
+      more.append(field("Hướng xử lý", action), closesLabel, mkLabel, field("Ghi chú (không gửi cho AI)", note));
       if (item.special) more.append(el("p", "mai-note", "Nhãn đặc biệt: là bước tra cứu trên CCS, AI không chọn nhãn này."));
 
       let link = null;
