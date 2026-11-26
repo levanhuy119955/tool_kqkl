@@ -73,6 +73,14 @@ def _run_locks(catalog, row) -> set:
 
 
 MAINTENANCE_MAX = timedelta(minutes=30)     # quên không khởi động lại -> tự hết, lịch chạy lại bình thường
+RESTART_ERROR = "Máy chủ khởi động lại"
+# task liên tục (Mail AI) tự dừng khi bật 'Chuẩn bị khởi động lại' -> lịch tự bật lại như lượt bị ngắt vì khởi động lại
+MAINT_STOP_ERROR = "Dừng để khởi động lại máy chủ"
+
+
+def interrupted_by_restart(status, error) -> bool:
+    """lượt bị ngắt vì máy chủ khởi động lại (tắt cứng, hoặc tự dừng khi chuẩn bị khởi động lại) -> lịch bật lại"""
+    return (status, error) in (("failed", RESTART_ERROR), ("stopped", MAINT_STOP_ERROR))
 
 
 def maintenance_since() -> str:
@@ -183,9 +191,9 @@ class RunManager:
                 ).fetchall()
                 conn.execute(
                     """UPDATE runs SET status = 'failed', ended_at = ?, pid = NULL,
-                       error = 'Máy chủ khởi động lại', suspected_hung = 0
+                       error = ?, suspected_hung = 0
                        WHERE status IN ('running', 'paused', 'stopping')""",
-                    (utc_now(),),
+                    (utc_now(), RESTART_ERROR),
                 )
                 conn.execute(
                     """UPDATE prompts SET status = 'cancelled'
@@ -201,6 +209,27 @@ class RunManager:
             self._stopping.clear()
             self._thread = threading.Thread(target=self._run_loop, name="ppc-run-manager", daemon=True)
             self._thread.start()
+
+    def stop_continuous_for_maintenance(self) -> list:
+        """Bật 'Chuẩn bị khởi động lại': lượt task liên tục (Mail AI) không bao giờ tự xong -> bảo dừng; task dừng ở chỗ an
+        toàn (xong hồ sơ đang làm), chờ tối đa stop_grace_seconds. Trả về các lượt đã bảo dừng"""
+        with self._lock:
+            ids = [run_id for run_id, job in self._jobs.items()
+                   if job.get("continuous") and not job.get("stop_requested_at") and not job.get("finished")]
+        stopped = []
+        for run_id in ids:
+            try:
+                self.control(run_id, "stop")
+            except (KeyError, ValueError):
+                continue
+            with self._lock:
+                job = self._jobs.get(run_id)
+                if job:
+                    job["maint_stop"] = True
+            self._append_log(run_id, "warning", "Quản trị bật 'Chuẩn bị khởi động lại' -> dừng sau khi xong việc đang "
+                                                "làm; khởi động lại server xong lịch tự bật lại.")
+            stopped.append(run_id)
+        return stopped
 
     def shutdown(self):
         self._stopping.set()
@@ -859,7 +888,8 @@ class RunManager:
             self._publish(run_id, {key: value for key, value in message.items() if key not in ("followups", "discard")})
         elif message["type"] == "finished":
             status = message["status"]
-            self._set_terminal(run_id, status, message.get("error", ""))
+            error = MAINT_STOP_ERROR if job.get("maint_stop") and status == "stopped" else message.get("error", "")
+            self._set_terminal(run_id, status, error)
             job["finished"] = True
             if status == "completed" and job.get("followups"):
                 self._spawn_followups(run_id, job["followups"])
@@ -1048,17 +1078,19 @@ class RunManager:
             pending_kills = []
             for run_id, job in self._jobs.items():
                 stop_requested_at = job.get("stop_requested_at")
+                grace = job.get("stop_grace") or settings.RUN_STOP_GRACE_SECONDS
                 if (
                     stop_requested_at
-                    and now - stop_requested_at > settings.RUN_STOP_GRACE_SECONDS
+                    and now - stop_requested_at > grace
                     and not job.get("hard_killing")
                 ):
                     job["hard_killing"] = True
-                    pending_kills.append((run_id, job))
-        for run_id, job in pending_kills:
+                    pending_kills.append((run_id, job, grace))
+        for run_id, job, grace in pending_kills:
             self._kill_process_tree(job["process"].pid)
             job["process"].join(timeout=2)
-            self._set_terminal(run_id, "stopped", "Đã ngắt cứng sau 20 giây chờ dừng.")
+            self._set_terminal(run_id, "stopped", MAINT_STOP_ERROR if job.get("maint_stop")
+                               else f"Đã ngắt cứng sau {grace} giây chờ dừng.")
             with self._lock:
                 if self._jobs.get(run_id) is job:
                     self._jobs.pop(run_id, None)
@@ -1195,6 +1227,8 @@ class RunManager:
                 "messages": message_queue,
                 "commands": command_queue,
                 "supports_screenshot": task_catalog()[row["task_id"]].supports_screenshot,
+                "continuous": task_catalog()[row["task_id"]].kind == "continuous",
+                "stop_grace": task_catalog()[row["task_id"]].stop_grace_seconds or settings.RUN_STOP_GRACE_SECONDS,
                 "stop_requested_at": None,
                 "finished": False,
             }

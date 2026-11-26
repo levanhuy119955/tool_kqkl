@@ -100,6 +100,9 @@ class TaskSpec:
     # Tài nguyên dùng chung trong NHÓM mà task sửa (vd 'work59' = % nhận việc Work 59, 'pbx' = tổng đài): 2 lượt cùng
     # tài nguyên của cùng nhóm không chạy song song, dù khác người chạy (lượt sau xếp hàng)
     locks: tuple[str, ...] = ()
+    # Bấm Dừng -> chờ bao lâu rồi mới ngắt cứng (0 = settings.RUN_STOP_GRACE_SECONDS). Task dừng giữa 2 việc (Mail AI
+    # dừng sau khi xong hồ sơ đang làm) cần chờ lâu hơn 1 việc dài nhất, không thì bị ngắt giữa chừng
+    stop_grace_seconds: int = 0
 
     @property
     def one_at_a_time(self) -> bool:

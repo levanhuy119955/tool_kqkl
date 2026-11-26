@@ -414,6 +414,8 @@ TASK = TaskSpec(
     name="Xử lý mail tự động (AI)",
     menu="CCS",
     kind="continuous",
+    # 1 hồ sơ dài nhất ~350 giây (log 26/11: 1785 hồ sơ, p99 258s) -> Dừng chờ xong hồ sơ đang làm rồi mới ngắt cứng
+    stop_grace_seconds=420,
     services=("ccs", "ai"),
     supports_pause=True,
     supports_screenshot=True,

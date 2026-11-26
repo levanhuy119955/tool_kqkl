@@ -22,7 +22,7 @@
     }
     box.dataset.state = d.active.length ? "waiting" : "safe";
     text.textContent = d.active.length
-      ? `Đã bật từ ${d.since} (tự hết sau 30 phút nếu chưa khởi động lại) – chờ ${d.active.length} lượt chạy xong (task chạy liên tục như Mail AI: bấm Dừng ở lượt đó)…`
+      ? `Đã bật từ ${d.since} (tự hết sau 30 phút nếu chưa khởi động lại) – chờ ${d.active.length} lượt chạy xong (Mail AI tự dừng sau khi xong hồ sơ đang làm, tối đa ~7 phút; bật lại server xong lịch tự chạy lại)…`
       : `✔ AN TOÀN – không còn lượt nào chạy. Khởi động lại server ngay được (bật lại xong tự hết chế độ này, mốc lỡ tự chạy bù).`;
   };
   const load = async (method = "GET", body) => {

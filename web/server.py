@@ -4583,7 +4583,9 @@ async def api_admin_maintenance_set(request: Request):
     _require_csrf(user, request.headers.get("X-CSRF-Token", ""))
     data = await request.json()
     set_maintenance(bool(data.get("on")))
-    db.audit(user["id"], "maintenance", "", "bật" if data.get("on") else "tắt")
+    stopped = run_manager.stop_continuous_for_maintenance() if data.get("on") else []
+    db.audit(user["id"], "maintenance", "", ("bật" if data.get("on") else "tắt")
+             + (f" – bảo dừng lượt liên tục {', '.join(f'#{i}' for i in stopped)}" if stopped else ""))
     return api_admin_maintenance_status(request)
 
 

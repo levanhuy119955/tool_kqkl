@@ -862,9 +862,13 @@ class Scheduler:
         with db.connect() as conn:
             run = conn.execute("SELECT id, status, error, ended_at FROM runs WHERE task_id = ? AND group_id IS ? "
                                "ORDER BY id DESC LIMIT 1", (task.id, schedule["group_id"])).fetchone()
-        if not run or run["id"] == schedule.get("last_run_id"):     # lượt của lịch: _maybe_retry lo
+        from web.runner.manager import interrupted_by_restart
+
+        if not run or not interrupted_by_restart(run["status"], run["error"]):
             return
-        if run["status"] != "failed" or run["error"] != "Máy chủ khởi động lại":
+        # lượt của lịch bị ngắt cứng (failed): _maybe_retry lo; tự dừng khi chuẩn bị khởi động lại (stopped): _maybe_retry
+        # không xét lượt 'stopped' -> bật lại ở đây
+        if run["id"] == schedule.get("last_run_id") and run["status"] == "failed":
             return
         try:
             ended = datetime.fromisoformat(str(run["ended_at"]).replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
