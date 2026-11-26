@@ -4922,7 +4922,7 @@ def public_hol_stats_page(request: Request, group_id: int):
     return HTMLResponse(_public_roster_page(
         "Số liệu trực Lễ", '<div id="hl-root"></div>',
         f'<script id="hl-data" type="application/json">{data}</script>'
-        '<link rel="stylesheet" href="/static/truc_le.css?v=1"><script src="/static/truc_le.js?v=1"></script>',
+        '<link rel="stylesheet" href="/static/truc_le.css?v=3"><script src="/static/truc_le.js?v=3"></script>',
         group_id=group_id, active="le", request=request,
         sub="Cuộc gọi, tỷ lệ đáp ứng, xử lý của từng đợt lễ · theo giờ · theo người · so với năm trước"))
 

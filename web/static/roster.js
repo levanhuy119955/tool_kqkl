@@ -1515,20 +1515,37 @@
         watchRun(res.run, st, async (ok) => { btn.disabled = false; if (ok) { hol.data = null; await loadHoliday(); renderPlan(); } });
       } catch (error) { toast(error.message, true); btn.disabled = false; }
     };
-    const r1 = el("div", "rs-row");
-    if (h?.plan) r1.append(button(`📈 Lấy số liệu đợt đang mở (${h.plan.title})`, "button-secondary small-button",
-      "Các ngày đã qua của đợt lễ đang mở; nhân sự theo lịch lễ đã chốt (chưa chốt thì đọc lịch CCS).", (e) => runStats({mode: "plan"}, e.currentTarget)));
-    const nm = el("input"); nm.placeholder = "Tên đợt, vd Lễ 30/4 - 1/5/2026"; nm.title = "Tên đợt lễ cũ";
-    const f0 = el("input"); f0.type = "date"; f0.title = "Từ ngày";
-    const f1 = el("input"); f1.type = "date"; f1.title = "Đến ngày (tối đa 21 ngày, đã qua)";
-    r1.append(el("span", "rs-muted", "hoặc đợt cũ:"), nm, f0, f1, button("📈 Lấy số liệu đợt cũ", "button-secondary small-button",
-      "Nhân sự lấy theo lịch CCS các ngày đó.", (e) => {
-        if (!f0.value || !f1.value) { toast("Chọn từ ngày / đến ngày.", true); return; }
-        runStats({mode: "range", name: nm.value.trim(), from: f0.value, to: f1.value}, e.currentTarget);
-      }));
-    s5.append(r1, st);
+    const grid = el("div", "rs-prep-grid");
+    const field = (label, input) => { const f = el("label", "rs-field"); f.append(el("span", "", label), input); return f; };
+    // Khung 1: lấy số liệu
+    const b1 = el("div", "rs-box");
+    b1.append(el("h3", "", "📈 Lấy số liệu"));
+    if (h?.plan) {
+      b1.append(el("div", "rs-muted", `Đợt đang mở: ${h.plan.title}`));
+      const r = el("div", "rs-row");
+      r.append(button("Lấy số liệu đợt đang mở", "button-primary small-button",
+        "Các ngày đã qua của đợt lễ đang mở; nhân sự theo lịch lễ đã chốt (chưa chốt thì đọc lịch CCS).", (e) => runStats({mode: "plan"}, e.currentTarget)));
+      b1.append(r);
+    }
+    b1.append(el("div", "rs-muted rs-mt-s", "Hoặc lấy số liệu một đợt cũ (nhân sự theo lịch CCS các ngày đó):"));
+    const nm = el("input"); nm.placeholder = "vd Lễ 30/4 - 1/5/2026";
+    const f0 = el("input"); f0.type = "date";
+    const f1 = el("input"); f1.type = "date"; f1.title = "Tối đa 21 ngày, các ngày phải đã qua";
+    const form = el("div", "rs-form");
+    form.append(field("Tên đợt", nm), field("Từ ngày", f0), field("Đến ngày", f1));
+    const r2 = el("div", "rs-row");
+    r2.append(button("Lấy số liệu đợt cũ", "button-secondary small-button", "Nhân sự lấy theo lịch CCS các ngày đó.", (e) => {
+      if (!f0.value || !f1.value) { toast("Chọn từ ngày / đến ngày.", true); return; }
+      runStats({mode: "range", name: nm.value.trim(), from: f0.value, to: f1.value}, e.currentTarget);
+    }));
+    b1.append(form, r2, st);
+    grid.append(b1);
+    s5.append(grid);
     if (h) {
-      const ar = el("label", "rs-row");
+      // Khung 2: tự động + cài đặt
+      const b2 = el("div", "rs-box");
+      b2.append(el("h3", "", "⚙ Tự động & cài đặt"));
+      const ar = el("label", "rs-check");
       const auto = el("input"); auto.type = "checkbox"; auto.checked = !!h.stats_auto;
       auto.addEventListener("change", async () => {
         try {
@@ -1537,24 +1554,30 @@
           toast(res.auto ? "Đã bật tự lấy số liệu sau lễ." : "Đã tắt tự lấy số liệu sau lễ.");
         } catch (error) { auto.checked = !auto.checked; toast(error.message, true); }
       });
-      ar.title = "Bật: sáng ngày làm việc đầu tiên sau đợt lễ đã ✔ Chốt, lượt Báo cáo đầu ngày tự tạo lượt lấy số liệu (MySQL + CCS) "
-        + "bằng tài khoản chạy Báo cáo. Đợt đã có số liệu thì bỏ qua.";
-      ar.append(auto, el("span", "", "🔁 Tự lấy số liệu sau lễ (Báo cáo đầu ngày tự tạo lượt sau khi hết đợt lễ)"));
-      const link = el("a", "", "📊 Mở tab Số liệu trực Lễ (NV xem)");
-      link.href = `/lich-truc/${encodeURIComponent(state.groupId)}/so-lieu-truc-le`; link.target = "_blank";
-      s5.append(ar, el("div", "rs-row", "")); s5.lastChild.append(link);
-      const qr = el("div", "rs-row");
+      const txt = el("span");
+      txt.append(el("b", "", "🔁 Tự lấy số liệu sau lễ"), el("small", "rs-muted",
+        "Sáng ngày làm việc đầu tiên sau đợt lễ đã ✔ Chốt, lượt Báo cáo đầu ngày tự tạo lượt lấy số liệu. Đợt đã có số liệu thì bỏ qua."));
+      ar.append(auto, txt);
       const q = el("input"); q.value = (h.queues || []).join(", ");
       q.title = "Hàng đợi dự phòng ngày lễ (vd Tết tổng đài không vào 6801 / 6803), cách nhau dấu phẩy. Mặc định 9201, 9202.";
-      qr.append(el("span", "rs-muted", "Hàng đợi dự phòng ngày lễ:"), q, button("Lưu", "button-secondary small-button", "", async () => {
+      const qr = el("div", "rs-row");
+      qr.append(field("Hàng đợi dự phòng ngày lễ (Tết)", q), button("Lưu", "button-secondary small-button", "", async () => {
         try {
           const res = await api(groupPath("/holiday/queues"), {method: "POST", body: {queues: q.value.split(/[,;\s]+/).filter(Boolean)}});
           h.queues = res.queues; toast("Đã lưu hàng đợi dự phòng.");
         } catch (error) { toast(error.message, true); }
       }));
-      s5.append(qr);
+      qr.classList.add("rs-row-end");
+      const link = el("a", "", "📊 Mở tab Số liệu trực Lễ (trang NV xem) ↗");
+      link.href = `/lich-truc/${encodeURIComponent(state.groupId)}/so-lieu-truc-le`; link.target = "_blank";
+      b2.append(ar, qr, link);
+      grid.append(b2);
+      // Khung 3: số liệu đã lưu
+      const b3 = el("div", "rs-box rs-mt-s");
+      b3.append(el("h3", "", "🗂 Số liệu đã lưu"));
+      s5.append(b3);
       const periods = h.periods || [];
-      if (!periods.length) s5.append(el("p", "rs-muted", "Chưa lưu số liệu đợt lễ nào."));
+      if (!periods.length) b3.append(el("p", "rs-muted", "Chưa lưu số liệu đợt lễ nào."));
       else {
         const pr = el("div", "rs-row");
         const sel = el("select");
@@ -1591,7 +1614,7 @@
               hol.data = null; await loadHoliday(); renderPlan();
             } catch (error) { toast(error.message, true); }
           }));
-        s5.append(pr, tableBox);
+        b3.append(pr, tableBox);
         show();
       }
     }
