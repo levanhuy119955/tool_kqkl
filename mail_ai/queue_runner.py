@@ -960,7 +960,7 @@ def find_related_open_icd(rows: list[dict], category: str, exclude_incident_id: 
         return None
 
     # NV phải nhận được ICD liên kết (Work 136…): tài khoản _CTV có ICD ở Work nhãn nhưng không có ở Work liên kết (20/11)
-    link_wk = link_work_for(category)
+    link_wk = str(link_work_for(category))
     link_staff = staff_of(link_wk) if staff_of is not None else None
     found = []
     for row in rows:
@@ -1519,7 +1519,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
             print("  (dùng kết quả phân loại đã lưu từ lượt trước — không gọi AI lại)")
         else:
             print("  Đang gọi AI phân loại...")
-            result = classify_email(mail["subject"], mail["body"], subject_rules.hint(subject_rule))
+            result = classify_email(mail["subject"], mail["body"], subject_rules.hint(subject_rule), sender=mail.get("sender", ""))
             classify_cache[cache_key] = {
                 "fingerprint": fingerprint,
                 "cached_at": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -1535,6 +1535,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
         print(f"  AI phát hiện {len(requests)} yêu cầu:")
         for r in requests:
             print(f"     - {r['category']} (conf={r.get('confidence')}): {r.get('reasoning')}")
+        if result.get("scam_signals"):          # tool phát hiện, đã gửi kèm cho AI (26/11) – để đối chiếu AI có đồng ý không
+            print("  [!] Dấu hiệu nghi lừa đảo (tool): " + " | ".join(result["scam_signals"]))
 
         # Trước khi quyết định luồng xử lý: kiểm tra xem KH đã có ICD mua mới/gia hạn cùng loại
         # đang MỞ hay không (quy tắc nghiệp vụ: nếu có, không chuyển bình thường mà tạo ICD liên
@@ -1617,7 +1619,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     subj = redact_sensitive(_cnt._header(text, "Tiêu đề"))
                     m = re.search(r"Ngày gửi:[^\n]*\n(.*)", text, re.S)
                     res = classify_email(subj, redact_sensitive(m.group(1).strip() if m else text),
-                                         subject_rules.hint(subject_rules.match(subj)))
+                                         subject_rules.hint(subject_rules.match(subj)), sender=_cnt._header(text, "Gửi từ"))
                     classify_cache[key] = {"fingerprint": fingerprint, "result": res,
                                            "cached_at": datetime.datetime.now().isoformat(timespec="seconds")}
                     try:

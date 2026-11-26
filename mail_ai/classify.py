@@ -177,14 +177,60 @@ def _call(provider, user_text, task=None) -> dict:
     raise RuntimeError(f"{provider} lỗi: {last}")
 
 
-def classify_email(subject: str, body: str, context: str = "") -> dict:
+def sender_domain(sender) -> str:
+    """'Tên [abc@x.com]' / 'abc@x.com' -> '@x.com' (chỉ gửi tên miền cho AI, không gửi địa chỉ email khách)"""
+    m = re.search(r"@([\w-]+(?:\.[\w-]+)+)", str(sender or ""))
+    return f"@{m.group(1).lower()}" if m else ""
+
+
+# ---- Dấu hiệu lừa đảo TOOL tự phát hiện (26/11) – gửi kèm cho AI cân nhắc, AI quyết định nhãn ----
+# tệp đính kèm CCS dạng "tên.gz [20.08 KB]" (chỉ xét dòng tệp đính kèm, không xét link trong nội dung)
+_RISKY_ATTACH_RE = re.compile(
+    r"(\S+\.(?:gz|zip|rar|7z|tar|iso|img|exe|scr|com|bat|cmd|vbs|js|jar|lnk|htm|html|shtml|svg))\s*\[\d", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+_GENERIC_GREETING_RE = re.compile(
+    r"^\s*(dear|good\s*day|hello|hi|greetings)[\s,]+(bkav\w*|sir/madam|sir|madam|customer|user|team|all)\b",
+    re.IGNORECASE | re.MULTILINE)
+
+
+def _same_org(a: str, b: str) -> bool:
+    """'mail.jollibee.com.vn' ~ 'jollibee.com.vn' (một bên là tên miền con của bên kia)"""
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def scam_signals(sender, body) -> list:
+    """Dấu hiệu đo được (KHÔNG kết luận lừa đảo – AI xét cùng nội dung). Chỉ nêu tên miền / tên tệp, không nêu email khách."""
+    out, text = [], str(body or "")
+    risky = sorted({m.group(1) for m in _RISKY_ATTACH_RE.finditer(text)})
+    if risky:
+        out.append(f"Tệp đính kèm dạng nén / chạy được / trang web: {', '.join(risky)[:200]}")
+    dom = sender_domain(sender)[1:]
+    # tên miền trong nội dung (chữ ký); bỏ Bkav (phần trích thư của Bkav)
+    others = sorted({d.lower() for d in _EMAIL_RE.findall(text) if "bkav" not in d.lower()})
+    if dom and others and not any(_same_org(dom, d) for d in others):
+        out.append(f"Tên miền người gửi @{dom} KHÔNG khớp email trong nội dung / chữ ký ({', '.join('@' + d for d in others[:3])})"
+                   " – có thể giả mạo, cũng có thể khách dùng email cá nhân")
+    g = _GENERIC_GREETING_RE.search(text)
+    if g:
+        out.append(f"Lời chào chung chung, không nêu tên người nhận: \"{g.group(0).strip()[:40]}\"")
+    return out
+
+
+def classify_email(subject: str, body: str, context: str = "", sender: str = "") -> dict:
     """Như desktop: requests (thường 1, nhiều khi mail có nhiều yêu cầu độc lập) + extracted_info + provider.
     Nhà cung cấp ưu tiên lỗi hết -> dùng nhà cung cấp còn lại (nếu có key). Cả 2 lỗi -> ném lỗi (lượt quét sau thử lại)."""
     global _system_prompt
     if _system_prompt is None:
         _system_prompt = build_system_prompt()
     # context: ngữ cảnh mẫu tiêu đề thư Bkav (subject_rules.hint) – báo AI đây là thư trả lời bộ phận nào
-    user_text = f"Tiêu đề: {subject}\n" + (f"{context}\n" if context else "") + f"\nNội dung:\n{body}"
+    # tên miền người gửi: để AI so với chữ ký (mail lừa đảo giả báo thanh toán – 26/11)
+    dom = sender_domain(sender)
+    signals = scam_signals(sender, body)
+    user_text = (f"Tiêu đề: {subject}\n" + (f"Tên miền email người gửi: {dom}\n" if dom else "")
+                 + (f"{context}\n" if context else "")
+                 + ("DẤU HIỆU NGHI LỪA ĐẢO DO TOOL PHÁT HIỆN (tham khảo – tự đánh giá cùng nội dung):\n"
+                    + "".join(f"- {x}\n" for x in signals) if signals else "")
+                 + f"\nNội dung:\n{body}")
     errors, result, provider = [], None, ""
     for provider in [p for p in _order() if _cfg[f"{p}_keys"]]:
         try:
@@ -207,7 +253,8 @@ def classify_email(subject: str, body: str, context: str = "") -> dict:
         req["incident_status_id"] = cat["incident_status_id"] if cat else None
         req["work_id"] = cat["work_id"] if cat else None
         req["provider"] = provider
-    return {"requests": reqs, "extracted_info": result.get("extracted_info") or {}, "provider": provider}
+    return {"requests": reqs, "extracted_info": result.get("extracted_info") or {}, "provider": provider,
+            "scam_signals": signals}
 
 
 # ---------- Chọn ICD liên kết khi nhiều NV cùng có ICD phù hợp (luật anh HuyLV 19/11) ----------

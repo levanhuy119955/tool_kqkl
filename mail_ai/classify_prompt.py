@@ -62,6 +62,18 @@ LƯU Ý PHÂN BIỆT CÁC NHÓM DỄ NHẦM LẪN:
 6. GiaMao: CHỈ chọn khi KHÁCH HÀNG BÁO HOẶC HỎI về mail/SMS/cuộc gọi giả danh Bkav (chuyển tiếp mail đáng ngờ
    hỏi thật hay giả, báo bị lừa) — không phải mail gia hạn hợp lệ từ công ty. Bản thân mail lừa đảo/phishing gửi
    THẲNG vào hòm thư (đòi đổi mật khẩu, "tin nhắn chưa đọc", chia sẻ tài liệu, giả CSGT/thuế...) → KXL, KHÔNG phải GiaMao.
+   Mail lừa đảo GIẢ BÁO THANH TOÁN / GỬI CHỨNG TỪ ("Remittance Advice", "Payment slip", "Payment advice", "Invoice",
+   "Kindly update payment"...) cũng là KXL, KHÔNG phải CongNoCA, khi có từ 2 dấu hiệu trở lên:
+     - tên miền email NGƯỜI GỬI khác tên miền công ty / email trong CHỮ KÝ (vd gửi từ @jonmarier.com nhưng ký Jollibee
+       huong...@jollibee.com.vn);
+     - tệp đính kèm dạng nén / chạy được / trang web: .gz .zip .rar .7z .iso .img .exe .scr .js .htm .html .shtml
+       (khách thật báo đã trả tiền thường gửi ẢNH hoặc PDF ủy nhiệm chi);
+     - lời chào chung chung ("Dear bkavca", "Good Day bkavca"), mẫu tiếng Anh, số hóa đơn / chứng từ không phải của Bkav,
+       không có MST / tên khách hàng / nội dung chuyển khoản cụ thể.
+   Thư có thể kèm khối "DẤU HIỆU NGHI LỪA ĐẢO DO TOOL PHÁT HIỆN" (tool kiểm tra cố định: tệp đính kèm, tên miền, lời chào).
+   Coi đó là bằng chứng THAM KHẢO, tự đối chiếu với nội dung: 1 dấu hiệu đơn lẻ (vd khách dùng Gmail cá nhân, khách gửi
+   .zip hồ sơ gia hạn có MST / tên công ty rõ ràng) KHÔNG đủ kết luận lừa đảo; nhiều dấu hiệu + nội dung chung chung,
+   không nêu khách hàng / dịch vụ Bkav cụ thể → KXL. Khi chọn KXL vì lừa đảo, ghi rõ "nghi lừa đảo" trong reasoning.
 
 7. EMAIL CHỨA NHIỀU YÊU CẦU ĐỘC LẬP: một email có thể chứa nhiều yêu cầu cần CÁC BỘ PHẬN/LUỒNG XỬ LÝ
    KHÁC NHAU xử lý — khi đó phải trả về NHIỀU mục trong "requests", mỗi mục một nhãn, KHÔNG được gộp
