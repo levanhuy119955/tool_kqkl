@@ -1887,23 +1887,6 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     created_icd = True
                     targets.append((incident_id, primary_req, other))
                 else:
-                    # Nhãn "tạo ICD ở Work rồi đóng HS" (vd Bkav Pro -> Work 1 rồi DXLAC): tạo ICD trước, chưa chắc có ICD thì không đóng
-                    if primary_req.get("create_icd") and primary_req.get("work_id"):
-                        if DRY_RUN:
-                            print(f"  [DRY_RUN] Sẽ tạo ICD Work {primary_req['work_id']} cho {primary_req['category']} "
-                                  f"rồi đóng hồ sơ mail.")
-                            log_rows.append({**item, **mail, **primary_req, "applied": "DRY_RUN_WOULD_CREATE_ICD"})
-                        else:
-                            desc = (f"[AI] {primary_req['category']}: {primary_req.get('reasoning', '')}\n\n"
-                                    f"{with_mail_link(link_description(), mail_id)}")
-                            new_id = create_additional_icd(page, desc, primary_req["work_id"], customer_id, incident_id)
-                            if new_id is None:
-                                raise LinkAssignFailed(f"không xác nhận được ICD Work {primary_req['work_id']} đã tạo chưa — "
-                                                       f"chưa đóng hồ sơ mail, NV kiểm tra")
-                            created_icd = True
-                            print(f"  [ĐÃ TẠO ICD] Incident_Id={new_id or '?'} Work {primary_req['work_id']}")
-                            log_rows.append({**item, **mail, **primary_req, "applied": "CREATED_ICD",
-                                             "reasoning": f"ICD {new_id or '?'} Work {primary_req['work_id']}"})
                     targets.append((incident_id, primary_req, primary_req.get("incident_status_id")))
 
         for extra in requests[1:]:
