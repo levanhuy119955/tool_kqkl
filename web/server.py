@@ -50,6 +50,8 @@ def _hero_imgs() -> dict:
 
 
 templates.env.globals["hero_imgs"] = _hero_imgs
+# số phiên bản file /static (CSS / JS) = lúc khởi động server: pull + khởi động lại -> trình duyệt tự tải bản mới, khỏi Ctrl+F5
+templates.env.globals["asset_v"] = str(int(time.time()))
 
 
 def _event_loop_exception_handler(loop, context):

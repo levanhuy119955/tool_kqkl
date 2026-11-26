@@ -19,7 +19,10 @@ def _fake_render(html, path, width):
 
 @pytest.fixture
 def gid(tmp_path, monkeypatch):
+    from web import server
+
     monkeypatch.setattr(settings, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(server, "_session", lambda request: None)     # trang công khai: không đăng nhập
     return 7
 
 
@@ -49,7 +52,7 @@ def test_public_page_and_image_whitelist(gid, monkeypatch):
                           [("wnow_t7cn.png", "a", 1040)], _fake_render)
     roster.publish_images(gid, "wnext", "week", "Tuần sau", nxt.isoformat(), nxt.isoformat(),
                           [("wnext_t7cn.png", "b", 1040)], _fake_render)
-    html = server.public_roster_page(gid).body.decode()
+    html = server.public_roster_page(None, gid).body.decode()
     # mục cũ (không parts) -> tiêu đề riêng từng ảnh theo ngày, không dùng nhãn chung
     assert f"Thứ 7 {today:%d/%m} – Chủ nhật" in html and "Đang áp dụng" in html and "Sắp tới" in html
     assert "wnext_t7cn.png" in html
@@ -81,7 +84,7 @@ def test_parts_and_duty_from_roster_done(gid, monkeypatch):
                     "AnhLVb": [["2026-11-14", "Ca 4 Thứ 7 (12h-20h)"]]}               # ngày ngoài ảnh (20/11) bị bỏ
     monkeypatch.setattr(config_store, "_entry", lambda *a: {"data": {"roster_done": done}})
     monkeypatch.setattr(server, "_pub_duty", lambda c, d, s_, e: duty if d is done else {})
-    html = server.public_roster_page(gid).body.decode()
+    html = server.public_roster_page(None, gid).body.decode()
     assert '"AnhBTVd"' in html and "roster-data" in html and "</script>" in html
 
 
@@ -96,7 +99,7 @@ def test_old_entry_names_from_roster_done(gid, monkeypatch):
     monkeypatch.setattr(config_store, "_entry", lambda *a: {"data": {"roster_done": done}})
     roster.publish_images(gid, "w20261109", "week", "Tuần cũ", "2026-11-14", "2026-11-20",
                           [("w20261109_t7cn.png", "a", 1040), ("w20261109_t2t6.png", "b", 1040)], _fake_render)
-    html = server.public_roster_page(gid).body.decode()
+    html = server.public_roster_page(None, gid).body.decode()
     data = json.loads(html.split('type="application/json">')[1].split("</script>")[0].replace("<\\/", "</"))
     by_file = {x["file"]: x for x in data["items"]}
     assert list(by_file["w20261109_t7cn.png"]["duty"]) == ["TaoDV"]
@@ -109,7 +112,7 @@ def test_page_404_when_nothing_published(gid):
     from web import server
 
     with pytest.raises(HTTPException):
-        server.public_roster_page(gid)
+        server.public_roster_page(None, gid)
 
 
 def test_rechot_unchanged_keeps_finalize_time(monkeypatch):

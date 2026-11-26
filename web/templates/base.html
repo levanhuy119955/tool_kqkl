@@ -13,7 +13,7 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v={{ asset_v }}">
 </head>
 <body data-csrf="{{ user.csrf_token if user else '' }}" data-is-admin="{{ 'true' if user and user.is_admin else 'false' }}"
       data-user-id="{{ user.id if user else '' }}" data-user-acc="{{ user.acc if user else '' }}">
@@ -191,22 +191,22 @@
     </section>
     <a class="button-link secondary-link" href="/notifications" title="Mở danh sách đầy đủ, có lọc và phân trang.">Xem tất cả</a>
   </dialog>
-  <script src="/static/help_texts.js" defer></script>
-  <script src="/static/mail_ai_config_editor.js" defer></script>
-  <script src="/static/spider.js" defer></script>
-  <script src="/static/crab.js" defer></script>
+  <script src="/static/help_texts.js?v={{ asset_v }}" defer></script>
+  <script src="/static/mail_ai_config_editor.js?v={{ asset_v }}" defer></script>
+  <script src="/static/spider.js?v={{ asset_v }}" defer></script>
+  <script src="/static/crab.js?v={{ asset_v }}" defer></script>
   {# Nhóm anh hùng (tháp) tạm ẩn 03/11 – file vẫn giữ: static/heroes.js, static/stickmen.js, static/heroes_img/,
      tools/sprite_atlas.py; bật lại: thêm nút data-hero-tower, menu data-hero-pick / data-stick-mode và 3 dòng script #}
-  <script src="/static/app.js" defer></script>
-  <script src="/static/maintenance.js" defer></script>
-  <script src="/static/task7_editor.js" defer></script>
-  <script src="/static/tldu_editor.js" defer></script>
-  <script src="/static/vala_relay_log.js" defer></script>
-  <script src="/static/gan_thu_summary.js" defer></script>
-  <script src="/static/mail_ai_summary.js" defer></script>
-  <script src="/static/roster.js" defer></script>
-  <script src="/static/schedule.js" defer></script>
-  <script src="/static/duty_today.js" defer></script>
-  <script src="/static/common_config.js" defer></script>
+  <script src="/static/app.js?v={{ asset_v }}" defer></script>
+  <script src="/static/maintenance.js?v={{ asset_v }}" defer></script>
+  <script src="/static/task7_editor.js?v={{ asset_v }}" defer></script>
+  <script src="/static/tldu_editor.js?v={{ asset_v }}" defer></script>
+  <script src="/static/vala_relay_log.js?v={{ asset_v }}" defer></script>
+  <script src="/static/gan_thu_summary.js?v={{ asset_v }}" defer></script>
+  <script src="/static/mail_ai_summary.js?v={{ asset_v }}" defer></script>
+  <script src="/static/roster.js?v={{ asset_v }}" defer></script>
+  <script src="/static/schedule.js?v={{ asset_v }}" defer></script>
+  <script src="/static/duty_today.js?v={{ asset_v }}" defer></script>
+  <script src="/static/common_config.js?v={{ asset_v }}" defer></script>
 </body>
 </html>

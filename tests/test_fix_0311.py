@@ -159,11 +159,13 @@ def test_saturday_default_window_unchanged(monkeypatch):
 
 # ---------- 3. Lỗi Vala không được bị hiểu là 'mật khẩu Bkav sai' (log 434, 436, 510) ----------
 def test_vala_error_text_does_not_trigger_password_flag():
+    from web.runner.worker import _BAD_PWD_RE     # đúng biểu thức web dùng để đánh dấu 'mật khẩu sai'
+
     src = open("task_bao_cao_ngay.py", encoding="utf-8").read()
-    msg = re.search(r'raise RuntimeError\(f"(Vala chưa chuyển sang bước nhập OTP[^"]*)"', src).group(1)
-    # cùng biểu thức web/runner/worker.py dùng để đánh dấu 'mật khẩu sai'
-    pattern = r"(?i)(sai|không đúng|không hợp lệ).{0,35}(mật khẩu|password)|(mật khẩu|password).{0,35}(sai|không đúng|invalid)"
-    assert not re.search(pattern, msg)
+    # thông báo (26/11: '{label} chưa chuyển sang bước nhập OTP (...' viết trên 2 dòng f-string nối nhau)
+    m = re.search(r'raise RuntimeError\(f"\{label\} (chưa chuyển sang bước nhập OTP[^"]*)"\s*f"([^"]*)"', src)
+    assert m, "không thấy thông báo lỗi bước OTP Vala trong task_bao_cao_ngay.py"
+    assert not _BAD_PWD_RE.search("Vala " + m.group(1) + m.group(2))
 
 
 # ---------- 4. Work 59 Thứ 7 theo ca (anh HuyLV chốt 03/11) ----------
