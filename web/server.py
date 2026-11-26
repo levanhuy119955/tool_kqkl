@@ -3284,6 +3284,7 @@ def api_roster_holiday(request: Request, group_id: int):
         view = _holiday_view(cfg, plan, finalized)
         stats = xl.load_holiday_stats()
         view["queues"] = xl.load_holiday_queues()
+        view["stats_auto"] = bool(xl.read_config().get(xl.HOLSTATS_AUTO_KEY))
     periods = []
     for pid, period in sorted(stats.items(), reverse=True):
         if not period.get("days"):
@@ -3465,7 +3466,7 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
     import task_xep_lich as xl
     from web import roster
 
-    if action not in {"work", "check", "finalize", "suggest", "push-preview", "push", "image", "queues", "unfinalize"}:
+    if action not in {"work", "check", "finalize", "suggest", "push-preview", "push", "image", "queues", "unfinalize", "auto"}:
         raise HTTPException(status_code=404, detail="Không có thao tác này.")
     user = _require_api_user(request)
     await _require_api_csrf(request, user)
@@ -3484,6 +3485,9 @@ async def api_roster_holiday_action(request: Request, group_id: int, action: str
                 # 🗑 Bỏ chốt đợt lễ đang mở: xóa ca lễ khỏi Lịch đã chốt + ảnh /lich-truc + ngày khỏi danh sách ngày lễ
                 dates = sorted(datetime.strptime(x["date"], "%Y-%m-%d").date() for x in plan["days"])
                 return {"notice": _holiday_drop(user, group_id, cfg, plan, dates)}
+            if action == "auto":         # 🔁 tự lấy số liệu sau lễ (Báo cáo đầu ngày tạo lượt) – anh HuyLV 26/11
+                xl.update_config({xl.HOLSTATS_AUTO_KEY: bool(payload.get("on"))})
+                return {"auto": bool(xl.read_config().get(xl.HOLSTATS_AUTO_KEY))}
             if action == "queues":
                 queues = [str(q).strip() for q in payload.get("queues") or [] if re.fullmatch(r"\d+", str(q).strip())]
                 xl.save_holiday_queues(queues)
@@ -4861,6 +4865,89 @@ def public_thu7_file(group_id: int, name: str):
                         headers={"Cache-Control": "no-cache"})
 
 
+# ---------- Tab "Số liệu trực Lễ" (anh HuyLV 26/11): số liệu các đợt lễ đã lưu ở Xếp lịch → Lịch trực Lễ mục 5.
+# Ai cũng XEM (không sửa): lọc năm / loại lễ / tên NV, theo giờ, theo người, so cùng đợt năm trước – vẽ ở truc_le.js ----------
+_HOL_KINDS = (("Tết Dương lịch", ("dương lịch", "01/01")), ("Tết Nguyên đán", ("tết",)),
+              ("Giỗ Tổ Hùng Vương", ("giỗ", "hùng")), ("30/4 - 1/5", ("30/4", "1/5")), ("Quốc khánh 2/9", ("2/9", "quốc khánh")))
+
+
+def _hol_kind(period) -> str:
+    text = f"{period.get('name') or ''} {period.get('title') or ''}".lower()
+    return next((k for k, keys in _HOL_KINDS if any(x in text for x in keys)), "Lễ khác")
+
+
+def _hol_public_periods(group_id) -> tuple:
+    import task_xep_lich as xl
+    from web import common_config, roster
+
+    gdata = config_store._entry("group", str(group_id), roster.TASK_ID)["data"]
+    stats = gdata.get(xl.HOLSTATS_KEY) if isinstance(gdata.get(xl.HOLSTATS_KEY), dict) else {}
+    out = []
+    for pid, p in stats.items():
+        days = [r for r in p.get("days") or [] if isinstance(r, dict) and r.get("date")]
+        if not days:
+            continue
+        rows = []
+        for r in days:
+            br = {xl.BRANCH_PHONE.get(b, b): {k: int(v.get(k) or 0) for k in ("total", "cdu", "nhay", "du")}
+                  for b, v in (r.get("branches") or {}).items()}
+            rows.append({"date": r["date"], "lunar": r.get("lunar", ""), "queues": r.get("queues", ""), "br": br,
+                         "hourly": {h: {k: int(v.get(k) or 0) for k in ("total", "cdu", "nhay", "du")}
+                                    for h, v in (r.get("hourly") or {}).items()},
+                         "nghe": list(r.get("nghe") or []), "goi": list(r.get("goi") or []),
+                         "p2": [x.get("acc", "") for x in r.get("p2") or [] if isinstance(x, dict)],
+                         "xl": r.get("xl"), "du_by": r.get("du_by"), "xl_by": r.get("xl_by")})
+        rows.sort(key=lambda x: x["date"])
+        out.append({"id": pid, "title": p.get("title") or pid, "kind": _hol_kind(p), "year": int(rows[-1]["date"][:4]),
+                    "run_at": p.get("run_at", ""), "staff_source": p.get("staff_source", ""), "days": rows})
+    out.sort(key=lambda x: x["days"][0]["date"], reverse=True)
+    try:
+        cc = common_config.load(group_id)
+        names = {p["acc"].lower(): p["name"] for p in cc["staff"] if p.get("acc") and p.get("name")}
+        threshold = float(cc["rate"].get("threshold") or 95)
+    except Exception:
+        names, threshold = {}, 95.0
+    return out, names, threshold
+
+
+@app.get("/lich-truc/{group_id}/so-lieu-truc-le", response_class=HTMLResponse)
+def public_hol_stats_page(request: Request, group_id: int):
+    import json
+
+    _thu7_group(group_id)
+    periods, names, threshold = _hol_public_periods(group_id)
+    user = _session(request)
+    data = json.dumps({"periods": periods, "names": names, "threshold": threshold, "me": user["acc"] if user else "",
+                       "base": f"/lich-truc/{group_id}/so-lieu-truc-le"}, ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(_public_roster_page(
+        "Số liệu trực Lễ", '<div id="hl-root"></div>',
+        f'<script id="hl-data" type="application/json">{data}</script>'
+        '<link rel="stylesheet" href="/static/truc_le.css?v=1"><script src="/static/truc_le.js?v=1"></script>',
+        group_id=group_id, active="le", request=request,
+        sub="Cuộc gọi, tỷ lệ đáp ứng, xử lý của từng đợt lễ · theo giờ · theo người · so với năm trước"))
+
+
+@app.get("/lich-truc/{group_id}/so-lieu-truc-le/{pid}.xlsx")
+def public_hol_stats_excel(group_id: int, pid: str):
+    import tempfile
+
+    from fastapi.responses import Response
+
+    import task_xep_lich as xl
+    from web import roster
+
+    _thu7_group(group_id)
+    stats = config_store._entry("group", str(group_id), roster.TASK_ID)["data"].get(xl.HOLSTATS_KEY) or {}
+    period = stats.get(pid) if isinstance(stats, dict) else None
+    if not period:
+        raise HTTPException(status_code=404, detail="Không có số liệu đợt lễ này.")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = xl.export_holiday_report(period, str(Path(tmp) / "So_lieu_truc_le.xlsx"))
+        body = Path(path).read_bytes()
+    return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="So_lieu_truc_le_{pid}.xlsx"'})
+
+
 # ---------- Tab "Số liệu đầu ngày" (anh HuyLV 17/11): nội dung tin Báo cáo đầu ngày từng ngày – task Báo cáo đầu ngày tự
 # lưu, task KPI tháng đọc ở đây thay vì Vala. Chỉ Quản trị (admin web) xem / sửa ----------
 _WEEKDAY_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
@@ -5308,6 +5395,7 @@ def _public_roster_page(title, content, script="", group_id=None, active="lich",
     tabs = ""
     if group_id is not None:        # thanh tab: Lịch trực | Số liệu HTKH Thứ 7 (anh HuyLV 16/11)
         links = (("lich", f"/lich-truc/{group_id}", "Lịch trực"), ("thu7", f"/lich-truc/{group_id}/so-lieu-thu7", "Số liệu HTKH Thứ 7"),
+                 ("le", f"/lich-truc/{group_id}/so-lieu-truc-le", "Số liệu trực Lễ"),
                  ("ns", f"/lich-truc/{group_id}/tong-hop-ns", "Tổng hợp NS Phòng 1"),
                  ("cc", f"/lich-truc/{group_id}/cham-cong", "Chấm công"),
                  ("dk", f"/lich-truc/{group_id}/dang-ky-truc", "Đăng ký trực"))

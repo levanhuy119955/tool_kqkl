@@ -131,6 +131,20 @@ def _run(ctx):
     followups, note = tldu_followup(report_date, rate_line, f"ngày {report_date:%d/%m}")
     if note:
         ctx.log(note)
+    try:            # Tự lấy số liệu sau lễ (nút ở Xếp lịch → Lịch trực Lễ mục 5): lượt đầu tiên sau đợt lễ đã chốt
+        import json
+
+        import task_xep_lich as xl
+
+        due = xl.holiday_stats_due()
+        if due:
+            ctx.log(f"[↪] Đợt lễ '{due}' đã xong, chưa có số liệu → tự tạo lượt 'Xếp lịch trực' lấy số liệu sau lễ.")
+            followups = list(followups) + [{
+                "task_id": "xep_lich", "params": {"action": "hol_stats", "extra": json.dumps({"mode": "plan", "auto": due},
+                                                                                              ensure_ascii=False)},
+                "reason": f"Tự lấy số liệu sau lễ '{due}'", "dedupe": ["action", "extra"], "retry": 2}]
+    except Exception as exc:
+        ctx.log(f"[!] Không kiểm tra được việc tự lấy số liệu sau lễ ({str(exc).splitlines()[0][:150]}).")
     return RunResult(summary=first[:300], problems=len(problems or []), files=[output.name], followups=followups)
 
 

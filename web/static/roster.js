@@ -1528,6 +1528,21 @@
       }));
     s5.append(r1, st);
     if (h) {
+      const ar = el("label", "rs-row");
+      const auto = el("input"); auto.type = "checkbox"; auto.checked = !!h.stats_auto;
+      auto.addEventListener("change", async () => {
+        try {
+          const res = await api(groupPath("/holiday/auto"), {method: "POST", body: {on: auto.checked}});
+          h.stats_auto = res.auto; auto.checked = res.auto;
+          toast(res.auto ? "Đã bật tự lấy số liệu sau lễ." : "Đã tắt tự lấy số liệu sau lễ.");
+        } catch (error) { auto.checked = !auto.checked; toast(error.message, true); }
+      });
+      ar.title = "Bật: sáng ngày làm việc đầu tiên sau đợt lễ đã ✔ Chốt, lượt Báo cáo đầu ngày tự tạo lượt lấy số liệu (MySQL + CCS) "
+        + "bằng tài khoản chạy Báo cáo. Đợt đã có số liệu thì bỏ qua.";
+      ar.append(auto, el("span", "", "🔁 Tự lấy số liệu sau lễ (Báo cáo đầu ngày tự tạo lượt sau khi hết đợt lễ)"));
+      const link = el("a", "", "📊 Mở tab Số liệu trực Lễ (NV xem)");
+      link.href = `/lich-truc/${encodeURIComponent(state.groupId)}/so-lieu-truc-le`; link.target = "_blank";
+      s5.append(ar, el("div", "rs-row", "")); s5.lastChild.append(link);
       const qr = el("div", "rs-row");
       const q = el("input"); q.value = (h.queues || []).join(", ");
       q.title = "Hàng đợi dự phòng ngày lễ (vd Tết tổng đài không vào 6801 / 6803), cách nhau dấu phẩy. Mặc định 9201, 9202.";

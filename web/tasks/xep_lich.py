@@ -98,10 +98,11 @@ def _hol_stats(ctx, p):
             others = {d: m.pop("_other", []) for d, m in staff.items()}
             if cells is None:
                 cells = {(d, sid): accs for d, m in staff.items() for sid, accs in m.items()}
-        xls = xl.read_xl_days(page, dates, staff_accs, ctx.log, ctx.stop_event)
+        xl_by = {}
+        xls = xl.read_xl_days(page, dates, staff_accs, ctx.log, ctx.stop_event, per_acc=xl_by)
     finally:
         browser.close()
-    period = xl.build_holiday_period(cfg, title, days, cells, work, calls, xls, source, others)
+    period = xl.build_holiday_period(cfg, title, days, cells, work, calls, xls, source, others, xl_by=xl_by)
     xl.save_holiday_period(period)          # lưu vào cấu hình nhóm (persist_keys)
     path = Path(get_output_dir()) / f"So_lieu_truc_le_{period['id'].replace('-', '')}.xlsx"
     path = Path(xl.export_holiday_report(period, str(path)))
@@ -251,6 +252,7 @@ TASK = TaskSpec(
         ConfigField("roster_holiday", "Kế hoạch trực lễ", "json", {}, category="Lịch trực lễ"),
         ConfigField("roster_holiday_stats", "Thống kê các đợt lễ", "json", {}, category="Lịch trực lễ"),
         ConfigField("roster_holiday_queues", "Hàng đợi dự phòng ngày lễ", "json", [], category="Lịch trực lễ"),
+        ConfigField("roster_holiday_stats_auto", "Tự lấy số liệu sau lễ", "bool", False, category="Lịch trực lễ"),
         ConfigField("roster_sat_calls", "Số cuộc gọi Thứ 7 đã đếm (MySQL)", "json", {}, category="Đề xuất số người"),
     ),
     config_ui="roster",

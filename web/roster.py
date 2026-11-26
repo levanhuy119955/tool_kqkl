@@ -23,7 +23,7 @@ from web import config_store, settings
 TASK_ID = "xep_lich"
 ROSTER_KEYS = (
     "roster_cfg", "roster_swaps", "roster_leave", "roster_done", "roster_holiday",
-    "roster_holiday_stats", "roster_holiday_queues", "roster_sat_calls",
+    "roster_holiday_stats", "roster_holiday_queues", "roster_sat_calls", "roster_holiday_stats_auto",
 )
 # Khóa thuộc task khác mà hàm xếp lịch có thể ghi: {khóa: task_id chủ} (danh sách ngày lễ dùng chung với Kiểm tra tỷ lệ đáp ứng)
 SHARED_KEYS = {"tldu_holidays": "_system"}      # ngày lễ: ⚙ Cấu hình chung của nhóm

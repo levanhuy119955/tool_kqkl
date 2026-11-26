@@ -2845,6 +2845,24 @@ def delete_holiday_period(pid: str):
     update_config({HOLSTATS_KEY: stats})
 
 
+HOLSTATS_AUTO_KEY = "roster_holiday_stats_auto"     # nút bật / tắt ở mục 5 (anh HuyLV 26/11)
+
+
+def holiday_stats_due(today: datetime.date = None) -> str:
+    """Tự lấy số liệu sau lễ: Bật + đợt lễ đang mở đã ✔ Chốt + ngày cuối đã qua + chưa lưu số liệu của đợt
+    -> tên đợt (Báo cáo đầu ngày tạo lượt lấy số liệu); không thì ''"""
+    if not read_config().get(HOLSTATS_AUTO_KEY):
+        return ""
+    plan = load_holiday_plan()
+    days = sorted(x["date"] for x in plan.get("days") or [])
+    today = today or datetime.date.today()
+    if not days or days[-1] >= today.isoformat() or not load_holiday_finalized(plan):
+        return ""
+    if f"{days[0]}_{days[-1]}" in load_holiday_stats():
+        return ""
+    return plan.get("title") or f"{days[0]} - {days[-1]}"
+
+
 HOL_QUEUES_KEY = "roster_holiday_queues"    # hàng đợi dự phòng ngày lễ (vd Tết tổng đài không vào 6801 / 6803)
 # Người dùng xác nhận 10/10/2026: các ngày Tết tổng đài chạy hàng đợi 9201, 9202 thay 6801, 6803 (2 phòng nghe chung)
 DEFAULT_HOL_QUEUES = ["9201", "9202"]
@@ -2879,10 +2897,20 @@ def _is_tet_nhay(dcontext) -> bool:
     return ctx.startswith("ivr-") or ctx in TET_NHAY_CONTEXTS
 
 
+# shortcut: SML lấy từ dstchannel dạng 'SIP/1234-…', 'PJSIP/1234-…', 'Local/1234@…' – tổng đài đổi kiểu kênh thì sửa ở đây
+_CHAN_EXT_RE = re.compile(r"^[A-Za-z]+/(\d{2,6})[-@;]")
+
+
+def chan_ext(dstchannel) -> str:
+    m = _CHAN_EXT_RE.match(str(dstchannel or "").strip())
+    return m.group(1) if m else ""
+
+
 def _count_branches(cur, sqls: dict, start, end, tet: bool = False) -> tuple:
+    """-> (theo nhánh, theo giờ, số cuộc ĐƯ theo SML {sml: n})"""
     import task_thong_ke_thu7 as t7
     br = {b: {"total": 0, "cdu": 0, "nhay": 0, "du": 0, "unknown": 0} for b in t7.BRANCH_ORDER}
-    hourly = {}
+    hourly, per_ext = {}, {}
     for b in t7.BRANCH_ORDER:
         cur.execute(sqls[b], (start, end))
         for r in cur.fetchall():
@@ -2896,7 +2924,10 @@ def _count_branches(cur, sqls: dict, start, end, tet: bool = False) -> tuple:
             h = hourly.setdefault(str(t.hour), {"total": 0, "cdu": 0, "nhay": 0, "du": 0, "unknown": 0})
             h["total"] += 1
             h[kind] += 1
-    return br, hourly
+            ext = chan_ext(r.get("dstchannel")) if kind == "du" else ""
+            if ext:
+                per_ext[ext] = per_ext.get(ext, 0) + 1
+    return br, hourly, per_ext
 
 
 def count_holiday_calls(days: list, mysql_cfg: dict, log, stop_event=None) -> dict:
@@ -2923,7 +2954,7 @@ def count_holiday_calls(days: list, mysql_cfg: dict, log, stop_event=None) -> di
             for d in days:
                 _stop_check(stop_event)
                 start, end = datetime.datetime.combine(d, HOL_SQL_FROM), datetime.datetime.combine(d, HOL_SQL_TO)
-                br, hourly = _count_branches(cur, t7.BRANCH_SQL, start, end)
+                br, hourly, per_ext = _count_branches(cur, t7.BRANCH_SQL, start, end)
                 queues = "6801, 6803"
                 main_total = sum(v["total"] for v in br.values())
                 if not main_total:
@@ -2933,12 +2964,14 @@ def count_holiday_calls(days: list, mysql_cfg: dict, log, stop_event=None) -> di
                         + ("; ".join(f"dst={w.get('dst')} ({w.get('dcontext')}): {w.get('n')}" for w in where) or "không có cuộc nào"))
                 if alt_sqls:
                     # Ngày lễ luôn đếm thêm hàng đợi Tết (có ngày chạy cả 2 loại, vd giáp Tết); ngày không dùng thì = 0
-                    br2, hourly2 = _count_branches(cur, alt_sqls, start, end, tet=True)
+                    br2, hourly2, ext2 = _count_branches(cur, alt_sqls, start, end, tet=True)
                     tet_queue_calls = sum(v["du"] + v["cdu"] for v in br2.values())
                     if tet_queue_calls or (not main_total and any(v["total"] for v in br2.values())):
                         for b in br:
                             for k in br[b]:
                                 br[b][k] += br2[b][k]
+                        for e, n in ext2.items():
+                            per_ext[e] = per_ext.get(e, 0) + n
                         for h, v in hourly2.items():
                             cur_h = hourly.setdefault(h, {"total": 0, "cdu": 0, "nhay": 0, "du": 0, "unknown": 0})
                             for k in cur_h:
@@ -2947,7 +2980,7 @@ def count_holiday_calls(days: list, mysql_cfg: dict, log, stop_event=None) -> di
                         log(f"[Số liệu lễ] {fmt_day(d)}/{d.year}: có cuộc vào hàng đợi Tết {', '.join(alt)} "
                             f"({tet_queue_calls} cuộc vào hàng đợi, {sum(v['nhay'] for v in br2.values())} nháy ở lời chào Tết) "
                             "- đã cộng vào.")
-                out[d.isoformat()] = {"branches": br, "hourly": hourly, "queues": queues}
+                out[d.isoformat()] = {"branches": br, "hourly": hourly, "queues": queues, "du_ext": per_ext}
                 tot = {k: sum(br[b][k] for b in br) for k in ("total", "cdu", "nhay", "du")}
                 log(f"[Số liệu lễ] {fmt_day(d)}/{d.year} (hàng đợi {queues}): tổng gọi {tot['total']} = CĐƯ {tot['cdu']} + "
                     f"nháy {tot['nhay']} + ĐƯ {tot['du']}")
@@ -3001,8 +3034,9 @@ def holiday_name(days: list) -> str:
     return ""
 
 
-def read_xl_days(page, dates: list, staff_accs: list, log, stop_event=None) -> dict:
-    """Tổng xử lý (work 59 = AC, dòng 'Tổng Cộng', cột XL mốc 21h30) từng ngày - như task 2.1 -> {date_iso: số hoặc None}"""
+def read_xl_days(page, dates: list, staff_accs: list, log, stop_event=None, per_acc: dict = None) -> dict:
+    """Tổng xử lý (work 59 = AC, dòng 'Tổng Cộng', cột XL mốc 21h30) từng ngày - như task 2.1 -> {date_iso: số hoặc None}.
+    per_acc (dict) -> điền thêm XL từng acc: {date_iso: {acc: số}} (bỏ dòng Tổng Cộng / Trung bình, ô trống, số 0)"""
     from task_bao_cao_ngay import check_backlog, parse_grid_column
     import task_thong_ke_thu7 as t7
     frame = page.frame_locator('iframe[name="pnlcontent"]')
@@ -3021,6 +3055,9 @@ def read_xl_days(page, dates: list, staff_accs: list, log, stop_event=None) -> d
         if grid:
             data = parse_grid_column(grid, t7.XL_DAY_LABEL, "XL") or {}
             v = next((x for k, x in data.items() if norm(k) == "tổng cộng"), None)
+            if per_acc is not None:
+                per_acc[d.isoformat()] = {k: x for k, x in data.items()
+                                          if x and norm(k) not in ("tổng cộng", "trung bình")}
         out[d.isoformat()] = v
         log(f"[Số liệu lễ] {fmt_day(d)}/{d.year}: Tổng xử lý (work {t7.XL_WORK}, mốc {t7.XL_DAY_LABEL}) = "
             + (str(v) if v is not None else "không đọc được - điền tay"))
@@ -3056,11 +3093,15 @@ def _sml_map() -> dict:
 
 
 def build_holiday_period(cfg: dict, title: str, days: list, cells: dict, work: dict, calls: dict, xls: dict,
-                         staff_source: str, others: dict = None) -> dict:
+                         staff_source: str, others: dict = None, xl_by: dict = None) -> dict:
     """Gộp số liệu 1 đợt lễ để lưu / xuất. days: [{"date", "lunar"}].
     others: {date_iso: [acc phòng khác trên cùng dòng ca CCS]} - ngày 2 phòng nghe chung hàng đợi Tết thì đếm chung vào
-    NV Nghe và ghi chú ACC - SML (rec['p2'])"""
+    NV Nghe và ghi chú ACC - SML (rec['p2']).
+    Theo người (tab Số liệu trực Lễ, 26/11): rec['du_by'] = {acc: số cuộc ĐƯ} (SML không có trong danh bạ -> 'SML 1234'),
+    rec['xl_by'] = {acc: XL} (xl_by của read_xl_days)"""
     smls = _sml_map()
+    acc_of = {v: a for a, v in smls.items() if v}
+    names = {s["acc"].lower(): s["acc"] for s in cfg.get("staff") or []}
     recs = []
     for x in days:
         iso = x["date"]
@@ -3073,7 +3114,10 @@ def build_holiday_period(cfg: dict, title: str, days: list, cells: dict, work: d
         recs.append({"date": iso, "lunar": x.get("lunar", ""), "branches": calls[iso]["branches"],
                      "hourly": calls[iso]["hourly"], "queues": calls[iso].get("queues", "6801, 6803"),
                      "staff": {sid: list(cells.get((iso, sid), [])) for sid in (HOL_CA1_ID, HOL_CA2_ID)},
-                     "nghe": st["nghe"], "goi": st["goi"], "p2": p2, "xl": xls.get(iso)})
+                     "nghe": st["nghe"], "goi": st["goi"], "p2": p2, "xl": xls.get(iso),
+                     "du_by": {(names.get(acc_of[e], acc_of[e]) if e in acc_of else f"SML {e}"): n
+                               for e, n in (calls[iso].get("du_ext") or {}).items()},
+                     "xl_by": dict((xl_by or {}).get(iso) or {})})
     d0, d1 = recs[0]["date"], recs[-1]["date"]
     return {"id": f"{d0}_{d1}", "title": title, "name": holiday_name(days),
             "run_at": datetime.datetime.now().strftime("%H:%M %d/%m/%Y"), "staff_source": staff_source, "days": recs}
