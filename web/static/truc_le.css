@@ -196,3 +196,11 @@ details.hl-more > summary { cursor:pointer; color:var(--link); font-size:13.5px;
 .hl-board .val .cmp.up { color:var(--good); } .hl-board .val .cmp.down { color:var(--cdu); }
 .hl-mecard .who { font-weight:700; font-size:15px; margin-bottom:2px; }
 .hl-mecard > div { line-height:1.6; font-size:14px; }
+
+/* ---- đồng bộ web chính (28/11, chỉ CSS): thanh lọc mờ nền như các tab khác, cột biểu đồ theo màu nhấn ---- */
+:root { --bar:#1f6cb5; } :root[data-theme="dark"] { --bar:#69a8e1; }
+.hl-bar { margin:0 -16px; padding:10px 16px; border-bottom:0; background:color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter:saturate(1.6) blur(10px); }
+.hl-btn:hover { border-color:var(--accent); background:var(--accent-soft); }
+.hl-sec { border-radius:var(--radius, 16px); }
+@media (max-width:600px) { .hl-bar { margin:0; padding:10px 0; } }

@@ -4926,7 +4926,7 @@ def public_hol_stats_page(request: Request, group_id: int):
     return HTMLResponse(_public_roster_page(
         "Số liệu trực Lễ", '<div id="hl-root"></div>',
         f'<script id="hl-data" type="application/json">{data}</script>'
-        '<link rel="stylesheet" href="/static/truc_le.css?v=3"><script src="/static/truc_le.js?v=3"></script>',
+        '<link rel="stylesheet" href="/static/truc_le.css?v=4"><script src="/static/truc_le.js?v=3"></script>',
         group_id=group_id, active="le", request=request,
         sub="Cuộc gọi, tỷ lệ đáp ứng, xử lý của từng đợt lễ · theo giờ · theo người · so với năm trước"))
 
@@ -5782,6 +5782,56 @@ dialog#lb.closing { animation:ppc-fade .16s ease reverse forwards; }
 dialog.edit { border-radius:16px; box-shadow:var(--shadow-hi); padding:20px; }
 dialog.edit::backdrop { background:rgba(10,14,22,.45); backdrop-filter:blur(3px); }
 dialog.edit[open] { animation:ppc-zoom .22s var(--ease); }
+/* ---- các tab khác (28/11, chỉ CSS): Thứ 7 / NS / Số liệu đầu ngày (thẻ .t7list), Chấm công (.seg, .ccwrap), Đăng ký (.dkcard) ---- */
+.t7list { gap:18px; }
+.t7list > .card { animation:ppc-rise .45s var(--ease) both; }
+.t7list > .card:nth-child(2) { animation-delay:.05s; } .t7list > .card:nth-child(3) { animation-delay:.1s; }
+.t7list > .card:nth-child(4) { animation-delay:.15s; } .t7list > .card:nth-child(n+5) { animation-delay:.2s; }
+.t7list > .card:hover { transform:none; }           /* thẻ chứa bảng nhập liệu: không nhảy khi rê chuột */
+.t7list > .card > pre { padding:0 16px; line-height:1.6; }
+.t7wrap { border-top-color:var(--line); }
+.t7more { padding:8px 16px 12px; }
+.t7more summary { list-style:none; display:inline-flex; align-items:center; gap:6px; font-weight:600; padding:4px 10px 4px 6px;
+  border-radius:8px; }
+.t7more summary::-webkit-details-marker { display:none; }
+.t7more summary::before { content:"▸"; display:inline-block; transition:transform .2s var(--ease); }
+.t7more[open] summary::before { transform:rotate(90deg); }
+.t7more summary:hover { background:var(--accent-soft); }
+.t7more[open] > :not(summary) { animation:ppc-rise .25s var(--ease) both; }
+section.mine details > summary { font-weight:600; }
+.card footer .btn { padding:5px 12px; }
+.seg { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:4px; gap:4px; box-shadow:var(--shadow); }
+.seg button { color:var(--muted); border-radius:9px; padding:7px 14px; }
+.seg button:hover { color:var(--fg); background:var(--bg); }
+.seg button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); box-shadow:none; }
+#pane { animation:ppc-fade .2s ease both; }
+.ccsec { font-size:15.5px; font-weight:700; letter-spacing:-.005em; }
+.ccwrap { border-radius:var(--radius); box-shadow:var(--shadow); animation:ppc-rise .35s var(--ease) both; }
+.ccg tr.hd th { background:var(--accent-soft); color:var(--accent); }
+.ccg .you { background:var(--accent); }
+.ck.v0 { background:#fef2f2; color:#b42318; }
+:root[data-theme="dark"] .ck.v0 { background:#412523; color:#ef8580; }
+.me-pick select { min-height:38px; }
+.ccst { font-weight:600; }
+.ccst.bad { color:#b42318; } :root[data-theme="dark"] .ccst.bad { color:#ef8580; }
+.bar .btn { min-height:38px; display:inline-flex; align-items:center; gap:6px; }
+#wk-prev, #wk-next { min-width:38px; justify-content:center; padding:0 10px; }
+.dkcard { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; box-shadow:var(--shadow);
+  animation:ppc-rise .4s var(--ease) both; }
+.dkcard + .dkcard { animation-delay:.06s; }
+.dkcard { min-width:0; overflow-x:auto; }
+.dkdates { flex-wrap:wrap; } .dkdates input { min-width:0; flex:1 1 120px; }
+@media (max-width:600px) { .dkcard { padding:12px 10px; } }
+.dkhead b, .dkhead strong { font-size:15px; }
+.dkbadge.on::before { content:"●"; margin-right:5px; font-size:9px; vertical-align:2px; animation:ppc-pulse 1.8s ease-out infinite;
+  border-radius:50%; }
+#dk-new input { min-height:40px; border-radius:12px; }
+#dk-new input:focus { border-color:var(--accent-2); box-shadow:var(--ring); outline:none; }
+.bt { border-radius:12px; }
+dialog.edit h2 { font-size:19px; letter-spacing:-.01em; }
+dialog.edit textarea:focus, .egrid input:focus, .nsgrid input:focus, .pick-row input:focus, .pick-row select:focus {
+  outline:none; border-color:var(--accent-2); box-shadow:var(--ring); }
+.pick { border-radius:12px; }
 @media (max-width:600px) {
   .top { padding:16px 16px 54px; border-radius:14px; } .top h1 { font-size:20px; } .top h1::before { flex-basis:36px; height:36px; font-size:18px; }
   .top .sub { margin-left:0; } .theme-tg { top:auto; bottom:12px; right:auto; left:16px; transform:none; }
