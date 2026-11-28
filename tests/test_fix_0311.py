@@ -361,9 +361,15 @@ def test_autofix_removes_dropped_sml_even_in_add_mode(monkeypatch):
     monkeypatch.setattr(m, "_all_queues", lambda p: ["6801", "6901"])
     exp = _exp()
     exp["drop"] = {"6801": {"7601": "x"}, "6901": {"7601": "x"}}
-    done = m._autofix(None, p, exp, overwrite=False, real=False)
+    done = m._autofix(None, p, exp, real=False)
     assert srv.written == {"6801": ["3293"], "6901": ["5555"]}
     assert len(done) == 2 and all("SẼ" in x for x in done)
+    # 28/11: NV Phòng 1 đang trực mà không Nghe -> tự sửa gỡ (mục 1a 'Thêm', như mốc buổi)
+    srv.queues, srv.written = {"6801": ["3293", "3945"], "6901": ["5555"]}, {}
+    p["p1_smls"] = {"7601", "3293", "3945"}
+    exp = _exp(absent={"6801": {"3945": "mốc 08:00 – đang trực nhưng không được phân Nghe"}})
+    m._autofix(None, p, exp, real=False)
+    assert srv.written == {"6801": ["3293"]}
 
 
 def _ledger_env(monkeypatch, ledger=None):

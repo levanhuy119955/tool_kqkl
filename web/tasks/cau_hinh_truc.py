@@ -1073,11 +1073,10 @@ def _check(ctx, p, day) -> tuple:
             if good:
                 ctx.log("   ✔ " + " · ".join(good) + ".")
         if alerts and autofix and exp:
-            overwrite = str(ctx.cfg.get("duty_queue_mode") or "").lower().startswith("ghi")
             plan_alerts = [k for k in alerts if not k.startswith("2server:")]
             if plan_alerts:
                 try:
-                    fixed = _autofix(ctx, p, exp, overwrite, fix_real)
+                    fixed = _autofix(ctx, p, exp, fix_real)
                     remembered = fix_real          # _autofix đã đọc lại 2 server SAU khi sửa làm mốc so
                     if not fix_real:
                         for line in fixed:
@@ -1347,7 +1346,7 @@ def _expected_now(ctx, p, day, now) -> dict:
                 need(q, duty_auto.smls_of(sess["nghe"], staff), why)
             for a in sess["nghe"]:
                 on_duty(a, "fin", "ngày", "23:59", duty_auto.smls_of([a], staff))
-            if not sess.get("lone"):
+            if not sess.get("lone") and not sess.get("add_only"):      # mốc chỉ thêm (Ca 4, hết ca) không gỡ ai
                 nghe = {a.lower() for a in sess["nghe"]}
                 off = [x["acc"] for x in sess.get("present") or [] if not x["evening"] and x["acc"].lower() in p1
                        and x["acc"].lower() not in nghe]
@@ -1531,9 +1530,9 @@ def _deviations(exp, seen, p) -> list:
     return out
 
 
-def _autofix(ctx, p, exp, overwrite, real=True) -> list:
+def _autofix(ctx, p, exp, real=True) -> list:
     """Bật 'tự sửa': sửa TỔNG ĐÀI cho khớp lịch trực (không bao giờ sửa lịch theo tổng đài). Hàng đợi: thiếu thì thêm; người
-    đang trực không Nghe chỉ gỡ khi mục 1a Ghi đè. Giờ: đặt đúng giờ đáng ra. real=False (lượt Chạy thử): chỉ ghi log.
+    đang trực (Phòng 1) mà không Nghe thì gỡ – cả 'Thêm' lẫn 'Ghi đè' như mốc buổi (mục 1a). Giờ: đặt đúng giờ đáng ra. real=False (lượt Chạy thử): chỉ ghi log.
     -> các dòng đã làm (Chạy thử: các dòng SẼ làm)"""
     import duty_auto
 
@@ -1543,7 +1542,7 @@ def _autofix(ctx, p, exp, overwrite, real=True) -> list:
     def work(s):
         for q in _all_queues(p):
             add = list((exp["have"].get(q) or {}).keys())
-            rem = list((exp["absent"].get(q) or {}).keys()) if overwrite else []
+            rem = list((exp["absent"].get(q) or {}).keys())
             drop = set((exp.get("drop") or {}).get(q) or {})       # SML tool tự thêm cho ca đã bị bỏ -> gỡ cả khi Chỉ thêm
             if not add and not rem and not drop:
                 continue
