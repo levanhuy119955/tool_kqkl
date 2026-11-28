@@ -1346,7 +1346,7 @@ def _expected_now(ctx, p, day, now) -> dict:
                 need(q, duty_auto.smls_of(sess["nghe"], staff), why)
             for a in sess["nghe"]:
                 on_duty(a, "fin", "ngày", "23:59", duty_auto.smls_of([a], staff))
-            if not sess.get("lone") and not sess.get("add_only"):      # mốc chỉ thêm (Ca 4, hết ca) không gỡ ai
+            if not sess.get("lone"):
                 nghe = {a.lower() for a in sess["nghe"]}
                 off = [x["acc"] for x in sess.get("present") or [] if not x["evening"] and x["acc"].lower() in p1
                        and x["acc"].lower() not in nghe]
