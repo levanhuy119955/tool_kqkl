@@ -1694,6 +1694,11 @@ def run_pass(page, log_rows: list, username: str, password: str):
 
         said_no_icd = []          # dòng "người gửi không có ICD" chỉ in 1 lần / mail (tìm ở nhiều hồ sơ khác in lặp)
 
+        def print_link_target(icd: dict):
+            """ICD cũ được nối (mọi cách chọn) + link mở nó – để đối soát từ log"""
+            print(f"  [ICD liên kết] Nối vào ICD {icd['incident_id']} Work {icd['work_id']} của {icd['handler']} "
+                  f"{ho_so_khac.support_link(CCS_BASE_URL, customer_id, icd['incident_id'])}")
+
         def choose_icd(found: list) -> dict:
             """Nhiều NV cùng có ICD phù hợp (luật anh HuyLV 19/11): (1) ICD có nhắc MST / SĐT / email của thư trong mô tả
             hoặc NKXL; còn nhiều NV -> (2) AI đọc NKXL chọn ICD đúng việc; không chắc -> {"_ambiguous"} (chuyển NV)."""
@@ -1796,7 +1801,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
             link_wk = link_work_for(cat)
             other_link = ho_so_khac.support_link(CCS_BASE_URL, cid, icd["incident_id"])
             print(f"  {tag} Hồ sơ {cid} ({res['why']}): ICD {icd['incident_id']} Work {icd['work_id']} đang mở, "
-                  f"NV {icd['handler']} -> {'SẼ ' if trial else ''}tạo ICD {link_wk} trên hồ sơ đó.")
+                  f"NV {icd['handler']} -> {'SẼ ' if trial else ''}tạo ICD {link_wk} trên hồ sơ đó. {other_link}")
             if trial:
                 log_rows.append({**item, **mail, **req, "applied": "WOULD_LINK_OTHER_PROFILE",
                                  "linked_to_handler": icd["handler"], "reasoning": f"hồ sơ {cid}: {res['why']}"})
@@ -1888,6 +1893,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     log_rows.append({**item, **mail, **primary_req, "applied": "DRY_RUN_WOULD_LINK_ICD",
                                       "linked_to_handler": primary_link["handler"]})
                 else:
+                    print_link_target(primary_link)
                     if not link_to_existing_icd(page, desc, primary_link["handler"], link_wk, customer_id, incident_id):
                         raise LinkAssignFailed("không tạo được ICD liên kết — chưa đóng hồ sơ gốc, NV xử lý tay")
                     created_icd = True
@@ -1931,6 +1937,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     log_rows.append({**item, **mail, **extra, "applied": "DRY_RUN_WOULD_LINK_ICD",
                                       "linked_to_handler": extra_link["handler"]})
                 else:
+                    print_link_target(extra_link)
                     if not link_to_existing_icd(page, desc, extra_link["handler"], extra_wk, customer_id, incident_id):
                         raise LinkAssignFailed("không tạo được ICD liên kết cho yêu cầu phụ — NV xử lý tay")
                     created_icd = True
