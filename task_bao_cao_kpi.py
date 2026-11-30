@@ -845,9 +845,31 @@ def collect_from_store(weeks, day_text, log_callback):
     return collected, problems
 
 
+def write_overtime(ws, weeks, overtime, log_callback):
+    """Bảng 'TỔNG HỢP GIỜ LÀM THÊM' (J1:L3): acc ở J2; K2 = mỗi tuần có làm thêm 1 dòng, K3 = tổng.
+    overtime(acc, tuần) -> số giờ | None (tab Chấm công chưa có tuần / NV). Trả về danh sách vấn đề."""
+    acc = str(ws["J2"].value or "").strip()
+    if not acc:
+        return ["Bảng Tổng hợp giờ làm thêm: ô J2 trong template không có tên NV"]
+    lines, total, problems = [], 0.0, []
+    for w in weeks:
+        hours = overtime(acc, w)
+        if hours is None:
+            problems.append(f"Tuần {w['week_num']}: tab Chấm công chưa có giờ làm thêm của {acc}")
+        elif hours > 0:
+            lines.append(f"Tuần {w['week_num']} làm thêm {hours:g} giờ")
+            total += hours
+    cell = safe_write_cell(ws, 2, 11, "\n".join(lines) or "Không làm thêm",
+                           comment_text="⚠ " + "\n".join(problems) if problems else None)
+    cell.alignment = Alignment(wrap_text=True, vertical="center")
+    safe_write_cell(ws, 3, 11, f"{total:g} giờ").alignment = Alignment(vertical="center")
+    log_callback(f"[KPI] Giờ làm thêm {acc}: " + ("; ".join(lines) or "không làm thêm") + f" | tổng {total:g} giờ")
+    return problems
+
+
 # ==================== LUỒNG CHÍNH ====================
 def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, vala_pass=None, log_callback=print, stop_event=None, pause_event=None,
-                        day_text=None):
+                        day_text=None, overtime=None):
     """Trả về số mục cần kiểm tra (ngày thiếu dữ liệu / đọc không chắc chắn). Lỗi nặng -> raise."""
     today = datetime.date.today()
     if not target_month:
@@ -950,6 +972,8 @@ def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, val
 
         safe_write_cell(ws, 11, col, f'=IFERROR(H{r_bottom_date}, "")', num_format='0.00%')
     ensure_total_staff_column(ws, 3 + len(weeks), tong_nv)
+    if overtime:            # PPC Web: giờ làm thêm từ tab Chấm công (desktop để trống như cũ)
+        problems += write_overtime(ws, weeks, overtime, log_callback)
 
     # ==================== 3. XUẤT FILE EXCEL ====================
     out_file_path = save_output_file(

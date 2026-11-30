@@ -21,6 +21,22 @@ def _day_text(group_id, day):
     return ngay_store.text_for(group_id, day), "Số liệu đầu ngày"
 
 
+def _overtime(group_id):
+    """-> overtime(acc, tuần KPI): tổng giờ làm thêm tuần đó trên tab Chấm công (Thứ 6 → Thứ 5, không gồm CN + lễ)"""
+    from web import cham_cong_store as cc
+
+    data = cc.load(group_id)
+
+    def hours(acc, w):
+        week = data.get(cc.week_key(w["end"]))
+        if not week or acc.lower() not in {s["acc"].lower() for s in week.get("staff") or []}:
+            return None
+        real = next(s["acc"] for s in week["staff"] if s["acc"].lower() == acc.lower())
+        return cc.ot_total(week, real)
+
+    return hours
+
+
 def _run(ctx):
     import task_bao_cao_kpi as task
     from app_config import get_output_dir
@@ -46,6 +62,7 @@ def _run(ctx):
         stop_event=ctx.stop_event,
         pause_event=ctx.pause_event,
         day_text=lambda d: _day_text(ctx.group_id, d),
+        overtime=_overtime(ctx.group_id),
     )
     files = [path.name for path in Path(get_output_dir()).iterdir() if path.is_file()]
     problems = max(0, int(problems or 0))
@@ -70,7 +87,8 @@ TASK = TaskSpec(
               "Tool đọc tab Số liệu đầu ngày + Số liệu HTKH Thứ 7 trên trang Lịch trực, ghi vào template KPI 4 / 5 tuần."),
     ),
     run=_run,
-    description="Gom tỷ lệ đáp ứng & tồn việc từng ngày từ tab Số liệu đầu ngày / Số liệu HTKH Thứ 7 (Lịch trực) → file Excel KPI tháng.",
+    description="Gom tỷ lệ đáp ứng & tồn việc từng ngày từ tab Số liệu đầu ngày / Số liệu HTKH Thứ 7, giờ làm thêm từng tuần "
+                "từ tab Chấm công (Lịch trực) → file Excel KPI tháng.",
     config_schema=(
         ConfigField("kpi_total_staff", "Tổng số NV (tính tỷ lệ vi phạm)", "number", 0,
                     "Số NV dùng làm mẫu số cho 'tỷ lệ vi phạm tồn việc' từng tuần. Để 0 = tự tìm ô 'Tổng NV' trong file mẫu "
