@@ -43,6 +43,74 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# ---------- mất mạng ra ngoài (28/11: web vẫn vào được, mọi lượt timeout tổng đài / CCS, phải khởi động lại máy) ----------
+NET_HOSTS = ("voipca.bkav.com", "voipcg.bkav.com", "ccs3.bkav.com", "vala.bkav.com")
+NET_CHECK_SECONDS = 300
+NET_ALERT_AFTER = timedelta(minutes=10)
+
+
+def _net_reachable() -> list:
+    """host kết nối được (TCP 443, 5 giây / host)"""
+    import socket
+
+    ok = []
+    for host in NET_HOSTS:
+        try:
+            socket.create_connection((host, 443), timeout=5).close()
+            ok.append(host)
+        except OSError:
+            pass
+    return ok
+
+
+def _state(key, value=...):
+    """đọc (value bỏ trống) / ghi (None = xoá) khóa trong scheduler_state"""
+    with db.connect() as conn:
+        if value is ...:
+            row = conn.execute("SELECT value FROM scheduler_state WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else None
+        if value is None:
+            conn.execute("DELETE FROM scheduler_state WHERE key = ?", (key,))
+        else:
+            conn.execute("INSERT OR REPLACE INTO scheduler_state(key, value) VALUES (?, ?)", (key, value))
+
+
+def net_check(now: datetime | None = None, reachable=None):
+    """Mỗi 5 phút: tất cả NET_HOSTS không kết nối được -> ghi lúc bắt đầu mất mạng; có lại -> ghi lần mất mạng gần nhất
+    (chỉ khi kéo dài >= NET_ALERT_AFTER, chập chờn 1 lượt thì bỏ qua)"""
+    now = now or _now()
+    ok = _net_reachable() if reachable is None else reachable
+    since = _state("net_down_since")
+    if ok:
+        if since:
+            if now - datetime.fromisoformat(since) >= NET_ALERT_AFTER:
+                _state("net_last_outage", json.dumps({"from": since, "to": now.isoformat(timespec="seconds")}))
+                logger.warning("Có lại mạng ra ngoài (mất từ %s)", since)
+            _state("net_down_since", None)
+    elif not since:
+        _state("net_down_since", now.isoformat(timespec="seconds"))
+        logger.warning("Không kết nối được %s", ", ".join(NET_HOSTS))
+
+
+def net_alert(now: datetime | None = None) -> str:
+    """Câu cảnh báo cho Quản trị (băng đỏ đầu trang) – rỗng nếu không có gì"""
+    now = now or _now()
+    fmt = "%H:%M %d/%m"
+    since = _state("net_down_since")
+    if since and now - datetime.fromisoformat(since) >= NET_ALERT_AFTER:
+        return (f"Server KHÔNG ra được mạng ngoài từ {datetime.fromisoformat(since).strftime(fmt)} "
+                f"({', '.join(NET_HOSTS)} đều không kết nối được) – mốc trực / lượt chạy tổng đài, CCS, Vala đang lỗi. "
+                "Kiểm tra mạng máy server, cần thì khởi động lại máy.")
+    last = _state("net_last_outage")
+    if last:
+        last = json.loads(last)
+        end = datetime.fromisoformat(last["to"])
+        if now - end < timedelta(hours=24):
+            return (f"Server đã mất mạng ngoài từ {datetime.fromisoformat(last['from']).strftime(fmt)} đến "
+                    f"{end.strftime(fmt)} – kiểm tra các mốc trực / lượt chạy trong khoảng này.")
+    return ""
+
+
 def _parse_time(text):
     match = TIME_RE.match(str(text or "").strip())
     if not match:
@@ -531,6 +599,15 @@ class Scheduler:
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="ppc-scheduler", daemon=True)
         self._thread.start()
+        # luồng riêng: kiểm tra mạng có thể mất ~20 giây, không làm trễ vòng hẹn giờ
+        threading.Thread(target=self._net_loop, name="ppc-netcheck", daemon=True).start()
+
+    def _net_loop(self):
+        while not self._stop.wait(NET_CHECK_SECONDS):
+            try:
+                net_check()
+            except Exception:
+                logger.exception("Net check failed")
 
     def shutdown(self):
         self._stop.set()

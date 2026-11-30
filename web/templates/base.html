@@ -161,6 +161,7 @@
         {% endif %}
       </header>
       <main class="main-content">
+        {% if net_alert %}<section class="paused-banner" role="alert"><strong>⚠ {{ net_alert }}</strong></section>{% endif %}
         {% block content %}{% endblock %}
       </main>
     </div>

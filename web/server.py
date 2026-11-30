@@ -258,6 +258,10 @@ def _render(request, name, **context):
                 context["pending_user_count"] = conn.execute(
                     "SELECT COUNT(*) FROM users WHERE status = 'pending'"
                 ).fetchone()[0]
+            try:
+                context["net_alert"] = scheduler_module.net_alert()
+            except Exception:
+                logging.getLogger("ppc_web").exception("Could not read net alert")
     return templates.TemplateResponse(
         request=request,
         name=name,
