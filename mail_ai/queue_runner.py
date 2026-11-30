@@ -782,6 +782,13 @@ def close_create_icd_popup_if_open(page):
         page.wait_for_timeout(1000)
 
 
+def _all_icd_ids(page) -> set[str]:
+    try:
+        return {str(r["incident_id"]) for r in get_all_icd_rows(page)}
+    except IcdListUnreadable:
+        return get_known_incident_ids(page)
+
+
 def create_additional_icd(page, description: str, work_id, customer_id=None, incident_id=None) -> str | None:
     """Bấm 'Tạo ICD', điền mô tả, chọn Work xử lý (theo work_id của nhãn AI chọn), để TRỐNG người
     xử lý (NV phụ trách sẽ tự nhận việc qua hàng đợi chung), rồi Lưu. Trả về Incident_Id mới tạo
@@ -789,12 +796,7 @@ def create_additional_icd(page, description: str, work_id, customer_id=None, inc
     gốc — vì Lưu trạng thái xử lý sẽ điều hướng rời khỏi trang hồ sơ KH.
     Trả về "" khi CCS báo 'Tạo vấn đề mới thành công' mà không đọc được mã ICD mới (ICD đã có, chỉ không gán được trạng thái).
     So mã ICD trên view 'Tất cả ICD': view mặc định 'ICD theo Work công việc' không hiện ICD mới ở Work khác (log 307)."""
-    def all_ids():
-        try:
-            return {str(r["incident_id"]) for r in get_all_icd_rows(page)}
-        except IcdListUnreadable:
-            return get_known_incident_ids(page)
-
+    all_ids = lambda: _all_icd_ids(page)
     before_ids = all_ids()
 
     btn_open = page.query_selector("#btnOpenPopupCreateNewICD")
@@ -1188,10 +1190,14 @@ def get_work_staff(page, work_id) -> set | None:
     return staff
 
 
-def link_to_existing_icd(page, description: str, handler_name: str, link_work_id: int = LINK_WORK_ID) -> bool:
+def link_to_existing_icd(page, description: str, handler_name: str, link_work_id: int = LINK_WORK_ID,
+                         customer_id=None, incident_id=None) -> bool:
     """Tạo ICD liên kết (Work=136 'Xử lý điện thoại CA tư vấn'), gán cho đúng NV đang giữ ICD cũ.
     Dùng khi phát hiện KH đã có ICD mua mới/gia hạn cùng loại đang mở — KHÔNG chuyển theo luồng
-    phân loại bình thường nữa."""
+    phân loại bình thường nữa.
+    Sau Lưu KIỂM TRA ICD mới có thật (CCS báo thành công hoặc có mã ICD mới); không thấy -> LinkAssignFailed để
+    không đóng hồ sơ gốc (30/11: mạng chập lúc Lưu, ICD không được tạo mà log vẫn báo đã tạo)."""
+    before_ids = _all_icd_ids(page)
     btn_open = page.query_selector("#btnOpenPopupCreateNewICD")
     if not btn_open:
         print("  [CẢNH BÁO] Không tìm thấy nút 'Tạo ICD' — không tạo được ICD liên kết.")
@@ -1263,7 +1269,18 @@ def link_to_existing_icd(page, description: str, handler_name: str, link_work_id
         return False
     btn_save.click()
     page.wait_for_timeout(2000)
+    saved_ok = bool(page.get_by_text("Tạo vấn đề mới thành công").count())
     close_create_icd_popup_if_open(page)
+    if not saved_ok:
+        new_ids = _all_icd_ids(page) - before_ids
+        if not new_ids and customer_id and incident_id:
+            # danh sách ICD có thể chưa làm mới sau Lưu AJAX -> mở lại trang hồ sơ rồi đọc lại
+            goto_support_page(page, customer_id, incident_id)
+            new_ids = _all_icd_ids(page) - before_ids
+            open_incident_detail(page, incident_id)
+        if not new_ids:
+            raise LinkAssignFailed(f"đã bấm Lưu ICD liên kết Work {link_work_id} cho {handler_name} nhưng không thấy "
+                                   f"ICD mới trên CCS (mạng/CCS chậm?) — chưa đóng hồ sơ, NV kiểm tra rồi xử lý tay")
     print(f"  [ĐÃ TẠO ICD LIÊN KẾT] Work={link_work_id}, người xử lý dự kiến={handler_name}")
     return True
 
@@ -1789,7 +1806,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
             desc = with_mail_link(f"Thư nằm ở hồ sơ: {mail_profile}\n{link_description()}", mail_id)
             goto_support_page(page, cid, icd["incident_id"])
             try:
-                if not link_to_existing_icd(page, desc, icd["handler"], link_wk):
+                if not link_to_existing_icd(page, desc, icd["handler"], link_wk, cid, icd["incident_id"]):
                     raise LinkAssignFailed(f"không tạo được ICD liên kết ở hồ sơ {cid} — NV xử lý tay")
             finally:
                 goto_support_page(page, customer_id, incident_id)      # về lại hồ sơ chứa mail để Cập nhật thư / đóng
@@ -1871,7 +1888,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     log_rows.append({**item, **mail, **primary_req, "applied": "DRY_RUN_WOULD_LINK_ICD",
                                       "linked_to_handler": primary_link["handler"]})
                 else:
-                    if not link_to_existing_icd(page, desc, primary_link["handler"], link_wk):
+                    if not link_to_existing_icd(page, desc, primary_link["handler"], link_wk, customer_id, incident_id):
                         raise LinkAssignFailed("không tạo được ICD liên kết — chưa đóng hồ sơ gốc, NV xử lý tay")
                     created_icd = True
                     log_rows.append({**item, **mail, **primary_req, "applied": "LINKED_ICD",
@@ -1914,7 +1931,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     log_rows.append({**item, **mail, **extra, "applied": "DRY_RUN_WOULD_LINK_ICD",
                                       "linked_to_handler": extra_link["handler"]})
                 else:
-                    if not link_to_existing_icd(page, desc, extra_link["handler"], extra_wk):
+                    if not link_to_existing_icd(page, desc, extra_link["handler"], extra_wk, customer_id, incident_id):
                         raise LinkAssignFailed("không tạo được ICD liên kết cho yêu cầu phụ — NV xử lý tay")
                     created_icd = True
                     log_rows.append({**item, **mail, **extra, "applied": "LINKED_ICD",
