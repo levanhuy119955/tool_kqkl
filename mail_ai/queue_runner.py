@@ -203,7 +203,8 @@ def mark_not_mine(incident_id: str):
 # ---- (bản web) ĐÓNG TRÙNG: hồ sơ nhiều thư, mỗi thư 1 ICD. Thư đã xử lý chung ở ICD-A -> ICD của thư đó đóng bằng KXL ----
 DUP_CLOSE_CODE = "KXL"
 DUP_WAIT_MAX = 5          # số lượt chờ thư mới của hồ sơ được xử lý trước khi báo NV đóng tay (~3 phút / lượt)
-HANDLED_PATH = BASE_DIR / "handled_mails.json"      # {"mails": {mail_id: {icd, at}}, "dups": {icd_B: {icd, at}}}
+HANDLED_PATH = BASE_DIR / "handled_mails.json"      # {"mails": {mail_id: {icd, at}}, "dups": {icd_B: {icd, at}},
+#                                                     "created": {"mail:Work:NV": {icd, at}} = ICD liên kết/phụ tool đã tạo}
 
 
 def handled_state() -> dict:
@@ -212,7 +213,8 @@ def handled_state() -> dict:
     except (OSError, ValueError):
         data = {}
     cut = (datetime.datetime.now() - datetime.timedelta(days=14)).isoformat()
-    return {k: {i: v for i, v in (data.get(k) or {}).items() if v.get("at", "") >= cut} for k in ("mails", "dups")}
+    return {k: {i: v for i, v in (data.get(k) or {}).items() if v.get("at", "") >= cut}
+            for k in ("mails", "dups", "created")}
 
 
 def _remember(kind: str, key, main_icd):
@@ -782,14 +784,43 @@ def close_create_icd_popup_if_open(page):
         page.wait_for_timeout(1000)
 
 
-def _all_icd_ids(page) -> set[str]:
+def _icd_rows_or_none(page) -> list | None:
     try:
-        return {str(r["incident_id"]) for r in get_all_icd_rows(page)}
+        return get_all_icd_rows(page)
     except IcdListUnreadable:
-        return get_known_incident_ids(page)
+        return None
 
 
-def create_additional_icd(page, description: str, work_id, customer_id=None, incident_id=None) -> str | None:
+def _all_icd_ids(page, rows=None) -> set[str]:
+    rows = rows if rows is not None else _icd_rows_or_none(page)
+    return {str(r["incident_id"]) for r in rows} if rows is not None else get_known_incident_ids(page)
+
+
+def _created_key(mail_id, work_id, category="") -> str:
+    return f"{mail_id}:{work_id}:{category}"
+
+
+def find_created_icd(rows, mail_id, work_id, handler="", category="") -> tuple[str | None, str]:
+    """ICD liên kết / ICD phụ CHO THƯ NÀY đã tạo ở lần làm dở trước (hồ sơ kẹt, mất mạng, server khởi động lại) ->
+    (mã ICD đang mở | "" = đã tạo nhưng không thấy đang mở | None = chưa tạo, lý do). Dấu hiệu: ICD đang mở cùng Work
+    (+ cùng NV với ICD liên kết) có 'Mail_Id=<mã thư>' trong mô tả, hoặc sổ 'created' của tool theo (thư, Work, nhãn) –
+    sổ không theo NV: lần làm lại AI / người gửi có thể chọn NV khác cho cùng yêu cầu, vẫn không được tạo thêm."""
+    if not mail_id:
+        return None, ""
+    pat = re.compile(rf"Mail_Id={re.escape(str(mail_id))}(?!\d)")
+    for r in rows or []:
+        if (r["is_open"] and str(r["work_id"]).strip() == str(work_id) and pat.search(r["description"] or "")
+                and (not handler or r["handler"].strip().lower() == str(handler).strip().lower())):
+            return str(r["incident_id"]), "mô tả ICD có mã thư"
+    hit = handled_state()["created"].get(_created_key(mail_id, work_id, category))
+    if hit:
+        open_ids = {str(r["incident_id"]) for r in rows or [] if r["is_open"]}
+        return (hit["icd"] if hit.get("icd") in open_ids else ""), f"sổ tool ghi đã tạo lúc {hit['at'][11:16]}"
+    return None, ""
+
+
+def create_additional_icd(page, description: str, work_id, customer_id=None, incident_id=None,
+                          mail_id=None, category="") -> str | None:
     """Bấm 'Tạo ICD', điền mô tả, chọn Work xử lý (theo work_id của nhãn AI chọn), để TRỐNG người
     xử lý (NV phụ trách sẽ tự nhận việc qua hàng đợi chung), rồi Lưu. Trả về Incident_Id mới tạo
     (hoặc None nếu không xác định được). PHẢI gọi hàm này TRƯỚC khi apply_classification() cho ICD
@@ -797,7 +828,13 @@ def create_additional_icd(page, description: str, work_id, customer_id=None, inc
     Trả về "" khi CCS báo 'Tạo vấn đề mới thành công' mà không đọc được mã ICD mới (ICD đã có, chỉ không gán được trạng thái).
     So mã ICD trên view 'Tất cả ICD': view mặc định 'ICD theo Work công việc' không hiện ICD mới ở Work khác (log 307)."""
     all_ids = lambda: _all_icd_ids(page)
-    before_ids = all_ids()
+    rows = _icd_rows_or_none(page)
+    before_ids = _all_icd_ids(page, rows)
+    old, why = find_created_icd(rows, mail_id, work_id, category=category)
+    if old is not None:
+        print(f"  [ICD PHỤ ĐÃ CÓ] ICD {old or '(đã đóng / không thấy)'} Work {work_id} của thư {mail_id} tạo ở lần làm dở "
+              f"trước ({why}) — không tạo lại")
+        return old
 
     btn_open = page.query_selector("#btnOpenPopupCreateNewICD")
     if not btn_open:
@@ -876,10 +913,15 @@ def create_additional_icd(page, description: str, work_id, customer_id=None, inc
         if saved_ok:
             print("  [ĐÃ TẠO ICD PHỤ] CCS báo 'Tạo vấn đề mới thành công' nhưng không đọc được mã ICD mới — "
                   "chưa gán trạng thái cho ICD đó (ICD đã nằm ở hàng đợi Work của nhãn).")
+            if mail_id:
+                _remember("created", _created_key(mail_id, work_id, category), "")
             return ""
         print("  [CẢNH BÁO] Đã bấm Lưu ICD mới nhưng không phát hiện Incident_Id mới — kiểm tra thủ công.")
         return None
-    return sorted(new_ids)[-1]  # ICD mới tạo thường có Incident_Id lớn nhất
+    new_id = sorted(new_ids)[-1]  # ICD mới tạo thường có Incident_Id lớn nhất
+    if mail_id:
+        _remember("created", _created_key(mail_id, work_id, category), new_id)
+    return new_id
 
 
 _ICD_ROWS_JS = """
@@ -1191,13 +1233,20 @@ def get_work_staff(page, work_id) -> set | None:
 
 
 def link_to_existing_icd(page, description: str, handler_name: str, link_work_id: int = LINK_WORK_ID,
-                         customer_id=None, incident_id=None) -> bool:
+                         customer_id=None, incident_id=None, mail_id=None, category="") -> bool:
     """Tạo ICD liên kết (Work=136 'Xử lý điện thoại CA tư vấn'), gán cho đúng NV đang giữ ICD cũ.
     Dùng khi phát hiện KH đã có ICD mua mới/gia hạn cùng loại đang mở — KHÔNG chuyển theo luồng
     phân loại bình thường nữa.
     Sau Lưu KIỂM TRA ICD mới có thật (CCS báo thành công hoặc có mã ICD mới); không thấy -> LinkAssignFailed để
-    không đóng hồ sơ gốc (30/11: mạng chập lúc Lưu, ICD không được tạo mà log vẫn báo đã tạo)."""
-    before_ids = _all_icd_ids(page)
+    không đóng hồ sơ gốc (30/11: mạng chập lúc Lưu, ICD không được tạo mà log vẫn báo đã tạo).
+    ICD liên kết của thư này cho NV này đã tạo ở lần làm dở trước -> không tạo lại (hồ sơ kẹt, 30/11)."""
+    rows = _icd_rows_or_none(page)
+    before_ids = _all_icd_ids(page, rows)
+    old, why = find_created_icd(rows, mail_id, link_work_id, handler_name, category)
+    if old is not None:
+        print(f"  [ICD LIÊN KẾT ĐÃ CÓ] ICD {old or '(đã đóng / không thấy)'} Work {link_work_id} cho {handler_name} "
+              f"của thư {mail_id} tạo ở lần làm dở trước ({why}) — không tạo lại")
+        return True
     btn_open = page.query_selector("#btnOpenPopupCreateNewICD")
     if not btn_open:
         print("  [CẢNH BÁO] Không tìm thấy nút 'Tạo ICD' — không tạo được ICD liên kết.")
@@ -1281,6 +1330,10 @@ def link_to_existing_icd(page, description: str, handler_name: str, link_work_id
         if not new_ids:
             raise LinkAssignFailed(f"đã bấm Lưu ICD liên kết Work {link_work_id} cho {handler_name} nhưng không thấy "
                                    f"ICD mới trên CCS (mạng/CCS chậm?) — chưa đóng hồ sơ, NV kiểm tra rồi xử lý tay")
+    else:
+        new_ids = set()
+    if mail_id:
+        _remember("created", _created_key(mail_id, link_work_id, category), max(new_ids, key=int) if new_ids else "")
     print(f"  [ĐÃ TẠO ICD LIÊN KẾT] Work={link_work_id}, người xử lý dự kiến={handler_name}")
     return True
 
@@ -1441,12 +1494,16 @@ def run_pass(page, log_rows: list, username: str, password: str):
     classify_cache = load_classify_cache()
     fingerprint = prompt_fingerprint()
 
-    def process_item(item):
+    def process_item(item, stuck=False):
         """Xử lý 1 Incident. Tách thành hàm để lỗi của 1 mail không làm sập cả lượt (xem vòng lặp
-        gọi hàm này ở cuối _run)."""
+        gọi hàm này ở cuối _run). stuck=True: hồ sơ KẸT (thư đã cập nhật, chưa đóng – tool làm dở / mất mạng / server
+        khởi động lại) -> xử lý tiếp như thường; hồ sơ chỉ ở mục 'Trong ngày' nên chuyển NV phải chọn mục đó."""
         customer_id, incident_id = item["customer_id"], item["incident_id"]
+        scope = "today" if stuck else "P"
         _cnt.lap_reset()
-        print(f"\n── Hồ sơ {incident_id} (KH {customer_id}) · {datetime.datetime.now():%H:%M:%S} · {support_url(customer_id, incident_id)}")
+        print(f"\n── Hồ sơ {'KẸT ' if stuck else ''}{incident_id} (KH {customer_id}) · {datetime.datetime.now():%H:%M:%S} · "
+              f"{support_url(customer_id, incident_id)}"
+              + (" – thư đã cập nhật, hồ sơ chưa đóng -> AI xử lý tiếp" if stuck else ""))
         if incident_id in load_manual_incidents():
             # Hồ sơ đã làm dở ở lượt chạy thật trước: KHÔNG xử lý lại (tránh tạo ICD trùng), nhưng nếu nó VẪN còn trong hàng đợi
             # (tức là chưa ai đóng / chuyển) thì chuyển cho NV theo cấu hình để xử lý tay; thử tối đa MAX_RETRIES+1 lần.
@@ -1455,7 +1512,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
                 n = bump_retry(key)
                 print(f"  [HỒ SƠ LÀM DỞ] Còn trong hàng đợi — chuyển cho NV xử lý tay (lần {n}).")
                 res = hand_off(page, CCS_BASE_URL, incident_id, pick_user(),
-                               "hồ sơ làm dở ở lượt chạy trước, luồng tự động không xử lý lại", False, customer_id=customer_id)
+                               "hồ sơ làm dở ở lượt chạy trước, luồng tự động không xử lý lại", False, customer_id=customer_id,
+                               scope=scope)
                 log_rows.append({**item, "incident_id_target": incident_id, "applied": res["applied"],
                                  "reasoning": res["reasoning"]})
                 if res["applied"] == "HANDOFF_OK":
@@ -1479,6 +1537,13 @@ def run_pass(page, log_rows: list, username: str, password: str):
         goto_support_page(page, customer_id, incident_id)
         open_incident_detail(page, incident_id)
         _cnt.lap("mở hồ sơ")
+        if stuck:
+            # hồ sơ kẹt do NV giữ (vd tool đã chuyển NV, NV đang làm dở) -> không đụng (không phân loại, không chuyển lại)
+            holder = _cnt._icd_handler(page, incident_id)
+            if holder and holder.strip().lower() != str(username).strip().lower():
+                print(f"  [BỎ QUA] Hồ sơ kẹt đang do {holder} giữ – NV đang xử lý, tool không đụng.")
+                mark_not_mine(incident_id)
+                return
         mail_id = get_mail_id_from_current_panel(page)
         for _ in range(2):  # panel mail có thể hiện chậm: chờ rồi mở lại khung chi tiết
             if mail_id:
@@ -1497,7 +1562,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
             if not DRY_RUN and HANDOFF_USERS and n > MAX_RETRIES:
                 # Lượt trước thử lại vẫn không đọc được → chuyển cho NV (nếu đã cấu hình), không lặp mãi.
                 res = hand_off(page, CCS_BASE_URL, incident_id, pick_user(), f"{reason} ({n} lần)", False,
-                               customer_id=customer_id)
+                               customer_id=customer_id, scope=scope)
                 if res["applied"] == "HANDOFF_OK":
                     advance_user()
                     clear_retry(incident_id)
@@ -1608,7 +1673,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
             if not HANDOFF_USERS:
                 return False
             user = pick_user()
-            result = hand_off(page, CCS_BASE_URL, incident_id, user, reason, DRY_RUN, customer_id=customer_id)
+            result = hand_off(page, CCS_BASE_URL, incident_id, user, reason, DRY_RUN, customer_id=customer_id, scope=scope)
             done = result["applied"] == "HANDOFF_OK"
             if done:
                 advance_user()
@@ -1811,7 +1876,7 @@ def run_pass(page, log_rows: list, username: str, password: str):
             desc = with_mail_link(f"Thư nằm ở hồ sơ: {mail_profile}\n{link_description()}", mail_id)
             goto_support_page(page, cid, icd["incident_id"])
             try:
-                if not link_to_existing_icd(page, desc, icd["handler"], link_wk, cid, icd["incident_id"]):
+                if not link_to_existing_icd(page, desc, icd["handler"], link_wk, cid, icd["incident_id"], mail_id, cat):
                     raise LinkAssignFailed(f"không tạo được ICD liên kết ở hồ sơ {cid} — NV xử lý tay")
             finally:
                 goto_support_page(page, customer_id, incident_id)      # về lại hồ sơ chứa mail để Cập nhật thư / đóng
@@ -1894,7 +1959,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
                                       "linked_to_handler": primary_link["handler"]})
                 else:
                     print_link_target(primary_link)
-                    if not link_to_existing_icd(page, desc, primary_link["handler"], link_wk, customer_id, incident_id):
+                    if not link_to_existing_icd(page, desc, primary_link["handler"], link_wk, customer_id, incident_id, mail_id,
+                                                primary_req["category"]):
                         raise LinkAssignFailed("không tạo được ICD liên kết — chưa đóng hồ sơ gốc, NV xử lý tay")
                     created_icd = True
                     log_rows.append({**item, **mail, **primary_req, "applied": "LINKED_ICD",
@@ -1938,7 +2004,8 @@ def run_pass(page, log_rows: list, username: str, password: str):
                                       "linked_to_handler": extra_link["handler"]})
                 else:
                     print_link_target(extra_link)
-                    if not link_to_existing_icd(page, desc, extra_link["handler"], extra_wk, customer_id, incident_id):
+                    if not link_to_existing_icd(page, desc, extra_link["handler"], extra_wk, customer_id, incident_id,
+                                                extra.get("_mail_id") or mail_id, extra["category"]):
                         raise LinkAssignFailed("không tạo được ICD liên kết cho yêu cầu phụ — NV xử lý tay")
                     created_icd = True
                     log_rows.append({**item, **mail, **extra, "applied": "LINKED_ICD",
@@ -1950,9 +2017,12 @@ def run_pass(page, log_rows: list, username: str, password: str):
                       f"(chưa tạo thật — NV tự tạo tay để duyệt, hoặc bật RPA_DRY_RUN=0 khi đã tin tưởng)")
                 log_rows.append({**item, **mail, **extra, "applied": "DRY_RUN_WOULD_CREATE_ICD"})
                 continue
-            description = (f"[AI] {extra['category']}: {extra.get('reasoning', '')}\n\n"
-                           f"{extra.get('_mail_text') or link_description()}")
-            new_incident_id = create_additional_icd(page, description, extra.get("work_id"), customer_id, incident_id)
+            extra_mail = extra.get("_mail_id") or mail_id
+            # link thư ở đầu mô tả: NV mở thư ngay + nhận ra ICD phụ đã tạo khi làm lại hồ sơ kẹt (30/11)
+            description = with_mail_link(f"[AI] {extra['category']}: {extra.get('reasoning', '')}\n\n"
+                                         f"{extra.get('_mail_text') or link_description()}", extra_mail)
+            new_incident_id = create_additional_icd(page, description, extra.get("work_id"), customer_id, incident_id,
+                                                    extra_mail, extra["category"])
             if new_incident_id == "":      # CCS báo tạo thành công, chỉ không đọc được mã -> không chuyển NV
                 created_icd = True
                 log_rows.append({**item, **mail, **extra, "applied": "CREATED_ICD_NO_ID"})
@@ -2007,18 +2077,18 @@ def run_pass(page, log_rows: list, username: str, password: str):
                     close_duplicates(page, customer_id, incident_id, result.get("merged") or [], icd_rows_for_dups(result), username,
                                      log_rows, item, False)
                 else:
-                    # THỬ LẠI → CHUYỂN NV: chưa tạo ICD nào thì thử lại ở các lượt sau (an toàn, không tạo trùng);
-                    # đã tạo ICD (thử lại sẽ tạo trùng) hoặc đã quá MAX_RETRIES lần → chuyển hồ sơ cho NV; không
-                    # chuyển được / chưa cấu hình → ghi manual_incidents.txt để các lượt sau bỏ qua.
+                    # THỬ LẠI → CHUYỂN NV: thử lại ở các lượt sau (cả khi đã tạo ICD liên kết/phụ: lần sau nhận ra ICD
+                    # đã tạo, không tạo trùng – 30/11; thư đã cập nhật thì gặp lại ở dạng hồ sơ kẹt); quá MAX_RETRIES
+                    # lần → chuyển hồ sơ cho NV; không chuyển được / chưa cấu hình → ghi manual_incidents.txt.
                     n = bump_retry(incident_id)
                     permanent = PERMANENT_ERROR_RE.search(result.get("reasoning") or "")
                     if permanent:
                         print(f"  [KHÔNG THỬ LẠI] CCS từ chối vì '{permanent.group(0)}' – thử lại vẫn vậy, chuyển NV ngay.")
-                    if not created_icd and n <= MAX_RETRIES and not permanent:
-                        print(f"  [THỬ LẠI] Lỗi lần {n}/{MAX_RETRIES + 1} — lượt chạy sau sẽ thử lại hồ sơ này.")
+                    if n <= MAX_RETRIES and not permanent:
+                        print(f"  [THỬ LẠI] Lỗi lần {n}/{MAX_RETRIES + 1} — lượt chạy sau sẽ thử lại hồ sơ này"
+                              + (" (ICD liên kết/phụ đã tạo sẽ không tạo lại)." if created_icd else "."))
                     else:
-                        why = ("đã tạo ICD nên không thử lại" if created_icd else
-                               f"CCS yêu cầu: {permanent.group(0)}" if permanent else f"lỗi {n} lần liên tiếp")
+                        why = (f"CCS yêu cầu: {permanent.group(0)}" if permanent else f"lỗi {n} lần liên tiếp")
                         if permanent and "xác minh số điện thoại" in permanent.group(0).lower():
                             reason = PHONE_BLOCK_REASON
                         else:
@@ -2064,38 +2134,31 @@ def run_pass(page, log_rows: list, username: str, password: str):
     run_started = time.monotonic()
 
     def handle_stuck(sitem):
-        """Hồ sơ kẹt: thư đã cập nhật, hồ sơ chưa đóng → không xử lý lại được bằng luồng thường (không còn thư chưa xử lý)
-        nên CHUYỂN CHO NV theo cấu hình (nếu có), tối đa MAX_RETRIES+1 lần thử."""
+        """Hồ sơ kẹt: thư đã cập nhật, hồ sơ chưa đóng. NV không tự xử lý Work 126 nên kẹt = tool làm dở (mất mạng, server
+        khởi động lại...) -> AI xử lý tiếp bằng luồng thường (30/11; trước đây chuyển NV): thư đã xử lý chung ở ICD khác thì
+        đóng trùng; ICD liên kết / phụ đã tạo ở lần làm dở thì không tạo lại; bỏ qua Cập nhật thư chính (đã cập nhật).
+        Lỗi: thử lại ở lượt sau, quá MAX_RETRIES lần (hoặc lỗi nghiệp vụ) thì chuyển NV như cũ."""
         sid, scid = sitem["incident_id"], sitem["customer_id"]
-        print(f"\n── Hồ sơ KẸT {sid} (KH {scid}) · {datetime.datetime.now():%H:%M:%S} – thư đã cập nhật, hồ sơ chưa đóng")
-        reason = "hồ sơ kẹt: thư đã cập nhật nhưng hồ sơ chưa đóng"
         try:
-            goto_support_page(page, scid, sid)
-            open_incident_detail(page, sid)
-            smail = get_mail_id_from_current_panel(page)
-        except PlaywrightError:
-            smail = None
-        main_of = handled_state()["mails"].get(str(smail)) if smail else None
-        if main_of and str(main_of["icd"]) != str(sid):
-            print(f"  Thư {smail} của hồ sơ này đã xử lý chung ở ICD {main_of['icd']} -> đóng trùng (KXL), không chuyển NV.")
-            close_duplicate(page, scid, sid, main_of["icd"], username, log_rows, sitem, DRY_RUN)
-            return
-        if not HANDOFF_USERS:
-            print("  Chưa cấu hình chuyển NV (RPA_HANDOFF_USERS) → để NV xử lý tay.")
-            log_rows.append({**sitem, "incident_id_target": sid, "applied": "CAN_NV_XEM", "reasoning": reason})
-            return
-        key = f"stuck:{sid}"
-        if _load_retry().get(key, 0) > MAX_RETRIES:
-            print("  Đã thử chuyển NV nhiều lần không được → để NV xử lý tay.")
-            return
-        n = bump_retry(key) if not DRY_RUN else 0
-        res = hand_off(page, CCS_BASE_URL, sid, pick_user(), reason, DRY_RUN, customer_id=scid, scope="today")
-        log_rows.append({**sitem, "incident_id_target": sid, "applied": res["applied"], "reasoning": res["reasoning"]})
-        if res["applied"] == "HANDOFF_OK":
-            advance_user()
-            clear_retry(key)
-            clear_retry(sid)
-            unmark_manual_incident(sid)     # nếu có trong manual_incidents.txt thì bỏ (đã chuyển được cho NV)
+            process_item(sitem, stuck=True)
+            clear_retry(f"stuck:{sid}")
+        except (PlaywrightError, IcdListUnreadable) as e:
+            detail = str(e) if isinstance(e, IcdListUnreadable) else playwright_error_summary(e)
+            print(f"  [LỖI Ở HỒ SƠ KẸT] {sid}: {detail} (tại {error_location(e)})")
+            log_rows.append({**sitem, "applied": "ERROR_SKIPPED", "reasoning": detail[:300]})
+            n = bump_retry(f"stuck:{sid}")
+            if DRY_RUN or not HANDOFF_USERS or (n <= MAX_RETRIES and not isinstance(e, LinkAssignFailed)):
+                return
+            res = hand_off(page, CCS_BASE_URL, sid, pick_user(),
+                           detail[:160] if isinstance(e, LinkAssignFailed) else f"hồ sơ kẹt, luồng tự động lỗi {n} lần: "
+                           f"{detail[:90]}", False, customer_id=scid, scope="today")
+            log_rows.append({**sitem, "incident_id_target": sid, "applied": res["applied"], "reasoning": res["reasoning"]})
+            if res["applied"] == "HANDOFF_OK":
+                advance_user()
+                clear_retry(f"stuck:{sid}")
+                clear_retry(sid)
+                unmark_manual_incident(sid)
+        _cnt.lap_summary()
 
     def run_stuck(group):
         for sitem in group:
