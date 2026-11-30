@@ -54,6 +54,21 @@ def _run(ctx):
             if idle_day:
                 ctx.log(f"[Bàn giao 59] Acc ca ngày không nhận 59 hôm nay: {', '.join(idle_day)} -> chia hồ sơ đang giữ "
                         f"cho {', '.join(receivers)}.")
+                # mốc đầu ngày chưa ghi sổ % ngày thường (28/11: tổng đài lỗi, mốc 07:20 hỏng) -> ghi trước khi ngắt,
+                # không thì lượt sau đọc thấy 0% và sáng ngày làm việc kế tiếp không trả
+                with duty.state_tx(ctx.group_id) as st:
+                    if st.get("w59_reset_day") != date.today().isoformat():
+                        wk = st.get("w59_weekday") or {"accs": {}, "at": date.today().isoformat()}
+                        have = {a.lower() for a in wk["accs"]}
+                        new = [a for a in idle_day if a.lower() not in have]
+                        # shortcut: chưa đọc % thật nên ghi 100% cho acc ca ngày; nếu có acc ca ngày % khác thì đọc CCS trước
+                        wk["accs"].update({a: "100" for a in new})
+                        wk["daily"] = list(wk.get("daily") or []) + new
+                        if wk["accs"]:
+                            st["w59_weekday"] = wk
+                        if new:
+                            ctx.log(f"[Bàn giao 59] Mốc đầu ngày chưa ghi % ngày thường → ghi {', '.join(new)} 100% "
+                                    "để sáng ngày làm việc kế tiếp trả lại.")
                 night = night + idle_day
             day = receivers
         elif receivers is not None:

@@ -1,5 +1,6 @@
 """11/11: Báo cáo đầu ngày T7 – acc ca ngày không trực -> hồ sơ đang giữ chia cho người lịch cho nhận 59 (nhóm Gọi).
 Chạy: python -m pytest tests/test_w59_weekend_idle_day.py -q  (tại thư mục tool_kqkl). Không mở trình duyệt / CCS."""
+import contextlib
 import sys
 import threading
 import types
@@ -11,7 +12,14 @@ from web.tasks import bao_cao_ngay as bc
 from web.tasks import cau_hinh_truc as duty
 
 
-def _run(monkeypatch, receivers):
+def _run(monkeypatch, receivers, store=None):
+    store = {} if store is None else store
+
+    @contextlib.contextmanager
+    def fake_tx(_gid):
+        yield store
+
+    monkeypatch.setattr(duty, "state_tx", fake_tx)
     go = threading.Event()
     go.set()    # pause_event set = đang chạy
     got = {}
@@ -39,6 +47,20 @@ def test_idle_day_accs_go_to_goi_group(monkeypatch):
     assert got["day"] == ["AnhLVb", "PhuLV"]
     # acc ca ngày không trực -> nguồn; PhuLV đang nhận 59 hôm nay -> không phải nguồn; AnhLVb (đêm T6, nay Gọi) giữ nguyên
     assert set(got["night"]) == {"DemA", "AnhNHv", "HungNHH", "VuNTe"}
+
+
+def test_idle_day_recorded_when_reset_not_done(monkeypatch):
+    # 28/11: mốc 07:20 lỗi -> Báo cáo ngắt acc ca ngày phải ghi sổ trước, giữ % đã có
+    store = {"w59_weekday": {"accs": {"HungNHH": "50"}, "at": "x"}}
+    _run(monkeypatch, ["AnhLVb", "PhuLV"], store)
+    assert store["w59_weekday"]["accs"] == {"HungNHH": "50", "AnhNHv": "100", "VuNTe": "100"}
+    assert store["w59_weekday"]["daily"] == ["AnhNHv", "VuNTe"]
+
+
+def test_idle_day_not_recorded_when_reset_done(monkeypatch):
+    store = {"w59_reset_day": date.today().isoformat()}
+    _run(monkeypatch, ["AnhLVb"], store)
+    assert "w59_weekday" not in store
 
 
 def test_weekday_unchanged(monkeypatch):
