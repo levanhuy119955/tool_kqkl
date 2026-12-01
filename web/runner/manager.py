@@ -175,6 +175,9 @@ class RunManager:
         self._user_subscribers = {}
         self._subscriber_lock = threading.RLock()
         self._context = multiprocessing.get_context("spawn")
+        self._heartbeat = time.monotonic()  # vòng lặp chạy lượt cập nhật mỗi vòng; watchdog thấy cũ -> báo treo
+        self._loop_stuck_since = None
+        self._watchdog = None
 
     def set_publisher(self, publisher):
         self._publisher = publisher
@@ -208,7 +211,54 @@ class RunManager:
             self._refresh_access_cache(force=True)
             self._stopping.clear()
             self._thread = threading.Thread(target=self._run_loop, name="ppc-run-manager", daemon=True)
+            self._heartbeat = time.monotonic()
             self._thread.start()
+            if not (self._watchdog and self._watchdog.is_alive()):
+                self._watchdog = threading.Thread(target=self._watchdog_loop, name="ppc-run-watchdog", daemon=True)
+                self._watchdog.start()
+
+    LOOP_STUCK_SECONDS = 120
+
+    def _watchdog_loop(self):
+        """01/12: lượt bấm chạy mà mãi 'Đang chờ dòng log đầu tiên' = vòng lặp chạy lượt bị kẹt (cũng là chỗ báo lượt
+        treo nên không ai báo). Thread riêng: kẹt > 2 phút -> ghi stack mọi thread vào server.log + 🔔 quản trị + băng đỏ."""
+        while not self._stopping.wait(30):
+            try:
+                self._watchdog_tick(time.monotonic())
+            except Exception:
+                logger.exception("Run watchdog failed.")
+
+    def _watchdog_tick(self, now_mono):
+        stale = now_mono - self._heartbeat > self.LOOP_STUCK_SECONDS
+        if stale and not self._loop_stuck_since:
+            self._loop_stuck_since = datetime.now() - timedelta(seconds=now_mono - self._heartbeat)
+            import sys
+            import traceback
+
+            names = {t.ident: t.name for t in threading.enumerate()}
+            dump = "\n".join(f"--- {names.get(ident, ident)}\n" + "".join(traceback.format_stack(frame))
+                             for ident, frame in sys._current_frames().items())
+            logger.error("Vòng lặp chạy lượt KẸT từ %s – stack các thread:\n%s",
+                         self._loop_stuck_since.strftime("%H:%M:%S"), dump)
+            from web import notifications
+
+            with db.connect() as conn:
+                admin_ids = [r["id"] for r in conn.execute(
+                    "SELECT id FROM users WHERE is_admin = 1 AND status = 'active'").fetchall()]
+            notifications.notify(admin_ids, "runner_stuck",
+                                 f"⚠ Bộ chạy lượt bị kẹt từ {self._loop_stuck_since:%H:%M %d/%m}",
+                                 "Lượt mới không khởi chạy được, lượt đang chạy không nhận log. "
+                                 "Khởi động lại server web; stack đã ghi vào server.log để tìm nguyên nhân.")
+        elif not stale and self._loop_stuck_since:
+            logger.warning("Vòng lặp chạy lượt chạy lại bình thường (kẹt từ %s)", self._loop_stuck_since)
+            self._loop_stuck_since = None
+
+    def loop_alert(self) -> str:
+        """Câu cho băng đỏ đầu trang – rỗng nếu bình thường"""
+        if not self._loop_stuck_since:
+            return ""
+        return (f"Bộ chạy lượt của server bị KẸT từ {self._loop_stuck_since:%H:%M %d/%m}: bấm chạy sẽ chỉ hiện "
+                "'Đang chờ dòng log đầu tiên'. Báo quản trị khởi động lại server web.")
 
     def stop_continuous_for_maintenance(self) -> list:
         """Bật 'Chuẩn bị khởi động lại': lượt task liên tục (Mail AI) không bao giờ tự xong -> bảo dừng; task dừng ở chỗ an
@@ -818,6 +868,7 @@ class RunManager:
 
     def _run_loop(self):
         while not self._stopping.is_set():
+            self._heartbeat = time.monotonic()
             try:
                 self._drain_process_events()
                 self._check_runs()

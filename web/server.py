@@ -253,6 +253,7 @@ def _render(request, name, **context):
             bool(user_session["is_admin"]),
             run_manager.task_statuses(user_session["id"]),
         )
+        context["loop_alert"] = run_manager.loop_alert()
         if user_session["is_admin"]:
             with db.connect() as conn:
                 context["pending_user_count"] = conn.execute(
