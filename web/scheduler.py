@@ -86,10 +86,25 @@ def net_check(now: datetime | None = None, reachable=None):
             if now - datetime.fromisoformat(since) >= NET_ALERT_AFTER:
                 _state("net_last_outage", json.dumps({"from": since, "to": now.isoformat(timespec="seconds")}))
                 logger.warning("Có lại mạng ra ngoài (mất từ %s)", since)
+                _notify_outage(datetime.fromisoformat(since), now)
             _state("net_down_since", None)
     elif not since:
         _state("net_down_since", now.isoformat(timespec="seconds"))
         logger.warning("Không kết nối được %s", ", ".join(NET_HOSTS))
+
+
+def _notify_outage(start: datetime, end: datetime):
+    """🔔 cho quản trị gốc = lịch sử các lần mất mạng (băng đỏ chỉ hiện trong ngày)"""
+    from web import notifications
+
+    try:
+        with db.connect() as conn:
+            ids = root_admin_ids(conn)
+        notifications.notify(ids, "net_outage", f"🌐 Mất mạng ngoài {start:%H:%M %d/%m} – {end:%H:%M %d/%m}",
+                             f"Server không kết nối được {', '.join(NET_HOSTS)} từ {start:%H:%M %d/%m} đến "
+                             f"{end:%H:%M %d/%m} – kiểm tra các mốc trực / lượt chạy trong khoảng này.")
+    except Exception:
+        logger.exception("Không gửi được 🔔 mất mạng")
 
 
 def net_alert(now: datetime | None = None) -> str:
@@ -105,7 +120,7 @@ def net_alert(now: datetime | None = None) -> str:
     if last:
         last = json.loads(last)
         end = datetime.fromisoformat(last["to"])
-        if now - end < timedelta(hours=24):
+        if end.date() == now.date():  # chỉ trong ngày; ngày sau xem lại ở 🔔 Thông báo
             return (f"Server đã mất mạng ngoài từ {datetime.fromisoformat(last['from']).strftime(fmt)} đến "
                     f"{end.strftime(fmt)} – kiểm tra các mốc trực / lượt chạy trong khoảng này.")
     return ""
