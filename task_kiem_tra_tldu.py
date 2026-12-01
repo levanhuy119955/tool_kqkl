@@ -21,6 +21,7 @@ import os
 import re
 import calendar
 import datetime
+import time
 
 from app_config import read_config, update_config, get_output_dir, save_output_file
 
@@ -688,12 +689,20 @@ def compute_sql_rate(day: datetime.date, start_hhmm: str, end_hhmm: str, mysql_c
     """Dùng cho task 2 (Báo cáo đầu ngày): tỷ lệ đáp ứng nhánh 2 tính bằng SQL"""
     start = datetime.datetime.combine(day, parse_hhmm(start_hhmm))
     end = datetime.datetime.combine(day, parse_hhmm(end_hhmm)) + datetime.timedelta(minutes=1)    # 20:59 -> < 21:00
-    conn = _connect(mysql_cfg)
-    try:
-        with conn.cursor() as cur:
-            res = sql_rate(cur, start, end)
-    finally:
-        conn.close()
+    for attempt in range(4):
+        try:
+            conn = _connect(mysql_cfg)
+            try:
+                with conn.cursor() as cur:
+                    res = sql_rate(cur, start, end)
+            finally:
+                conn.close()
+            break
+        except Exception as e:
+            # 1047 WSREP: node Galera đang đồng bộ lại, thường hết sau vài phút -> chờ 60s thử lại (tối đa 3 lần)
+            if attempt == 3 or not (getattr(e, "args", None) and e.args[0] == 1047):
+                raise
+            time.sleep(60)
     res.pop("times", None)
     return res
 
