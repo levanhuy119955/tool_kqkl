@@ -144,9 +144,22 @@ def _local_date(iso_text) -> date | None:
 
 
 # ------------------------------------------------------------------ tham số
-def resolve_params(task, params, today: date) -> dict:
+def report_day_before(group_id, today: date) -> date:
+    """Từ khóa 'yesterday_skip_hol' (Báo cáo đầu ngày, anh HuyLV chốt 01/12): hôm qua, lùi qua ngày lễ – lượt sau lễ báo
+    cáo bù ngày làm việc trước lễ (ngày lễ lấy số ở tab Lịch trực lễ). Lùi qua cả Thứ 7: số Thứ 7 do task Số liệu HTKH
+    Thứ 7 lo. Hôm qua không phải lễ / Thứ 7 -> đúng như 'yesterday'"""
+    day = today - timedelta(days=1)
+    for _ in range(31):         # chặn vòng lặp nếu danh sách lễ lỗi
+        if day.weekday() != 5 and not is_holiday(group_id, day):
+            return day
+        day -= timedelta(days=1)
+    return today - timedelta(days=1)
+
+
+def resolve_params(task, params, today: date, group_id=None) -> dict:
     """Đổi các giá trị tương đối ('yesterday', 'last_saturday', 'last_month'...) thành ngày cụ thể theo `today`
-    – cùng quy tắc với worker (_parse_params) để so trùng và hiện 'lượt tới sẽ báo cáo ngày ...'."""
+    – cùng quy tắc với worker (_parse_params) để so trùng và hiện 'lượt tới sẽ báo cáo ngày ...'.
+    'yesterday_skip_hol' cần group_id (ngày lễ theo nhóm); lượt hẹn giờ đổi nó ra ngày cụ thể trước khi tạo (fire)"""
     out = {}
     for param in task.params:
         value = (params or {}).get(param.id, param.default)
@@ -155,6 +168,8 @@ def resolve_params(task, params, today: date) -> dict:
                 value = today
             elif value == "yesterday":
                 value = today - timedelta(days=1)
+            elif value == "yesterday_skip_hol":
+                value = report_day_before(group_id, today)
             elif value == "last_saturday":
                 value = today - timedelta(days=(today.weekday() - 5) % 7 or 7)
             else:
@@ -470,7 +485,8 @@ def next_run_text(schedule, task=None) -> str:
         return "Lịch đang tắt" if not (schedule or {}).get("enabled") else "Không có lần chạy trong 3 tuần tới"
     text = f"{WEEKDAY_LABELS[moment.weekday()]} {moment:%d/%m/%Y %H:%M}"
     if task:
-        resolved = resolve_params(task, {**schedule.get("params", {}), **task.schedule.fixed_params}, moment.date())
+        resolved = resolve_params(task, {**schedule.get("params", {}), **task.schedule.fixed_params}, moment.date(),
+                                  schedule.get("group_id"))
         for pid in task.schedule.dedupe_params:
             value = resolved.get(pid)
             try:
@@ -488,7 +504,7 @@ def find_completed_run(task, group_id, params, keys, today: date | None = None, 
     if not keys:
         return None
     today = today or _now().date()
-    wanted = resolve_params(task, params, today)
+    wanted = resolve_params(task, params, today, group_id)
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     with db.connect() as conn:
         rows = conn.execute(
@@ -504,7 +520,7 @@ def find_completed_run(task, group_id, params, keys, today: date | None = None, 
         except json.JSONDecodeError:
             continue
         ran_on = _local_date(row["started_at"] or row["created_at"]) or today
-        got = resolve_params(task, got_params, ran_on)
+        got = resolve_params(task, got_params, ran_on, group_id)
         if all(got.get(k) == wanted.get(k) for k in keys):
             return row
     return None
@@ -1054,6 +1070,9 @@ class Scheduler:
             share_ids = sorted({row["id"] for acc_name in schedule["notify_accs"]
                                 for row in [_user_by_acc(conn, acc_name)] if row})
         params = {**schedule["params"], **task.schedule.fixed_params, **(params_override or {})}
+        # từ khóa ngày cần lịch lễ của nhóm -> đổi ra ngày cụ thể ở đây (tiến trình lượt chạy không đọc lịch lễ)
+        params = {k: (report_day_before(schedule["group_id"], now.date()).isoformat() if v == "yesterday_skip_hol" else v)
+                  for k, v in params.items()}
         try:
             run = run_manager.create_run(dict(user), task, schedule["group_id"], params,
                                          schedule_id=schedule["id"], share_user_ids=share_ids)

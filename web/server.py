@@ -1952,7 +1952,7 @@ def _schedule_payload(task, group_id, user):
         recent = [{**dict(row), "created_vn": _vietnam_datetime_text(row["created_at"])} for row in rows]
     labels = task.schedule.fixed_labels or {}
     fixed = [scheduler_module.param_label(task, key, labels[key] if key in labels else
-                                          {"yesterday": "hôm qua", "today": "hôm nay", "last_saturday": "Thứ 7 vừa rồi",
+                                          {"yesterday": "hôm qua", "yesterday_skip_hol": "hôm qua (sau lễ: bù ngày trước lễ)", "today": "hôm nay", "last_saturday": "Thứ 7 vừa rồi",
                                            "last_month": "tháng trước"}.get(value, value))
              for key, value in task.schedule.fixed_params.items() if not (key in labels and labels[key] is None)]
     return {

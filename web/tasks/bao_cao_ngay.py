@@ -189,8 +189,9 @@ TASK = TaskSpec(
     config_ui="",           # acc ngắt buổi sáng / ca ngày: tab Cấu hình → Work 59
     schedule=ScheduleSpec(
         default_days=(0, 1, 2, 3, 4, 5), default_time="08:00",
-        fixed_params={"report_date": "yesterday"}, dedupe_params=("report_date",),
-        note="Mỗi lượt báo cáo cho HÔM QUA. Chủ nhật không chạy -> lượt Thứ 2 báo cáo Chủ nhật; số liệu Thứ 7 do task "
+        fixed_params={"report_date": "yesterday_skip_hol"}, dedupe_params=("report_date",),
+        note="Mỗi lượt báo cáo cho HÔM QUA. Chủ nhật không chạy -> lượt Thứ 2 báo cáo Chủ nhật; hôm qua là ngày lễ -> báo "
+             "cáo bù ngày làm việc trước lễ (số ngày lễ xem tab Lịch trực Lễ); số liệu Thứ 7 do task "
              "'Số liệu HTKH Thứ 7' (hẹn Thứ 2). Đã có người chạy tay xong cho cùng ngày thì lịch tự bỏ qua, không gửi trùng. Tỷ lệ < ngưỡng -> tự gọi 'Kiểm tra tỷ lệ đáp ứng thấp' cho đúng ngày báo cáo.",
     ),
 )
