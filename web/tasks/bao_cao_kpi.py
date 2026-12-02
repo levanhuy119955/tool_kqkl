@@ -37,6 +37,27 @@ def _overtime(group_id):
     return hours
 
 
+def _cham_cong(group_id, log):
+    """-> hàm(workbook, tuần KPI): mỗi tuần 1 sheet 'Cham cong T<số tuần>', trả về [vấn đề]"""
+    from app_config import read_config
+    from web import cham_cong_store as cc
+
+    def write(wb, weeks):
+        keys = [cc.week_key(w["end"]) for w in weeks]
+        pay = int(read_config().get("kpi_ca56_pay") or 200000)
+        try:            # lỗi phần chấm công không được làm hỏng file KPI chính
+            data, duty, problems = cc.load(group_id), cc.roster_duty(group_id, keys), []
+            for key in keys:
+                problems += cc.month_sheet(wb.create_sheet(f"Cham cong T{int(key[6:])}"), [key], data, duty, pay)
+        except Exception as exc:
+            log(f"[KPI] ⚠ Không lập được sheet Chấm công: {exc}")
+            return [f"Sheet Chấm công lỗi: {exc}"]
+        log(f"[KPI] Thêm {len(keys)} sheet Chấm công (mỗi tuần 1 sheet)" + (f", {len(problems)} mục cần kiểm tra" if problems else ""))
+        return problems
+
+    return write
+
+
 def _run(ctx):
     import task_bao_cao_kpi as task
     from app_config import get_output_dir
@@ -63,6 +84,7 @@ def _run(ctx):
         pause_event=ctx.pause_event,
         day_text=lambda d: _day_text(ctx.group_id, d),
         overtime=_overtime(ctx.group_id),
+        cham_cong=_cham_cong(ctx.group_id, ctx.log),
     )
     files = [path.name for path in Path(get_output_dir()).iterdir() if path.is_file()]
     problems = max(0, int(problems or 0))
@@ -88,11 +110,14 @@ TASK = TaskSpec(
     ),
     run=_run,
     description="Gom tỷ lệ đáp ứng & tồn việc từng ngày từ tab Số liệu đầu ngày / Số liệu HTKH Thứ 7, giờ làm thêm từng tuần "
-                "từ tab Chấm công (Lịch trực) → file Excel KPI tháng.",
+                "từ tab Chấm công (Lịch trực) → file Excel KPI tháng + mỗi tuần 1 sheet Cham cong (chấm công, ca giảm trừ, làm thêm, trực Ca 5-6).",
     config_schema=(
         ConfigField("kpi_total_staff", "Tổng số NV (tính tỷ lệ vi phạm)", "number", 0,
                     "Số NV dùng làm mẫu số cho 'tỷ lệ vi phạm tồn việc' từng tuần. Để 0 = tự tìm ô 'Tổng NV' trong file mẫu "
                     "(không thấy thì dùng 20). Ví dụ: Phòng 1 có 22 NV thì nhập 22.",
+                    category="Tính toán"),
+        ConfigField("kpi_ca56_pay", "Tiền trực Ca 5-6 mỗi ngày (đ)", "number", 200000,
+                    "Sheet 'Cham cong': cột Trực Ca 5-6 = số ngày Thứ 2-6 NV có tên ở Ca 5 / Ca 6 trong Lịch đã chốt × số tiền này.",
                     category="Tính toán"),
     ),
 )

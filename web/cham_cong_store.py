@@ -103,7 +103,7 @@ def ensure_week(group_id, key, active=(), left=()):
         gone = {a.lower() for a in (*left, *removed)}
         staff = [s for s in prev.get("staff") or [] if s["acc"].lower() not in gone]
         have = {s["acc"].lower() for s in staff}
-        staff += [dict(s) for s in active if s["acc"].lower() not in have]
+        staff += [dict(s) for s in active if s["acc"].lower() not in have | gone]
         data[key] = empty_week(key, staff, prev.get("rota"))
         data[key]["removed"] = removed
         _write(group_id, data)
@@ -384,3 +384,123 @@ def summary_xlsx(data, from_key, to_key) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ---------- sheet "Cham cong T<tuần>" trong file KPI tháng (anh HuyLV 02/12) ----------
+def month_sheet(ws, keys, data, duty, ca56_pay=200000) -> list:
+    """Ghi các tuần keys xếp nối nhau từ trên xuống (KPI tháng gọi mỗi sheet 1 tuần); mỗi tuần: bảng chấm công S/C + Số ca giảm trừ, rồi bảng giờ làm thêm.
+    duty = {khóa tuần: {acc thường: (số ngày Ca 4 T2-6, số ngày Ca 5/6 T2-6)} | None (chưa chốt lịch)}. Trả về [vấn đề]"""
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter as L
+
+    box = Border(*(Side(style="thin", color="9AA4B2"),) * 4)
+    fill = PatternFill("solid", fgColor="DCE9F7")
+    mid = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    problems, r = [], 1
+
+    def put(row, col, value=None, head=False, money=False):
+        c = ws.cell(row, col, value)
+        c.border, c.alignment = box, mid
+        if head:
+            c.fill, c.font = fill, Font(bold=True)
+        if money:
+            c.number_format = "#,##0"
+        return c
+
+    def merge(r1, c1, r2, c2, value):
+        for rr in range(r1, r2 + 1):
+            for cc_ in range(c1, c2 + 1):
+                put(rr, cc_, head=True)
+        put(r1, c1, value, head=True)
+        if (r1, c1) != (r2, c2):
+            ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
+
+    def warn(cell, text):
+        cell.comment = Comment("⚠ " + text, "Tool_PPC")
+        problems.append(text)
+
+    for key in keys:
+        week, roster = data.get(key), duty.get(key)
+        title = week_title(key)
+        n = len(ATT_COLS)
+        # bảng 1: STT | Account | T6 S C ... T5 S C | Tổng | Số ca giảm trừ
+        merge(r, 1, r + 2, 1, "STT")
+        merge(r, 2, r + 2, 2, "Account")
+        merge(r, 3, r, n + 3, title)
+        merge(r, n + 4, r + 2, n + 4, "Số ca giảm trừ")
+        ca4_head = ws.cell(r, n + 4)
+        for i, (_, label, _) in enumerate(DAYS):
+            merge(r + 1, 3 + 2 * i, r + 1, 4 + 2 * i, label.replace("Thứ ", "T"))
+            put(r + 2, 3 + 2 * i, "S", head=True)
+            put(r + 2, 4 + 2 * i, "C", head=True)
+        merge(r + 1, n + 3, r + 2, n + 3, "Tổng")
+        r += 3
+        if not week:
+            warn(ws.cell(r - 3, 3), f"{title}: tab Chấm công chưa có tuần này")
+            r += 3
+            continue
+        if roster is None:
+            warn(ca4_head, f"{title}: lịch trực Thứ 2-6 chưa chốt – Số ca giảm trừ, Trực Ca 5-6 để trống")
+        staff, cells, notes = week["staff"], week["cells"], week["notes"]
+        duty_of = lambda acc: (roster or {}).get(acc.lower(), (0, 0))      # noqa: E731
+        for i, s in enumerate(staff, start=1):
+            a = s["acc"]
+            att = cells["att"].get(a) or {}
+            row = [i, a] + [att.get(c) for c in ATT_COLS] + [att_total(week, a), duty_of(a)[0] or None]
+            for c, v in enumerate(row, start=1):
+                put(r, c, v)
+            r += 1
+        r += 1
+        # bảng 2
+        heads = (["STT", "ACC", "Nhóm"] + [label for _, label, _ in DAYS] + ["CN", "Làm thêm\nngày lễ", "Tổng số giờ\nlàm thêm",
+                 "Số lỗi", "Số tiền phạt", "Lý do", "Trực Ca 5-6", "Thưởng KDOL/\nCông nợ", "Số giờ care\nchat", "Số ngày nghỉ\ntrong tháng"])
+        for c, h in enumerate(heads, start=1):
+            put(r, c, h, head=True)
+        ca56_head = ws.cell(r, heads.index("Trực Ca 5-6") + 1)
+        if roster is None:
+            ca56_head.comment = Comment("⚠ Lịch trực Thứ 2-6 tuần này chưa chốt", "Tool_PPC")
+        r += 1
+        for i, s in enumerate(staff, start=1):
+            a = s["acc"]
+            ot = cells["ot"].get(a) or {}
+            n_err = (cells["err"].get(a) or {}).get("n")
+            chat = sum((cells["chat"].get(a) or {}).values())
+            row = ([i, a, s.get("group") or ""] + [ot.get(c) for c in OT_COLS]
+                   + [ot_total(week, a), n_err, fine(week, a) or None, notes["err"].get(a, ""),
+                      duty_of(a)[1] * ca56_pay or None, None, chat or None, None])
+            for c, v in enumerate(row, start=1):
+                put(r, c, v, money=heads[c - 1] in ("Số tiền phạt", "Trực Ca 5-6"))
+            r += 1
+        r += 2
+    for c, w in enumerate([6, 16, 12] + [9] * 11 + [26, 12, 13, 11, 12], start=1):    # cột 15 = Lý do (bảng 2)
+        ws.column_dimensions[L(c)].width = w
+    return problems
+
+
+def roster_duty(group_id, keys) -> dict:
+    """Lịch đã chốt (task Xếp lịch) -> {khóa tuần: {acc thường: (ngày Ca 4 T2-6, ngày Ca 5/Ca 6 T2-6)} | None nếu chưa chốt}"""
+    import task_xep_lich as xl
+    from web import config_store, roster as roster_mod
+
+    gdata = config_store._entry("group", str(group_id), roster_mod.TASK_ID)["data"]
+    done = gdata.get(xl.DONE_KEY) or {}
+    shifts = [s for s in xl.clean_cfg(gdata.get(xl.CFG_KEY))["shifts"] if s["days"] == "wd"]
+    ca4 = {s["id"] for s in shifts if s["kind"] == "ca4"}
+    ca56 = {s["id"] for s in shifts if re.match(r"Ca [56] \(", s["ccs_row"])}
+    out = {}
+    for key in keys:
+        start = week_start(key)
+        days = [start + datetime.timedelta(days=d) for d in (0, 3, 4, 5, 6)]        # Thứ 6, Thứ 2 → Thứ 5
+        day_rows = [done.get(d.isoformat()) or {} for d in days]
+        if not any(row.get(sid) for row in day_rows for sid in ca4 | ca56):
+            out[key] = None
+            continue
+        count = {}
+        for row in day_rows:
+            for i, ids in enumerate((ca4, ca56)):
+                for acc in {a.lower() for sid in ids for a in row.get(sid) or []}:      # 1 ngày tính 1 lần
+                    c = count.setdefault(acc, [0, 0])
+                    c[i] += 1
+        out[key] = {a: tuple(v) for a, v in count.items()}
+    return out

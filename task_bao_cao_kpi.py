@@ -869,7 +869,7 @@ def write_overtime(ws, weeks, overtime, log_callback):
 
 # ==================== LUỒNG CHÍNH ====================
 def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, vala_pass=None, log_callback=print, stop_event=None, pause_event=None,
-                        day_text=None, overtime=None):
+                        day_text=None, overtime=None, cham_cong=None):
     """Trả về số mục cần kiểm tra (ngày thiếu dữ liệu / đọc không chắc chắn). Lỗi nặng -> raise."""
     today = datetime.date.today()
     if not target_month:
@@ -974,6 +974,8 @@ def run_tao_bao_cao_kpi(target_month=None, target_year=None, vala_user=None, val
     ensure_total_staff_column(ws, 3 + len(weeks), tong_nv)
     if overtime:            # PPC Web: giờ làm thêm từ tab Chấm công (desktop để trống như cũ)
         problems += write_overtime(ws, weeks, overtime, log_callback)
+    if cham_cong:           # PPC Web: thêm mỗi tuần 1 sheet 'Cham cong T<tuần>' (tab Chấm công + lịch trực đã chốt)
+        problems += cham_cong(wb, weeks)
 
     # ==================== 3. XUẤT FILE EXCEL ====================
     out_file_path = save_output_file(
