@@ -5854,7 +5854,7 @@ _THU7_BODY = """
 <div class="bar"><span class="count" id="count"></span><span style="flex:1"></span>
   <span id="acts"></span><a class="btn" id="all-xlsx" download>⬇ Xuất Excel tất cả</a></div>
 <div class="t7list" id="list"></div>
-<dialog class="edit" id="ed" aria-labelledby="ed-title"><form id="ed-form" method="dialog">
+<dialog class="edit" id="ed" aria-labelledby="ed-title"><form id="ed-form" method="dialog" novalidate>
   <h2 id="ed-title"></h2>
   <label id="ed-day-row" hidden>Ngày Thứ 7 <input type="date" id="ed-day"></label>
   <div class="egrid" id="ed-grid"></div>
@@ -6012,7 +6012,7 @@ _NS_BODY = """
 <div class="bar"><select id="month" aria-label="Tháng"></select><span class="count" id="count"></span><span style="flex:1"></span>
   <span id="acts"></span><a class="btn" id="m-xlsx" download>⬇ Excel tháng</a><a class="btn" id="all-xlsx" download>⬇ Excel tất cả</a></div>
 <div class="t7list" id="list"></div>
-<dialog class="edit ns-ed" id="ed" aria-labelledby="ed-title"><form id="ed-form" method="dialog">
+<dialog class="edit ns-ed" id="ed" aria-labelledby="ed-title"><form id="ed-form" method="dialog" novalidate>
   <h2 id="ed-title"></h2>
   <label id="ed-day-row" hidden>Ngày <input type="date" id="ed-day"></label>
   <div class="nswrap"><table class="nsgrid" id="ed-grid"></table></div>
