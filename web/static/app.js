@@ -1220,6 +1220,13 @@
       }
       reject(new Error("Kết nối trực tiếp bị gián đoạn."));
     });
+    // Server khởi động lại / mất mạng làm đứt kết nối -> tự mở lại log (4403 = hết phiên đăng nhập: không thử lại)
+    socket.addEventListener("close", (event) => {
+      if (socket !== activeLogSocket || String(runId) !== selectedLogRun || event.code === 4403) return;
+      if (!logLoaded || (runClock && runClock.endedAt)) return;
+      logPanel.querySelector("[data-log-run-state]").textContent = "Mất kết nối máy chủ – tự kết nối lại sau 5 giây…";
+      window.setTimeout(() => { if (String(runId) === selectedLogRun && socket === activeLogSocket) openRunLog(runId); }, 5000);
+    });
   });
   const openRunLog = async (runId) => {
     if (!logPanel) return;
@@ -1301,6 +1308,12 @@
         logPanel.querySelector("[data-log-run-state]").textContent += " · Chưa kết nối được cập nhật trực tiếp.";
       }
     } catch (error) {
+      // "Failed to fetch" = không tới được máy chủ (đang khởi động lại / mạng chập chờn) -> tự thử lại thay vì treo
+      if (error instanceof TypeError && /fetch|network/i.test(error.message || "")) {
+        logPanel.querySelector("[data-log-run-state]").textContent = "Chưa kết nối được máy chủ – tự thử lại sau 5 giây…";
+        window.setTimeout(() => { if (String(runId) === selectedLogRun) openRunLog(runId); }, 5000);
+        return;
+      }
       logPanel.querySelector("[data-log-run-state]").textContent = error.message || "Không tải được log.";
       toast(error.message || "Không tải được log.", true);
     }

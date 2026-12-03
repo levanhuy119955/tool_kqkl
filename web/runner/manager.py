@@ -1302,7 +1302,7 @@ class RunManager:
         catalog = task_catalog()
         with db.connect() as conn:
             active = conn.execute(
-                """SELECT id, user_id, group_id, task_id, waiting_prompt_id FROM runs
+                """SELECT id, user_id, group_id, task_id, status, waiting_prompt_id FROM runs
                    WHERE status IN ('running','paused','stopping','waiting_input') ORDER BY id"""
             ).fetchall()
         task = catalog.get(item.get("task_id"))
@@ -1321,8 +1321,18 @@ class RunManager:
             if blocker:
                 return (f"Chờ lượt #{blocker['id']} ({catalog[blocker['task_id']].name}) của cùng tài khoản xong – "
                         "Chrome Vala của 1 người chỉ mở được 1 lần. Muốn chạy ngay: Dừng hẳn lượt đó.")
-        if len(active) >= settings.MAX_CONCURRENT_RUNS:
+        since = maintenance_since()
+        if since:
+            return (f"Quản trị bật 'Chuẩn bị khởi động lại' từ {since}: lượt mới giữ trong hàng đợi, "
+                    "chạy khi server bật lại (hoặc tự hết sau 30 phút).")
+        # cùng cách đếm với _start_queued_locked / pick_runs
+        running = sum(1 for row in active if row["status"] != "waiting_input")
+        if running >= settings.MAX_CONCURRENT_RUNS:
             return f"Máy chủ đang chạy đủ {settings.MAX_CONCURRENT_RUNS} lượt cùng lúc – tự chạy khi có lượt xong."
+        if (task.priority if task else LOW_PRIORITY) >= LOW_PRIORITY and settings.MAX_CONCURRENT_RUNS > 1 \
+                and settings.MAX_CONCURRENT_RUNS - running <= 1:
+            return (f"Máy chủ đang chạy {running}/{settings.MAX_CONCURRENT_RUNS} lượt (gồm lượt của người khác); "
+                    "chỗ cuối cùng để dành cho mốc trực / báo cáo – tự chạy khi có lượt xong.")
         return "Đang chờ tới lượt (vài giây)."
 
     def _serialize(self, row, queue_position=None):
